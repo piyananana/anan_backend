@@ -1,5 +1,6 @@
 // controllers/ap/apVendorController.js
 const { generateNextCode } = require('./apVendorRunningController');
+const { generateNextCodeForGroup } = require('./apVendorGroupController');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // price_list_id แยกจาก vendor_group_id (นโยบายบัญชี/เครดิต) โดยสิ้นเชิง — คือรหัสตารางราคา (im_price_list) ที่
 // ผู้ขายรายนี้ใช้ ผู้ขายแต่ละรายใช้ได้รหัสเดียวเท่านั้น (ดู resolveItemPrice ใน imPriceListController.js) มิเรอร์
@@ -214,7 +215,9 @@ const addRow = async (req, res) => {
     const codeWasProvided = !!(vendor_code && vendor_code.trim() !== '');
     let finalCode = codeWasProvided ? vendor_code.trim().toUpperCase() : null;
     if (!finalCode) {
-      finalCode = await generateNextCode(client);
+      // กลุ่มที่ออกรหัสเองใช้รูปแบบของกลุ่มก่อน (แบบเดียวกับ AR และการนำเข้าผู้ขาย, 2026-11-28)
+      if (req.body.vendor_group_id) finalCode = await generateNextCodeForGroup(client, req.body.vendor_group_id);
+      if (!finalCode) finalCode = await generateNextCode(client);
     }
     if (!finalCode) {
       await client.query('ROLLBACK');

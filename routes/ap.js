@@ -27,12 +27,15 @@ const apPreCloseCheckController       = require('../controllers/ap/apPreCloseChe
 const apFxRevaluationController       = require('../controllers/ap/apFxRevaluationController');
 const apRemittanceAdviceController    = require('../controllers/ap/apRemittanceAdviceController');
 const apBulkPaymentController         = require('../controllers/ap/apBulkPaymentController');
+const apVendorToolsController         = require('../controllers/ap/apVendorToolsController');
 
 // ── Vendor Running (auto-code) ─────────────────────────────────────────────
+router.get('/ap_vendor_running/summary', apVendorRunningController.getSummary);
 router.get('/ap_vendor_running/preview_code', apVendorRunningController.previewCode);
 router.get('/ap_vendor_running',              apVendorRunningController.fetchConfig);
 router.post('/ap_vendor_running',             apVendorRunningController.saveConfig);
 
+router.get('/ap_payment_run_running/summary', apPaymentRunRunningController.getSummary);
 router.get('/ap_payment_run_running/preview_code', apPaymentRunRunningController.previewCode);
 router.get('/ap_payment_run_running',              apPaymentRunRunningController.fetchConfig);
 router.post('/ap_payment_run_running',             apPaymentRunRunningController.saveConfig);
@@ -40,6 +43,8 @@ router.post('/ap_payment_run_running',             apPaymentRunRunningController
 // ── Vendor Group ───────────────────────────────────────────────────────────
 router.get('/ap_vendor_group/active', apVendorGroupController.fetchActiveRows);
 router.get('/ap_vendor_group',        apVendorGroupController.fetchRows);
+router.get('/ap_vendor_group/:id/summary', apVendorToolsController.fetchGroupSummary);
+router.get('/ap_vendor_group/:id/preview_code', apVendorGroupController.previewGroupCode);
 router.get('/ap_vendor_group/:id',    apVendorGroupController.fetchRow);
 router.post('/ap_vendor_group',       apVendorGroupController.addRow);
 router.put('/ap_vendor_group/:id',    apVendorGroupController.updateRow);
@@ -75,6 +80,8 @@ router.get('/ap_credit_limit_report',   apCreditLimitReportController.getCreditL
 router.get('/ap_wht_report', apWhtReportController.fetchWhtReport);
 
 // ── Vendor master ──────────────────────────────────────────────────────────
+router.get('/ap_vendor/balances', apVendorToolsController.fetchBalances);
+router.get('/ap_vendor/:id/summary', apVendorToolsController.fetchSummary);
 router.get('/ap_vendor/active',  apVendorController.fetchActiveRows);
 router.get('/ap_vendor/report',  apVendorReportController.fetchReport);
 router.get('/ap_vendor',         apVendorController.fetchRows);
@@ -125,6 +132,7 @@ router.delete('/ap_transaction/:id',                 apTransactionController.del
 
 
 // ── Year-End Setup ─────────────────────────────────────────────────────────────
+router.get('/ap_year_end_setup/summary', apVendorToolsController.fetchYearEndSummary);
 router.get('/ap_year_end_setup', apYearEndSetupController.fetchSetup);
 router.put('/ap_year_end_setup', rejectHeaderAccounts, apYearEndSetupController.upsertSetup);
 

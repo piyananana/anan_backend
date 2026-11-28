@@ -1,5 +1,6 @@
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // controllers/ap/apVendorGroupController.js
+const { firstFreeCode } = require('./apVendorRunningController');
 
 const formatGroupCode = (g) => {
     let code = g.running_prefix || '';
@@ -17,9 +18,10 @@ const formatGroupCode = (g) => {
         }
     }
     if (g.running_separator) code += g.running_separator;
-    code += g.running_next_number.toString().padStart(g.running_length, '0');
+    code += Number(g.running_next_number).toString().padStart(g.running_length, '0');
     return code;
 };
+const groupFmtAt = (g) => (no) => formatGroupCode({ ...g, running_next_number: no });
 
 // สำหรับใช้ภายใน apVendorImportController (atomic increment ภายใน transaction)
 const generateNextCodeForGroup = async (client, groupId) => {
@@ -28,10 +30,11 @@ const generateNextCodeForGroup = async (client, groupId) => {
     );
     if (result.rows.length === 0 || !result.rows[0].is_auto_number) return null;
     const g = result.rows[0];
-    const code = formatGroupCode(g);
+    // ข้ามรหัสที่มีผู้ขายใช้แล้ว (user 2026-11-28)
+    const { code, no } = await firstFreeCode(client, groupFmtAt(g), g.running_next_number);
     await client.query(
-        `UPDATE ap_vendor_group SET running_next_number = running_next_number + 1 WHERE id = $1`,
-        [groupId]
+        `UPDATE ap_vendor_group SET running_next_number = $2 WHERE id = $1`,
+        [groupId, no + 1]
     );
     return code;
 };
@@ -39,7 +42,9 @@ const generateNextCodeForGroup = async (client, groupId) => {
 const GROUP_SELECT = `
     SELECT g.*,
            a.account_code      AS ap_account_code,
-           a.account_name_thai AS ap_account_name_thai
+           a.account_name_thai AS ap_account_name_thai,
+           a.account_name_eng  AS ap_account_name_eng,
+           (SELECT COUNT(*) FROM ap_vendor v WHERE v.vendor_group_id = g.id)::int AS vendor_count
     FROM ap_vendor_group g
     LEFT JOIN gl_account a ON a.id = g.ap_account_id
 `;
@@ -201,4 +206,29 @@ const deleteRow = async (req, res) => {
     }
 };
 
-module.exports = { fetchRows, fetchActiveRows, fetchRow, addRow, updateRow, deleteRow, generateNextCodeForGroup };
+// GET /ap_vendor_group/:id/preview_code — 3 รหัสถัดไปที่จะออกจริง (ข้ามรหัสที่มีผู้ขายใช้แล้ว) + รหัสล่าสุดที่กลุ่มนี้ออก
+const previewGroupCode = async (req, res) => {
+    const { id } = req.params;
+    try {
+        const result = await req.dbPool.query(`SELECT * FROM ap_vendor_group WHERE id = $1`, [id]);
+        if (result.rows.length === 0) return res.status(404).json({ message: 'ไม่พบกลุ่มผู้ขาย' });
+        const g = result.rows[0];
+        if (!g.is_auto_number) return res.status(400).json({ message: 'กลุ่มนี้ไม่ได้เปิดใช้รหัสอัตโนมัติ' });
+        const next = [];
+        let no = Number(g.running_next_number) || 1;
+        for (let i = 0; i < 3; i++) {
+            const f = await firstFreeCode(req.dbPool, groupFmtAt(g), no);
+            next.push(f.code);
+            no = f.no + 1;
+        }
+        const last = await req.dbPool.query(
+            `SELECT vendor_code FROM ap_vendor WHERE vendor_group_id = $1 AND COALESCE(is_code_auto_generated, false)
+              ORDER BY created_at DESC NULLS LAST, id DESC LIMIT 1`, [id]).catch(() => ({ rows: [] }));
+        res.json({ vendor_code: next[0], next_codes: next, last_code: last.rows[0]?.vendor_code || null });
+    } catch (err) {
+        console.error('Error previewing vendor group code:', err);
+        res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+module.exports = { fetchRows, fetchActiveRows, fetchRow, addRow, updateRow, deleteRow, generateNextCodeForGroup, previewGroupCode };
