@@ -23,6 +23,8 @@ const BASE_SELECT = `
     pm.*,
     ga.account_code      AS gl_account_code,
     ga.account_name_thai AS gl_account_name,
+    ga.account_name_eng  AS gl_account_name_en,
+    ba.account_name_en AS bank_account_name_en,
     ba.account_code  AS bank_account_code,
     ba.account_name_th AS bank_account_name_th,
     ba.account_number  AS bank_account_number,

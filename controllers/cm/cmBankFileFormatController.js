@@ -5,7 +5,7 @@ const fetchRows = async (req, res) => {
     try {
         const result = await req.dbPool.query(
             `SELECT id, format_code, format_name, bank_code, file_extension,
-                    delimiter, has_header, has_footer, is_active, updated_at
+                    delimiter, has_header, has_footer, is_active, updated_at, columns
              FROM cm_bank_file_format
              ORDER BY format_code`
         );

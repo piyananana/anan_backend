@@ -4,6 +4,7 @@ const { rejectHeaderAccounts } = require('../utils/glAccountGuard');
 const { makeUsageSummary } = require('../utils/glSetupUsage');
 const router = express.Router();
 const cmBankAccountController      = require('../controllers/cm/cmBankAccountController');
+const cmMasterToolsController = require('../controllers/cm/cmMasterToolsController');
 const cmPaymentMethodController    = require('../controllers/cm/cmPaymentMethodController');
 const cmBankFileFormatController   = require('../controllers/cm/cmBankFileFormatController');
 const cmCheckbookController        = require('../controllers/cm/cmCheckbookController');
@@ -32,6 +33,8 @@ const cmTransactionGlSetupController        = require('../controllers/cm/cmTrans
 // cm_bank_account
 router.get('/cm_bank_account',        cmBankAccountController.fetchRows);
 router.get('/cm_bank_account/active', cmBankAccountController.fetchActiveRows);
+router.get('/cm_bank_account/balances', cmMasterToolsController.fetchBankBalances);
+router.get('/cm_bank_account/:id/summary', cmMasterToolsController.fetchBankSummary);
 router.get('/cm_bank_account/:id',    cmBankAccountController.fetchRow);
 router.post('/cm_bank_account',       cmBankAccountController.createRow);
 router.put('/cm_bank_account/:id',    cmBankAccountController.updateRow);
@@ -39,6 +42,8 @@ router.delete('/cm_bank_account/:id', cmBankAccountController.deleteRow);
 
 // cm_payment_method
 router.get('/cm_payment_method',        cmPaymentMethodController.fetchRows);
+router.get('/cm_payment_method/usage', cmMasterToolsController.fetchMethodUsage);
+router.get('/cm_payment_method/:id/summary', cmMasterToolsController.fetchMethodSummary);
 router.get('/cm_payment_method/:id',    cmPaymentMethodController.fetchRow);
 router.post('/cm_payment_method',       cmPaymentMethodController.createRow);
 router.put('/cm_payment_method/:id',    cmPaymentMethodController.updateRow);
@@ -46,6 +51,7 @@ router.delete('/cm_payment_method/:id', cmPaymentMethodController.deleteRow);
 
 // cm_bank_file_format
 router.get('/cm_bank_file_format',        cmBankFileFormatController.fetchRows);
+router.post('/cm_bank_file_format/preview', cmMasterToolsController.previewBankFile);
 router.get('/cm_bank_file_format/:id',    cmBankFileFormatController.fetchRow);
 router.post('/cm_bank_file_format',       cmBankFileFormatController.addRow);
 router.put('/cm_bank_file_format/:id',    cmBankFileFormatController.updateRow);
@@ -53,6 +59,8 @@ router.delete('/cm_bank_file_format/:id', cmBankFileFormatController.deleteRow);
 
 // cm_checkbook
 router.get('/cm_checkbook',        cmCheckbookController.fetchRows);
+router.get('/cm_checkbook/account/:bankId/summary', cmMasterToolsController.fetchCheckbookAccountSummary);
+router.get('/cm_checkbook/:id/checks', cmMasterToolsController.fetchCheckbookChecks);
 router.get('/cm_checkbook/:id',    cmCheckbookController.fetchRow);
 router.post('/cm_checkbook',       cmCheckbookController.createRow);
 router.put('/cm_checkbook/:id',    cmCheckbookController.updateRow);

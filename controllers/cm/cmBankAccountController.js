@@ -54,6 +54,7 @@ const BASE_SELECT = `
     b.short_name    AS bank_short_name,
     ga.account_code      AS gl_account_code,
     ga.account_name_thai AS gl_account_name,
+    ga.account_name_eng  AS gl_account_name_en,
     br.branch_code, br.branch_name_thai, br.branch_name_eng
   FROM cm_bank_account ba
   LEFT JOIN cd_bank    b  ON b.id  = ba.bank_id
