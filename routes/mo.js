@@ -4,12 +4,15 @@ const { makeUsageSummary } = require('../utils/glSetupUsage');
 const router = express.Router();
 const moBomController = require('../controllers/mo/moBomController');
 const moWorkCenterController = require('../controllers/mo/moWorkCenterController');
+const moMasterToolsController = require('../controllers/mo/moMasterToolsController');
 const moHeaderController = require('../controllers/mo/moHeaderController');
 const moGlAccountSetupController = require('../controllers/mo/moGlAccountSetupController');
 const { rejectHeaderAccounts } = require('../utils/glAccountGuard');
 
 // mo_bom (mo_bom_header + mo_bom_detail) — ย้ายมาจาก /api/im/im_bom
 router.get('/mo_bom',        moBomController.fetchRows);
+router.get('/mo_bom/costs', moMasterToolsController.fetchBomCosts);
+router.get('/mo_bom/:id/summary', moMasterToolsController.fetchBomSummary);
 router.get('/mo_bom/report/cost_rollup', moBomController.fetchCostRollupReport); // ต้องมาก่อน /mo_bom/:id ด้านล่าง
 router.get('/mo_bom/report/where_used',  moBomController.fetchWhereUsedReport);  // ต้องมาก่อน /mo_bom/:id ด้านล่าง
 router.get('/mo_bom/:id',    moBomController.fetchRow);
@@ -19,7 +22,9 @@ router.delete('/mo_bom/:id', moBomController.deleteRow);
 
 // mo_work_center (ศูนย์งาน — อัตราค่าแรง/ค่าเครื่องจักร/overhead ต่อชั่วโมง สำหรับ Routing)
 router.get('/mo_work_center',        moWorkCenterController.fetchRows);
-router.get('/mo_work_center/active', moWorkCenterController.fetchActiveRows); // ต้องมาก่อน /:id ด้านล่าง
+router.get('/mo_work_center/active', moWorkCenterController.fetchActiveRows);
+router.get('/mo_work_center/usage', moMasterToolsController.fetchWorkCenterUsage);
+router.get('/mo_work_center/:id/summary', moMasterToolsController.fetchWorkCenterSummary); // ต้องมาก่อน /:id ด้านล่าง
 router.get('/mo_work_center/report/efficiency', moWorkCenterController.fetchEfficiencyReport); // ต้องมาก่อน /:id ด้านล่าง
 router.get('/mo_work_center/:id',    moWorkCenterController.fetchRow);
 router.post('/mo_work_center',       moWorkCenterController.addRow);

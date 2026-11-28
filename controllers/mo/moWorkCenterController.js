@@ -132,6 +132,9 @@ const deleteRow = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureMoWorkCenterTable(client);
+        // บอกเหตุผลเมื่อสูตร/ใบสั่งผลิตใช้อยู่ (เดิม FK ทำให้ขึ้น Internal server error)
+        const block = await require('./moMasterToolsController').workCenterDeleteBlock(client, id);
+        if (block) return res.status(409).json({ message: block });
         const result = await client.query(`DELETE FROM mo_work_center WHERE id = $1 RETURNING id`, [id]);
         if (result.rows.length === 0) return res.status(404).json({ message: 'ไม่พบศูนย์งาน' });
         res.status(204).send();

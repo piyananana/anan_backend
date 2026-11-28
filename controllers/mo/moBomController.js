@@ -228,6 +228,39 @@ const validateCostingFields = (b) => {
     return null;
 };
 
+// ตรวจสูตรอ้างอิงกันเป็นวงตอนบันทึก (user 2026-11-29) — เดิมพบตอนคิดต้นทุน/แตกใบสั่งผลิตย่อยเท่านั้น
+// ใช้ตัวไล่ต้นทุนเดียวกับรายงาน (computeBomRolledUpCost) ซึ่งเลือกสูตรย่อยแบบเดียวกับการแตกใบสั่งผลิตย่อย
+const assertNoBomCycle = async (client, headerId, parentItemId, details) => {
+    if ((details || []).some((d) => Number(d.component_item_id) === Number(parentItemId))) {
+        throw Object.assign(new Error('ส่วนประกอบเป็นสินค้าตัวเดียวกับสินค้าที่ผลิต ไม่สามารถใช้ตัวเองเป็นส่วนประกอบได้'), { code: 'CYCLE' });
+    }
+    try {
+        await computeBomRolledUpCost(client, headerId);
+    } catch (e) {
+        if (!/circular/i.test(e.message)) return; // ข้อผิดพลาดอื่นของการคิดต้นทุนไม่ขวางการบันทึก
+        const m = e.message.match(/bom_header_id=(\d+)/);
+        let where = '';
+        if (m) {
+            const row = (await client.query(`SELECT i.item_code, h.bom_version FROM mo_bom_header h LEFT JOIN im_item i ON i.id = h.parent_item_id WHERE h.id = $1`, [m[1]])).rows[0];
+            if (row) where = ` (วนกลับมาที่สูตร ${row.item_code} เวอร์ชัน ${row.bom_version})`;
+        }
+        throw Object.assign(new Error(`สูตรนี้ทำให้สูตรการผลิตอ้างอิงกันเป็นวง${where} — ตรวจส่วนประกอบที่มีสูตรย่อย หรือสูตรย่อยที่ปักหมุดไว้`), { code: 'CYCLE' });
+    }
+};
+
+// ลบสูตรไม่ได้เมื่อใบสั่งผลิตใช้อยู่ หรือสูตรอื่นปักหมุดเป็นสูตรย่อย — คืนข้อความ (null = ลบได้)
+const bomDeleteBlock = async (client, id) => {
+    const parts = [];
+    const mo = Number((await client.query(`SELECT COUNT(*) n FROM mo_header WHERE bom_header_id = $1`, [id]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n);
+    if (mo) parts.push(`มีใบสั่งผลิต ${mo} ใบใช้สูตรนี้`);
+    const pin = (await client.query(`
+        SELECT DISTINCT i.item_code, h.bom_version FROM mo_bom_detail d JOIN mo_bom_header h ON h.id = d.bom_header_id
+          LEFT JOIN im_item i ON i.id = h.parent_item_id
+         WHERE d.component_bom_header_id = $1 AND d.bom_header_id <> $1 ORDER BY 1 LIMIT 5`, [id])).rows;
+    if (pin.length) parts.push(`สูตร ${pin.map((p) => `${p.item_code} v${p.bom_version}`).join(', ')} ปักหมุดสูตรนี้เป็นสูตรย่อย`);
+    return parts.length ? `ลบไม่ได้ เพราะ${parts.join(' และ')} ให้ปิดใช้งานแทน` : null;
+};
+
 const addRow = async (req, res) => {
     const client = await req.dbPool.connect();
     const b = req.body;
@@ -313,6 +346,7 @@ const addRow = async (req, res) => {
             );
         }
 
+        await assertNoBomCycle(client, headerId, b.parent_item_id, b.details);
         await client.query('COMMIT');
         const newHeader = await client.query(`${HEADER_SELECT} WHERE h.id = $1`, [headerId]);
         const newDetails = await client.query(DETAIL_SELECT, [headerId]);
@@ -322,7 +356,7 @@ const addRow = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error adding mo_bom_header:', error);
-        if (error.code === 'UOM') return res.status(400).json({ message: error.message });
+        if (error.code === 'UOM' || error.code === 'CYCLE') return res.status(400).json({ message: error.message });
         res.status(500).json({ message: 'Internal server error' });
     } finally { client.release(); }
 };
@@ -416,6 +450,8 @@ const updateRow = async (req, res) => {
             );
         }
 
+        const cur = (await client.query(`SELECT parent_item_id FROM mo_bom_header WHERE id = $1`, [id])).rows[0];
+        await assertNoBomCycle(client, Number(id), cur?.parent_item_id, b.details);
         await client.query('COMMIT');
         const updatedHeader = await client.query(`${HEADER_SELECT} WHERE h.id = $1`, [id]);
         const updatedDetails = await client.query(DETAIL_SELECT, [id]);
@@ -425,7 +461,7 @@ const updateRow = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating mo_bom_header:', error);
-        if (error.code === 'UOM') return res.status(400).json({ message: error.message });
+        if (error.code === 'UOM' || error.code === 'CYCLE') return res.status(400).json({ message: error.message });
         res.status(500).json({ message: 'Internal server error' });
     } finally { client.release(); }
 };
@@ -435,6 +471,8 @@ const deleteRow = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureMoBomTable(client);
+        const block = await bomDeleteBlock(client, id);
+        if (block) return res.status(409).json({ message: block });
         const result = await client.query(`DELETE FROM mo_bom_header WHERE id = $1 RETURNING id`, [id]);
         if (result.rows.length === 0) return res.status(404).json({ message: 'ไม่พบสูตรการผลิต (BOM)' });
         res.status(204).send();
