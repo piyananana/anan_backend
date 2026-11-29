@@ -4,37 +4,37 @@ const dbService = require('../../services/saDatabaseService');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-// ตรวจสอบและเพิ่มข้อมูล Policy ตั้งต้น ถ้ายังไม่มีตอนเริ่มระบบ (node index.js <database_name>)
-const ensureDefaultPolicyExists = async (databaseName) =>{
+// ตรวจสอบนโยบายรหัสผ่านตอนเปิด backend (ทุกฐานข้อมูล)
+// เพิ่มนโยบายตั้งต้นเฉพาะเมื่อตารางว่าง และลบแถวซ้ำ เก็บแถวที่ระบบใช้อยู่ (id น้อยสุด = ที่ getPolicy/updatePolicy ใช้)
+// เดิม INSERT ... ON CONFLICT (id) ไม่เคยชน (id เป็น serial) จึงเพิ่มแถวใหม่ทุกครั้งที่เปิด backend (user 2026-11-29)
+const ensureDefaultPolicyExists = async (databaseName) => {
     if (!databaseName) {
         throw new Error('Database name is required to check password policy.');
     }
-    
-    // *** ใช้ getPool เพื่อสร้าง connection pool สำหรับฐานข้อมูลที่ระบุ ***
     const pool = await dbService.getPool(databaseName);
-
-    const alterQuery = `
-        ALTER TABLE sa_password_policy
-        ADD COLUMN IF NOT EXISTS session_timeout_minutes INTEGER DEFAULT 5;
-        ALTER TABLE sa_password_policy
-        ADD COLUMN IF NOT EXISTS single_session_mode VARCHAR(10) DEFAULT 'dialog';
-    `;
-    const query = `
-        INSERT INTO sa_password_policy (min_length, require_uppercase, require_lowercase, require_digits, require_special_chars, password_history_count, password_expiry_days, password_notification_days, force_password_change_on_expiry, session_timeout_minutes, single_session_mode)
-        VALUES (8, TRUE, TRUE, TRUE, TRUE, 5, 90, 7, TRUE, 5, 'dialog')
-        ON CONFLICT (id) DO NOTHING;
-    `;
+    const client = await pool.connect();
     try {
-        await pool.query('BEGIN');
-        await pool.query(alterQuery);
-        await pool.query(query);
-        await pool.query('COMMIT');
-        console.log('Default password policy checked/inserted successfully.');
+        const ok = (await client.query(`SELECT to_regclass('public.sa_password_policy') IS NOT NULL ok`)).rows[0].ok;
+        if (!ok) return;
+        await client.query('BEGIN');
+        await client.query(`
+            ALTER TABLE sa_password_policy ADD COLUMN IF NOT EXISTS session_timeout_minutes INTEGER DEFAULT 5;
+            ALTER TABLE sa_password_policy ADD COLUMN IF NOT EXISTS single_session_mode VARCHAR(10) DEFAULT 'dialog';`);
+        const del = await client.query(`DELETE FROM sa_password_policy WHERE id <> (SELECT MIN(id) FROM sa_password_policy)`);
+        const ins = await client.query(`
+            INSERT INTO sa_password_policy (min_length, require_uppercase, require_lowercase, require_digits, require_special_chars, password_history_count, password_expiry_days, password_notification_days, force_password_change_on_expiry, session_timeout_minutes, single_session_mode)
+            SELECT 8, TRUE, TRUE, TRUE, TRUE, 5, 90, 7, TRUE, 5, 'dialog'
+             WHERE NOT EXISTS (SELECT 1 FROM sa_password_policy)`);
+        await client.query('COMMIT');
+        if (del.rowCount || ins.rowCount) console.log(`[${databaseName}] password policy: removed ${del.rowCount} duplicate row(s), inserted ${ins.rowCount} default`);
     } catch (error) {
-        console.error('Error ensuring default password policy exists:', error);
+        await client.query('ROLLBACK').catch(() => {});
+        console.error(`[${databaseName}] Error ensuring default password policy:`, error.message);
         throw error;
+    } finally {
+        client.release();
     }
-}
+};
 
 const getPolicy = async (req, res) => {
     try {

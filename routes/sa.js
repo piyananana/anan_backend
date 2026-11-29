@@ -7,6 +7,7 @@ const saCompanyController = require('../controllers/sa/saCompanyController');
 const saDatabaseController = require('../controllers/sa/saDatabaseController');
 const saGroupController = require('../controllers/sa/saGroupController');
 const saGroupMenuController = require('../controllers/sa/saGroupMenuController');
+const saPermToolsController = require('../controllers/sa/saPermToolsController');
 const saGroupUserController = require('../controllers/sa/saGroupUserController');
 const saMenuController = require('../controllers/sa/saMenuController');
 const saModuleDocumentController = require('../controllers/sa/saModuleDocumentController');
@@ -92,20 +93,22 @@ router.get('/databases', saDatabaseController.getDatabases);
 router.post('/auth/change_password/:id', saAuthController.changePassword);
 
 // For saBackupController
-router.get('/backup/schedules', saBackupController.getSchedules);
-// router.get('/backup/schedules/status/:id', saBackupController.getScheduleStatus);
-router.post('/backup/schedules/:id', saBackupController.updateSchedule);
-router.post('/backup/schedules/:id/start', saBackupController.startSchedule);
-router.post('/backup/schedules/:id/stop', saBackupController.stopSchedule);
-router.get('/backup/files/:scheduleType', saBackupController.getBackupFiles);
-router.post('/backup/restore', saBackupController.restoreBackup);
-router.get('/backup/files/download/:filename', saBackupController.downloadBackupFile);
-router.delete('/backup/files/:filename', saBackupController.deleteBackupFile);
-router.post('/backup/instant/start', saBackupController.startInstantBackup);
-router.post('/backup/instant/stop', saBackupController.stopInstantBackup);
-router.get('/backup/instant/status', saBackupController.checkInstantBackupStatus);
-router.post('/backup/instant/restore', saBackupController.restoreFromInstantBackup);
-router.post('/backup/restore-from-upload', fileUpload.single('backupFile'), saBackupController.restoreFromUpload);
+router.get('/backup/overview', saAuthController.requireAdmin, saBackupController.getOverview);
+router.post('/backup/keep/:type', saAuthController.requireAdmin, saBackupController.setKeep);
+router.get('/backup/schedules', saAuthController.requireAdmin, saBackupController.getSchedules);
+// router.get('/backup/schedules/status/:id', saAuthController.requireAdmin, saBackupController.getScheduleStatus);
+router.post('/backup/schedules/:id', saAuthController.requireAdmin, saBackupController.updateSchedule);
+router.post('/backup/schedules/:id/start', saAuthController.requireAdmin, saBackupController.startSchedule);
+router.post('/backup/schedules/:id/stop', saAuthController.requireAdmin, saBackupController.stopSchedule);
+router.get('/backup/files/:scheduleType', saAuthController.requireAdmin, saBackupController.getBackupFiles);
+router.post('/backup/restore', saAuthController.requireAdmin, saBackupController.restoreBackup);
+router.get('/backup/files/download/:filename', saAuthController.requireAdmin, saBackupController.downloadBackupFile);
+router.delete('/backup/files/:filename', saAuthController.requireAdmin, saBackupController.deleteBackupFile);
+router.post('/backup/instant/start', saAuthController.requireAdmin, saBackupController.startInstantBackup);
+router.post('/backup/instant/stop', saAuthController.requireAdmin, saBackupController.stopInstantBackup);
+router.get('/backup/instant/status', saAuthController.requireAdmin, saBackupController.checkInstantBackupStatus);
+router.post('/backup/instant/restore', saAuthController.requireAdmin, saBackupController.restoreFromInstantBackup);
+router.post('/backup/restore-from-upload', saAuthController.requireAdmin, fileUpload.single('backupFile'), saBackupController.restoreFromUpload);
 
 // For saCompanyController
 router.get('/sa_company/summary', saMasterToolsController.fetchCompanySummary);
@@ -123,6 +126,8 @@ router.put('/sa_group/:id', saGroupController.updateGroup);
 router.delete('/sa_group/:id', saGroupController.deleteGroup);
 
 // For saGroupMenuController
+router.get('/sa_group_menu/overview', saPermToolsController.groupMenuOverview);
+router.post('/sa_group_menu/:groupId/push_members', saPermToolsController.pushGroupToMembers);
 router.put('/sa_group_menu/:groupId', saGroupMenuController.updateGroupMenu);
 router.delete('/sa_group_menu/:groupId', saGroupMenuController.deleteGroupMenu);
 
@@ -181,7 +186,10 @@ router.get('/sa_doc_number_branch', saDocNumberBranchController.fetchByBranch);
 router.put('/sa_doc_number_branch/:branchId', saDocNumberBranchController.upsertByBranch);
 router.put('/sa_doc_number_branch/:branchId/:docId', saDocNumberBranchController.upsertSingle);
 router.delete('/sa_doc_number_branch/:branchId/:docId', saDocNumberBranchController.deleteSingle);
-router.post('/sa_doc_number_branch/reset', saDocNumberBranchController.resetCounter);
+router.get('/sa_doc_number_branch/reset_list', saAuthController.requireAdmin, saMasterToolsController.docResetList);
+router.post('/sa_doc_number_branch/reset_preview', saAuthController.requireAdmin, saMasterToolsController.docResetPreview);
+router.post('/sa_doc_number_branch/reset_many', saAuthController.requireAdmin, saMasterToolsController.docResetMany);
+router.post('/sa_doc_number_branch/reset', saAuthController.requireAdmin, saDocNumberBranchController.resetCounter);
 
 // For saUserBranchController
 router.get('/sa_user_branch/:userId', saUserBranchController.getBranchesByUserId);
@@ -196,14 +204,18 @@ router.put('/sa_user/:id', saAuthController.injectUserRole, saUserController.upd
 router.delete('/sa_user/:id', saAuthController.injectUserRole, saUserController.deleteUser);
 
 // For saUserDocumentController
+router.get('/sa_user_document/overview', saPermToolsController.userDocOverview);
 router.put('/sa_user_document/:userId', saUserDocumentController.updateRowsByUserId);
 router.delete('/sa_user_document/:userId', saUserDocumentController.deleteRowsByUserId);
 
 // For saUserMenuController
+router.get('/sa_user_menu/overview', saPermToolsController.userMenuOverview);
+router.post('/sa_user_menu/:userId/pull_groups', saPermToolsController.pullGroupsToUser);
 router.put('/sa_user_menu/:userId', saUserMenuController.updateUserMenu);
 router.delete('/sa_user_menu/:userId', saUserMenuController.deleteUserMenu);
 
 // For saModuleApproverController
+router.get('/sa_module_approver/overview', saPermToolsController.approverOverview);
 router.get('/sa_module_approver/by_menu/:menuId', saModuleApproverController.fetchByMenu);
 router.put('/sa_module_approver/reorder',         saModuleApproverController.reorder);
 
@@ -241,6 +253,7 @@ router.put('/login_branding', saAuthController.requireDeveloper, (req, res, next
 
 // For saUserAuditLogController
 router.get('/user_audit_log',              saAuthController.injectUserRole, saUserAuditLogController.getList);
+router.get('/user_audit_log/stats',        saAuthController.injectUserRole, saUserAuditLogController.getStats);
 router.get('/user_audit_log/users',        saAuthController.injectUserRole, saUserAuditLogController.getUsers);
 router.get('/user_audit_log/counts',       saAuthController.requireDeveloper, saUserAuditLogController.getCounts);
 router.delete('/user_audit_log/reset',     saAuthController.requireDeveloper, saUserAuditLogController.deleteLog);

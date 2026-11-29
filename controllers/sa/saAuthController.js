@@ -101,6 +101,30 @@ const requireDeveloper = async (req, res, next) => {
     }
 };
 
+// ผู้ดูแลระบบหรือผู้พัฒนาระบบเท่านั้น (สำรอง/เรียกคืนข้อมูล, เริ่มเลขที่เอกสารใหม่) — ตั้ง req.authUserType ให้ด้วย
+const requireAdmin = async (req, res, next) => {
+    let userId = null;
+    const token = req.headers.authorization?.split(' ')[1];
+    if (token) {
+        try { userId = jwt.verify(token, process.env.JWT_SECRET).id; } catch (_) {}
+    }
+    if (!userId && req.headers['userid']) userId = parseInt(req.headers['userid'], 10);
+    if (!userId) return res.status(403).json({ message: 'ต้องการการยืนยันตัวตน' });
+    try {
+        const t = (await req.dbPool.query('SELECT user_type FROM sa_user WHERE id = $1', [userId])).rows[0]?.user_type;
+        if (t !== 'developer' && t !== 'administrator') {
+            return res.status(403).json({ message: 'ต้องการสิทธิ์ผู้ดูแลระบบหรือผู้พัฒนาระบบ' });
+        }
+        req.authUserId = userId;
+        req.authUserType = t;
+        req.isDeveloper = t === 'developer';
+        next();
+    } catch (err) {
+        console.error('requireAdmin DB error:', err.message);
+        return res.status(500).json({ message: 'เกิดข้อผิดพลาดภายในระบบ' });
+    }
+};
+
 // ─── Session helpers ───────────────────────────────────────────────────────
 
 async function _ensureSessionTable(pool) {
@@ -488,6 +512,7 @@ module.exports = {
     verifyToken,
     injectUserRole,
     requireDeveloper,
+    requireAdmin,
     ensureFirstUserExists,
     login,
     confirmLogin,

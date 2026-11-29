@@ -119,6 +119,10 @@ const startServer = async (databaseName) => {
         console.log('All databases:', allDatabases);
         allDatabases.forEach(async dbName => {
             console.log(`- ${dbName}`);
+            // นโยบายรหัสผ่านทุกฐานข้อมูล (ฐานที่เปิดด้วย node index.js ทำไปแล้วด้านบน)
+            if (dbName !== databaseName) {
+                await saPasswordPolicyController.ensureDefaultPolicyExists(dbName).catch(() => {});
+            }
             await saBackupService.setupAllJobs(dbName);
         })
         app.listen(port, host, () => {

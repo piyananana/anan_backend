@@ -264,3 +264,32 @@ const deleteLog = async (req, res) => {
 };
 
 module.exports = { logLogin, markForced, logLogout, getList, getUsers, getCounts, deleteLog };
+
+// GET /api/sa/user_audit_log/stats — ตัวเลขสรุปของหน้าตรวจสอบการเข้าใช้ (เห็นเฉพาะประเภทผู้ใช้ตามสิทธิ์ผู้เรียก)
+//   online = ยังไม่ได้ Logout (รวมเครื่องที่ปิดไปโดยไม่ Logout), idle_users = ผู้ใช้ใช้งานที่ไม่ได้เข้า 30 วัน
+const getStats = async (req, res) => {
+    const pool = req.dbPool;
+    try {
+        await _ensureAuditTable(pool);
+        const callerType   = await _getCallerType(pool, req);
+        const allowedTypes = TYPE_HIERARCHY[callerType] ?? ['guest'];
+        const r = (await pool.query(`
+            SELECT COUNT(*) FILTER (WHERE logout_at IS NULL)::int online,
+                   COUNT(*) FILTER (WHERE login_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')::int today,
+                   COUNT(DISTINCT user_id) FILTER (WHERE login_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')::int today_users,
+                   COUNT(*) FILTER (WHERE logout_type = 'timeout' AND login_at >= NOW() - INTERVAL '30 days')::int timeout_30d,
+                   COUNT(*) FILTER (WHERE logout_type = 'forced'  AND login_at >= NOW() - INTERVAL '30 days')::int forced_30d,
+                   COUNT(*) FILTER (WHERE login_at >= NOW() - INTERVAL '30 days')::int logins_30d
+              FROM sa_user_audit_log
+             WHERE COALESCE(user_type, 'developer') = ANY($1::text[])`, [allowedTypes])).rows[0];
+        const u = (await pool.query(`
+            SELECT COUNT(*)::int active_users,
+                   COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM sa_user_audit_log l WHERE l.user_id = u.id AND l.login_at >= NOW() - INTERVAL '30 days'))::int idle_users
+              FROM sa_user u WHERE u.status = 'active' AND u.user_type = ANY($1::text[])`, [allowedTypes])).rows[0];
+        res.json({ ...r, ...u });
+    } catch (err) {
+        console.error('auditLog.getStats error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+module.exports.getStats = getStats;

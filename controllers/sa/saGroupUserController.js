@@ -89,15 +89,9 @@ const createGroupUserByUserId = async (req, res) => {
             [groupId, userId]
         );
 
-        // ขั้นตอนที่ 3: เพิ่มสิทธิ์เมนูของกลุ่มไปยังผู้ใช้ใหม่ (ไม่ลบเมนูที่มีอยู่แล้ว)
-        await client.query(
-            `INSERT INTO sa_user_menu (user_id, menu_id)
-            SELECT $1, menu_id
-            FROM sa_group_menu
-            WHERE group_id = $2
-            ON CONFLICT (user_id, menu_id) DO NOTHING`,
-            [userId, groupId]
-        );
+        // ขั้นตอนที่ 3: เพิ่มสิทธิ์เมนูของกลุ่มไปยังผู้ใช้ใหม่ (ไม่ลบเมนู/สิทธิ์ที่มีอยู่แล้ว)
+        // คัดลอกสิทธิ์ ดู/เพิ่ม/แก้ไข/ลบ/อนุมัติ/พิมพ์/ส่งออก ด้วย (รวมกับสิทธิ์เดิม) — เดิมคัดลอกแค่รายการเมนู ผู้ใช้จึงได้แค่ "ดู" (user 2026-11-29)
+        await require('./saPermToolsController').mergeGroupsIntoUser(client, Number(userId), [groupId]);
 
         await client.query('COMMIT'); // Commit Transaction
 

@@ -67,7 +67,7 @@ const fetchUserSummary = async (req, res) => {
             ? (await db.query(`SELECT a.module_code, a.doc_category, a.doc_type, a.approval_level, a.approval_limit, a.payment_limit, a.is_active,
                        m.menu_name, m.menu_name_en
                   FROM sa_module_approver a LEFT JOIN sa_menu m ON m.id = a.menu_id
-                 WHERE a.approver_user_id = $1 ORDER BY a.module_code, a.approval_level`, [id])).rows
+                 WHERE a.approver_user_id = $1 AND a.menu_id IS NOT NULL ORDER BY m.menu_name, a.approval_level`, [id])).rows
                 .map((r) => ({ ...r, approval_limit: r.approval_limit == null ? null : Number(r.approval_limit), payment_limit: r.payment_limit == null ? null : Number(r.payment_limit) })) : [];
         const salesperson = (await hasCol(db, 'cd_salesperson', 'user_id'))
             ? (await db.query(`SELECT salesperson_code, salesperson_name_thai, salesperson_name_eng FROM cd_salesperson WHERE user_id = $1 ORDER BY salesperson_code`, [id])).rows : [];
@@ -421,3 +421,75 @@ const moduleDocSysTypeLock = async (db, id, body) => {
 Object.assign(module.exports, {
     fetchModuleDocUsage, fetchModuleDocSummary, moduleDocUseNextFree, docNumberBranchOverview, moduleDocDeleteBlock, moduleDocSysTypeLock,
 });
+
+
+// ─── เริ่มเลขที่เอกสารใหม่ (user 2026-11-29) ───────────────────────────────────────
+//   GET  /sa_doc_number_branch/reset_list     ตัวนับทั้งหมด: บริษัท (ต่อประเภท) + สาขาที่แยกเลข
+//   POST /sa_doc_number_branch/reset_preview  { items:[{doc_id, branch_id}], start } → เลขแรกที่จะออกจริง (ข้ามเลขที่ใช้แล้ว)
+//   POST /sa_doc_number_branch/reset_many     { items, new_value } เริ่มหลายตัวนับพร้อมกัน (ผู้ดูแลระบบ/ผู้พัฒนาระบบ)
+const docResetList = async (req, res) => {
+    try {
+        const db = req.dbPool;
+        const docs = (await db.query(`SELECT id, doc_code, doc_name_thai, doc_name_eng, sys_module, sys_doc_type, next_running_number
+                                       FROM sa_module_document WHERE is_doc_type AND is_active AND is_auto_numbering ORDER BY sys_module, doc_code`)).rows;
+        const out = docs.map((d) => ({ doc_id: d.id, doc_code: d.doc_code, doc_name_thai: d.doc_name_thai, doc_name_eng: d.doc_name_eng,
+            sys_module: d.sys_module, branch_id: null, branch_code: null, current: Number(d.next_running_number) || 1 }));
+        if (await has(db, 'sa_doc_number_branch') && await has(db, 'cd_branch')) {
+            const byId = new Map(docs.map((d) => [d.id, d]));
+            for (const r of (await db.query(`SELECT nb.doc_id, nb.branch_id, nb.next_running_number, b.branch_code
+                                              FROM sa_doc_number_branch nb JOIN cd_branch b ON b.id = nb.branch_id ORDER BY b.branch_code`)).rows) {
+                const d = byId.get(r.doc_id);
+                if (!d) continue;
+                out.push({ doc_id: d.id, doc_code: d.doc_code, doc_name_thai: d.doc_name_thai, doc_name_eng: d.doc_name_eng,
+                    sys_module: d.sys_module, branch_id: r.branch_id, branch_code: r.branch_code, current: Number(r.next_running_number) || 1 });
+            }
+        }
+        res.json(out);
+    } catch (err) {
+        console.error('Error fetching doc number reset list:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+const docResetPreview = async (req, res) => {
+    try {
+        const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 200) : [];
+        const start = Math.max(1, Number(req.body.start) || 1);
+        const out = [];
+        for (const it of items) {
+            const p = await docNumber.previewFrom(req.dbPool, Number(it.doc_id), { branchId: it.branch_id || null, start });
+            out.push({ doc_id: Number(it.doc_id), branch_id: it.branch_id || null, ...(p || {}) });
+        }
+        res.json(out);
+    } catch (err) {
+        console.error('Error previewing doc number reset:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+const docResetMany = async (req, res) => {
+    const items = Array.isArray(req.body.items) ? req.body.items : [];
+    const value = Math.max(1, parseInt(req.body.new_value, 10) || 1);
+    if (!items.length) return res.status(400).json({ message: 'ไม่ได้เลือกตัวนับ' });
+    const client = await req.dbPool.connect();
+    try {
+        await client.query('BEGIN');
+        let n = 0;
+        for (const it of items) {
+            const r = it.branch_id
+                ? await client.query(`UPDATE sa_doc_number_branch SET next_running_number = $1 WHERE branch_id = $2 AND doc_id = $3`, [value, it.branch_id, it.doc_id])
+                : await client.query(`UPDATE sa_module_document SET next_running_number = $1 WHERE id = $2`, [value, it.doc_id]);
+            n += r.rowCount;
+        }
+        await client.query('COMMIT');
+        res.json({ updated: n, new_value: value });
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Error resetting doc numbers:', err);
+        res.status(500).json({ message: err.message });
+    } finally {
+        client.release();
+    }
+};
+
+Object.assign(module.exports, { docResetList, docResetPreview, docResetMany });

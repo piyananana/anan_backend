@@ -2,6 +2,13 @@
 const saBackupService = require('../../services/saBackupService');
 const { isBackupRunning } = saBackupService; // Import isBackupRunning
 
+// ไฟล์ต้องเป็นของฐานข้อมูลที่ใช้อยู่ (ชื่อไฟล์ขึ้นต้นด้วยชื่อฐานข้อมูล) — user 2026-11-29
+const requireOwnFile = (req, res, filename) => {
+    if (saBackupService.ownsFile(req.headers['x-database-name'], filename)) return true;
+    res.status(403).json({ message: 'ใช้ได้เฉพาะไฟล์สำรองของฐานข้อมูลที่ใช้อยู่' });
+    return false;
+};
+
 const getSchedules = async (req, res) => {
     try {
         const schedules = await req.dbPool.query(`SELECT * FROM sa_backup_schedule ORDER BY id`);
@@ -72,6 +79,7 @@ const getBackupFiles = async (req, res) => {
 
 const restoreBackup = async (req, res) => {
     const { filename } = req.body;
+    if (!requireOwnFile(req, res, filename)) return;
     try {
         const result = await saBackupService.runPgRestore(req, filename);
         res.json(result); // { message, warnings }
@@ -83,6 +91,7 @@ const restoreBackup = async (req, res) => {
 
 const downloadBackupFile = async (req, res) => {
     const { filename } = req.params;
+    if (!requireOwnFile(req, res, filename)) return;
     try {
         const filePath = await saBackupService.getFilePath(filename);
         res.download(filePath, filename);
@@ -94,6 +103,7 @@ const downloadBackupFile = async (req, res) => {
 
 const deleteBackupFile = async (req, res) => {
     const { filename } = req.params;
+    if (!requireOwnFile(req, res, filename)) return;
     try {
         const result = await saBackupService.deleteBackupFile(filename);
         res.json({ message: result });
@@ -134,6 +144,7 @@ const checkInstantBackupStatus = (req, res) => {
 // New Controller: Restore from instant backup
 const restoreFromInstantBackup = async (req, res) => {
     const { filename } = req.body;
+    if (!requireOwnFile(req, res, filename)) return;
     try {
         const result = await saBackupService.restoreFromInstantBackup(req, filename);
         res.json(result); // { message, warnings }
@@ -152,6 +163,11 @@ const restoreFromUpload = async (req, res) => {
     if (!targetDatabase) {
         return res.status(400).json({ message: 'ไม่ระบุฐานข้อมูลปลายทาง' });
     }
+    // restore ไปฐานข้อมูลอื่น (ไม่ใช่ฐานที่ใช้อยู่) ได้เฉพาะผู้พัฒนาระบบ
+    if (targetDatabase !== req.headers['x-database-name'] && req.authUserType !== 'developer') {
+        require('fs').unlink(req.file.path, () => {});
+        return res.status(403).json({ message: 'restore ไปฐานข้อมูลอื่นได้เฉพาะผู้พัฒนาระบบ' });
+    }
     try {
         const result = await saBackupService.runPgRestoreFromUpload(req.file.path, targetDatabase);
         res.json(result); // { message, warnings }
@@ -161,7 +177,27 @@ const restoreFromUpload = async (req, res) => {
     }
 };
 
+const getOverview = async (req, res) => {
+    try {
+        res.json(await saBackupService.overview(req));
+    } catch (error) {
+        console.error('Error fetching backup overview:', error);
+        res.status(500).json({ message: error.message });
+    }
+};
+
+const setKeep = async (req, res) => {
+    try {
+        res.json(await saBackupService.setKeep(req, req.params.type, req.body.keep));
+    } catch (error) {
+        console.error('Error setting backup retention:', error);
+        res.status(500).json({ message: error.message });
+    }
+};
+
 module.exports = {
+    getOverview,
+    setKeep,
     getSchedules,
     getScheduleStatus,
     updateSchedule,

@@ -147,4 +147,14 @@ async function useNextFree(client, docId, branchId = null, date = null) {
     return free;
 }
 
-module.exports = { generateDocNo, previewDocNo, useNextFree, buildDocNo, isDocNoUsed, resolveConfig, docTables };
+/** เลขแรกที่จะออกจริงถ้าเริ่มตัวนับที่ start (ข้ามเลขที่ใช้แล้ว) — หน้าเริ่มเลขที่เอกสารใหม่ */
+async function previewFrom(db, docId, { branchId = null, start = 1, date = null } = {}) {
+    const cfg = await resolveConfig(db, docId, branchId, false);
+    if (!cfg) return null;
+    const d = date || new Date();
+    const s = Math.max(1, Number(start) || 1);
+    const free = await nextFree(db, docId, cfg, d, s);
+    return { source: cfg.source, current: cfg.next_running_number, start: s, first_free: free, first_doc_no: buildDocNo(cfg, d, free), skipped: free - s };
+}
+
+module.exports = { generateDocNo, previewDocNo, previewFrom, useNextFree, buildDocNo, isDocNoUsed, resolveConfig, docTables };

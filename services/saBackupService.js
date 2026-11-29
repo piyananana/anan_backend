@@ -8,6 +8,18 @@ const dbService = require('./saDatabaseService');
 
 const BACKUP_DIR = path.join(__dirname, '..', 'backups');
 
+// จำนวนไฟล์ล่าสุดที่เก็บต่อตารางเวลา (ตั้งได้ที่ sa_backup_schedule.keep_files) — เก่ากว่านั้นลบหลังสำรองเสร็จ
+const DEFAULT_KEEP = { daily: 14, monthly: 12, yearly: 5, instant: 10 };
+const BACKUP_TYPES = ['daily', 'monthly', 'yearly', 'instant'];
+const filePrefix = (db, type) => (type === 'instant' ? `${db}_instant_backup_` : `${db}_Backup_${type}_`);
+// ไฟล์นี้เป็นของฐานข้อมูล db หรือไม่ (ชื่อไฟล์ขึ้นต้นด้วยชื่อฐานข้อมูล + ชนิด) — กันดาวน์โหลด/ลบ/restore ไฟล์ของฐานอื่น
+const ownsFile = (db, filename) => {
+    if (!db || typeof filename !== 'string' || /[\\/]/.test(filename) || !isBackupFileName(filename)) return false;
+    return BACKUP_TYPES.some((t) => filename.startsWith(filePrefix(db, t)));
+};
+const typeOfFile = (db, filename) => BACKUP_TYPES.find((t) => filename.startsWith(filePrefix(db, t))) || null;
+const jobKey = (db, id) => `${db}:${id}`;
+
 // หาโปรแกรม pg_dump / pg_restore / psql: PG_BIN_PATH ใน .env > C:\Program Files\PostgreSQL\<เวอร์ชันสูงสุด>\bin
 // (Windows) > PATH — เครื่องที่ติดตั้ง PostgreSQL ใหม่มักไม่ได้เพิ่มโฟลเดอร์ bin ลง PATH
 const pgTool = (name) => {
@@ -194,10 +206,84 @@ class BackupService {
         const res = await runTool('pg_dump', dumpArgs(dbConfig.options, filePath), dbConfig.options.password);
         if (res.error) {
             console.error('pg_dump error:', res.stderr || res.error.message);
+            await dbConfig.query(`UPDATE sa_backup_schedule SET message = $1 WHERE schedule_type = $2`, ['ล้มเหลว: ' + String(res.stderr || res.error.message).slice(0, 200), scheduleType]).catch(() => {});
             throw toolError(res, 'สำรองข้อมูลไม่สำเร็จ');
         }
         console.log(`Backup completed successfully: ${filePath}`);
+        await dbConfig.query(`UPDATE sa_backup_schedule SET last_backup_time = NOW(), message = 'สำเร็จ' WHERE schedule_type = $1`, [scheduleType]).catch(() => {});
+        await this.pruneFiles(databaseName, scheduleType).catch((e) => console.error('prune error:', e.message));
         return filePath;
+    }
+
+    // ── เก็บไฟล์ล่าสุด N ไฟล์ต่อตารางเวลา ──
+    static async ensureRetention(db) {
+        await db.query(`ALTER TABLE sa_backup_schedule ADD COLUMN IF NOT EXISTS keep_files INTEGER`);
+        // id ใส่เอง: แถวเดิมถูกเพิ่มด้วย id ระบุ ทำให้ sequence ไม่ตรง
+        await db.query(`INSERT INTO sa_backup_schedule (id, schedule_type, is_running)
+                         SELECT COALESCE(MAX(id), 0) + 1, 'instant', FALSE FROM sa_backup_schedule
+                         HAVING NOT COALESCE(bool_or(schedule_type = 'instant'), false)`);
+    }
+
+    static async keepFor(db, type) {
+        try {
+            await this.ensureRetention(db);
+            const r = (await db.query(`SELECT keep_files FROM sa_backup_schedule WHERE schedule_type = $1 ORDER BY id LIMIT 1`, [type])).rows[0];
+            const n = Number(r?.keep_files);
+            return n >= 1 ? n : DEFAULT_KEEP[type];
+        } catch (_) {
+            return DEFAULT_KEEP[type];
+        }
+    }
+
+    static listFiles(databaseName, type) {
+        if (!fs.existsSync(BACKUP_DIR)) return [];
+        const pre = filePrefix(databaseName, type);
+        return fs.readdirSync(BACKUP_DIR).filter((f) => f.startsWith(pre) && isBackupFileName(f)).sort().reverse()
+            .map((name) => {
+                const st = fs.statSync(path.join(BACKUP_DIR, name));
+                return { name, size: st.size, mtime: st.mtime };
+            });
+    }
+
+    static async pruneFiles(databaseName, type) {
+        const db = await dbService.getPool(databaseName);
+        const keep = await this.keepFor(db, type);
+        const old = this.listFiles(databaseName, type).slice(keep);
+        for (const f of old) await fs.promises.unlink(path.join(BACKUP_DIR, f.name)).catch(() => {});
+        if (old.length) console.log(`[${databaseName}] removed ${old.length} old ${type} backup file(s), keeping ${keep}`);
+        return old.length;
+    }
+
+    // ภาพรวมของฐานข้อมูลนี้: ต่อชนิด = จำนวน ขนาด ไฟล์ล่าสุด จำนวนที่เก็บ ครั้งถัดไป + รายการไฟล์
+    static async overview(req) {
+        const databaseName = req.headers['x-database-name'];
+        await this.ensureRetention(req.dbPool);
+        const rows = (await req.dbPool.query(`SELECT * FROM sa_backup_schedule ORDER BY id`)).rows;
+        const types = {};
+        for (const t of BACKUP_TYPES) {
+            const files = this.listFiles(databaseName, t);
+            const row = rows.find((r) => r.schedule_type === t);
+            const job = row ? this.runningJobs[jobKey(databaseName, row.id)] : null;
+            const next = job && typeof job.nextInvocation === 'function' ? job.nextInvocation() : null;
+            types[t] = {
+                schedule_id: row ? row.id : null,
+                keep: row && Number(row.keep_files) >= 1 ? Number(row.keep_files) : DEFAULT_KEEP[t],
+                keep_default: DEFAULT_KEEP[t],
+                files,
+                size: files.reduce((a, f) => a + f.size, 0),
+                next_run: next ? new Date(next.getTime ? next.getTime() : next).toISOString() : null,
+            };
+        }
+        return { database: databaseName, types, schedules: rows };
+    }
+
+    static async setKeep(req, type, keep) {
+        if (!BACKUP_TYPES.includes(type)) throw new Error('ชนิดไม่ถูกต้อง');
+        const n = Math.max(1, Math.min(999, parseInt(keep, 10) || DEFAULT_KEEP[type]));
+        await this.ensureRetention(req.dbPool);
+        await req.dbPool.query(`UPDATE sa_backup_schedule SET keep_files = $1, updated_at = CURRENT_TIMESTAMP WHERE schedule_type = $2`, [n, type]);
+        const removed = await this.pruneFiles(req.headers['x-database-name'], type);
+        return { keep: n, removed };
     }
 
     // ฟังก์ชันสำหรับสั่ง pg_restore
@@ -250,6 +336,7 @@ class BackupService {
                 // instantBackupStatus.lastBackup = now.toISOString();
                 this.instantBackupStatus.lastBackup = timestamp;
                 console.log(`Instant backup completed successfully: ${filePath}`);
+                BackupService.pruneFiles(databaseName, 'instant').catch((e) => console.error('prune error:', e.message));
             });
         } catch (error) {
             console.error('Error starting instant backup process:', error);
@@ -340,11 +427,13 @@ class BackupService {
             jobSchedule = rule;
             console.log(`Setting up monthly backup job for months ${monthly_months} on day ${monthly_day_of_month} at ${monthly_time}`);
         } else if (schedule_type === 'yearly' && yearly_date && yearly_time) {
-            const dateParts = yearly_date ? yearly_date.split('-') : null;
+            const ymd = yearly_date instanceof Date
+                ? `${yearly_date.getFullYear()}-${String(yearly_date.getMonth() + 1).padStart(2, '0')}-${String(yearly_date.getDate()).padStart(2, '0')}`
+                : String(yearly_date).slice(0, 10);
+            const dateParts = ymd.split('-');
             const timeParts = yearly_time ? yearly_time.split(':') : null;
             const rule = new schedule.RecurrenceRule();
-            rule.year = parseInt(dateParts[0]);
-            rule.month = parseInt(dateParts[1]) - 1; // 0-indexed month
+            rule.month = parseInt(dateParts[1]) - 1; // 0-indexed month (ทุกปี)
             rule.date = parseInt(dateParts[2]);
             rule.hour = parseInt(timeParts[0]);
             rule.minute = parseInt(timeParts[1]);
@@ -354,9 +443,10 @@ class BackupService {
         }
 
         if (jobSchedule) {
-            this.runningJobs[id] = schedule.scheduleJob(jobSchedule, () => {
-                // this.runPgDump(databaseName, id);
-                this.runPgDump(databaseName, schedule_type);
+            const key = jobKey(databaseName, id);
+            if (this.runningJobs[key]) this.runningJobs[key].cancel();
+            this.runningJobs[key] = schedule.scheduleJob(jobSchedule, () => {
+                this.runPgDump(databaseName, schedule_type).catch((e) => console.error(`[${databaseName}] scheduled backup failed:`, e.message));
             });
         }
     }
@@ -384,7 +474,7 @@ class BackupService {
             const res = await req.dbPool.query('UPDATE sa_backup_schedule SET is_running = TRUE, progress_percent = 0, message = NULL WHERE id = $1 RETURNING *', [id]);
             const scheduleData = res.rows[0];
             if (scheduleData) {
-                await this.setupJob(req.databaseName, scheduleData); // สร้าง job ใหม่
+                await this.setupJob(req.headers['x-database-name'], scheduleData); // สร้าง job ใหม่
             }
             return scheduleData;
         } catch (e) {
@@ -396,9 +486,10 @@ class BackupService {
     static async stopSchedule(req, id) {
         try {
             await req.dbPool.query('UPDATE sa_backup_schedule SET is_running = FALSE WHERE id = $1', [id]);
-            if (this.runningJobs[id]) {
-                this.runningJobs[id].cancel();
-                delete this.runningJobs[id];
+            const key = jobKey(req.headers['x-database-name'], id);
+            if (this.runningJobs[key]) {
+                this.runningJobs[key].cancel();
+                delete this.runningJobs[key];
                 console.log(`Job for schedule ID ${id} stopped.`);
             }
         } catch (e) {
@@ -507,6 +598,8 @@ class BackupService {
     }
 }
 
+BackupService.ownsFile = ownsFile;
+BackupService.typeOfFile = typeOfFile;
 module.exports = BackupService;
 
 
