@@ -149,6 +149,11 @@ const updateRow = async (req, res) => {
 
 // DELETE row
 const deleteRow = async (req, res) => {
+  // บอกเหตุผลเมื่อมีข้อมูลอื่นใช้อยู่ (user 2026-11-29) — เดิม FK ทำให้ขึ้น Internal server error หรือข้อความกว้าง ๆ
+  try {
+    const block = await require('./cdMasterToolsController').currencyDeleteBlock(req.dbPool, Number(req.params.id));
+    if (block) return res.status(409).json({ message: block, error: block });
+  } catch (e) { console.error('delete check failed:', e.message); }
     const { id } = req.params;
     const client = await req.dbPool.connect(); // ใช้ transaction เพื่อความปลอดภัย
     try {

@@ -92,6 +92,9 @@ const deleteRow = async (req, res) => {
     const { id } = req.params;
     const client = await req.dbPool.connect(); // ใช้ transaction เพื่อความปลอดภัย
     try {
+        // บอกเหตุผลเมื่อมีข้อมูลอื่นใช้สาขานี้ (user 2026-11-29)
+        const block = await require('./cdMasterToolsController').branchDeleteBlock(client, id);
+        if (block) return res.status(409).json({ message: block, error: block });
         await client.query('BEGIN');
         const result = await client.query('DELETE FROM cd_branch WHERE id = $1 RETURNING *', [id]);
 
