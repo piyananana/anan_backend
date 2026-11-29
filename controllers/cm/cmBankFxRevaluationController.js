@@ -54,29 +54,8 @@ const ensureTables = async (client) => {
     await client.query(`ALTER TABLE cm_bank_account ADD COLUMN IF NOT EXISTS branch_id INT REFERENCES cd_branch(id)`);
 };
 
-const generateGlDocNo = async (client, glDocId, date) => {
-    const docRes = await client.query(
-        `SELECT * FROM sa_module_document WHERE id = $1 FOR UPDATE`, [glDocId]);
-    const doc = docRes.rows[0];
-    if (!doc || !doc.is_auto_numbering) return null;
-    const d = new Date(date);
-    const year  = d.getFullYear().toString();
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day   = d.getDate().toString().padStart(2, '0');
-    let docNo = doc.format_prefix || '';
-    const sfx = doc.format_suffix_date || '';
-    if      (sfx === 'YY')       docNo += year.substring(2);
-    else if (sfx === 'YYYY')     docNo += year;
-    else if (sfx === 'YYMM')     docNo += year.substring(2) + month;
-    else if (sfx === 'YYYYMM')   docNo += year + month;
-    else if (sfx === 'YYYYMMDD') docNo += year + month + day;
-    if (doc.format_separator) docNo += doc.format_separator;
-    docNo += doc.next_running_number.toString().padStart(doc.running_length || 4, '0');
-    await client.query(
-        `UPDATE sa_module_document SET next_running_number = next_running_number + 1 WHERE id = $1`,
-        [glDocId]);
-    return docNo;
-};
+// เลขที่เอกสาร GL: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
+const generateGlDocNo = (client, glDocId, date) => require('../../utils/docNumber').generateDocNo(client, glDocId, date, null);
 
 // ── Core: balance (FC + LC per book) for one bank account as of a date ──────
 // Reuses the latest Posted revaluation (if any) as a checkpoint, then adds

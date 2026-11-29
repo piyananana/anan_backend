@@ -347,73 +347,8 @@ const ensureImTransactionTable = async (client) => {
 };
 
 // --- Helper: Generate Document Number (copied from apTransactionController.js — same per-module duplication convention as ap/ar/cm/gl) ---
-const generateDocNo = async (client, docId, date, branchId = null) => {
-    let config = null;
-    let useBranchCounter = false;
-    let branchRowId = null;
-
-    if (branchId) {
-        const branchRes = await client.query(
-            `SELECT * FROM sa_doc_number_branch WHERE doc_id = $1 AND branch_id = $2 FOR UPDATE`,
-            [docId, branchId]
-        );
-        if (branchRes.rows.length > 0) {
-            const globalRes = await client.query(`SELECT * FROM sa_module_document WHERE id = $1`, [docId]);
-            const global = globalRes.rows[0];
-            if (!global || !global.is_auto_numbering) return null;
-            const bc = branchRes.rows[0];
-            config = {
-                format_prefix:       bc.format_prefix      ?? global.format_prefix      ?? '',
-                format_separator:    bc.format_separator   ?? global.format_separator   ?? '',
-                format_suffix_date:  bc.format_suffix_date ?? global.format_suffix_date ?? '',
-                running_length:      bc.running_length     ?? global.running_length     ?? 4,
-                next_running_number: bc.next_running_number,
-            };
-            useBranchCounter = true;
-            branchRowId = bc.id;
-        }
-    }
-    if (!useBranchCounter) {
-        const globalRes = await client.query(`SELECT * FROM sa_module_document WHERE id = $1 FOR UPDATE`, [docId]);
-        const global = globalRes.rows[0];
-        if (!global || !global.is_auto_numbering) return null;
-        config = {
-            format_prefix:       global.format_prefix      || '',
-            format_separator:    global.format_separator   || '',
-            format_suffix_date:  global.format_suffix_date || '',
-            running_length:      global.running_length     || 4,
-            next_running_number: global.next_running_number,
-        };
-    }
-
-    let docNo = config.format_prefix;
-    if (config.format_suffix_date) {
-        const d = new Date(date);
-        const year  = d.getFullYear().toString();
-        const month = (d.getMonth() + 1).toString().padStart(2, '0');
-        const day   = d.getDate().toString().padStart(2, '0');
-        if      (config.format_suffix_date === 'YY')       docNo += year.substring(2);
-        else if (config.format_suffix_date === 'YYYY')     docNo += year;
-        else if (config.format_suffix_date === 'YYMM')     docNo += year.substring(2) + month;
-        else if (config.format_suffix_date === 'YYYYMM')   docNo += year + month;
-        else if (config.format_suffix_date === 'YYYYMMDD') docNo += year + month + day;
-    }
-    if (config.format_separator) docNo += config.format_separator;
-    docNo += config.next_running_number.toString().padStart(config.running_length, '0');
-
-    if (useBranchCounter) {
-        await client.query(
-            `UPDATE sa_doc_number_branch SET next_running_number = next_running_number + 1 WHERE id = $1`,
-            [branchRowId]
-        );
-    } else {
-        await client.query(
-            `UPDATE sa_module_document SET next_running_number = next_running_number + 1 WHERE id = $1`,
-            [docId]
-        );
-    }
-    return docNo;
-};
+// เลขที่เอกสาร: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
+const generateDocNo = (client, docId, date, branchId = null) => require('../../utils/docNumber').generateDocNo(client, docId, date, branchId);
 
 // --- Costing engine ---
 // ตัดสิน actualUnitCost + เขียนผลลง im_stock_balance/im_stock_layer ตาม costing_method ของ item

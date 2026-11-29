@@ -105,6 +105,11 @@ const updateGroup = async (req, res) => {
 const deleteGroup = async (req, res) => {
     const { id } = req.params;
     try {
+        // บอกเหตุผลเมื่อมีกลุ่มย่อยหรือสมาชิก (user 2026-11-29) — ลบได้แล้วล้างสิทธิ์เมนูของกลุ่มก่อน
+        const tools = require('./saMasterToolsController');
+        const block = await tools.groupDeleteBlock(req.dbPool, id);
+        if (block) return res.status(409).json({ message: block, error: block });
+        if (await tools.has(req.dbPool, 'sa_group_menu')) await req.dbPool.query('DELETE FROM sa_group_menu WHERE group_id::text = $1', [String(id)]);
         // ก่อนลบ ตรวจสอบว่ามีหน่วยงานย่อยหรือไม่
         const childUnits = await req.dbPool.query('SELECT COUNT(*) FROM sa_group WHERE parent_id = $1', [id]);
         if (parseInt(childUnits.rows[0].count) > 0) {

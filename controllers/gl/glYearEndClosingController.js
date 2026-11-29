@@ -3,33 +3,8 @@
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const generateDocNo = async (client, docId, date) => {
-  const docConfigRes = await client.query(
-    `SELECT * FROM sa_module_document WHERE id = $1 FOR UPDATE`, [docId]
-  );
-  const config = docConfigRes.rows[0];
-  if (!config || !config.is_auto_numbering) return null;
-
-  let docNo = config.format_prefix || '';
-  if (config.format_suffix_date) {
-    const d = new Date(date);
-    const year  = d.getFullYear().toString();
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day   = d.getDate().toString().padStart(2, '0');
-    if (config.format_suffix_date === 'YY')       docNo += year.substring(2);
-    else if (config.format_suffix_date === 'YYYY') docNo += year;
-    else if (config.format_suffix_date === 'YYMM') docNo += year.substring(2) + month;
-    else if (config.format_suffix_date === 'YYYYMM') docNo += year + month;
-    else if (config.format_suffix_date === 'YYYYMMDD') docNo += year + month + day;
-  }
-  if (config.format_separator) docNo += config.format_separator;
-  docNo += config.next_running_number.toString().padStart(config.running_length, '0');
-  await client.query(
-    `UPDATE sa_module_document SET next_running_number = next_running_number + 1 WHERE id = $1`,
-    [docId]
-  );
-  return docNo;
-};
+// เลขที่เอกสาร: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
+const generateDocNo = (client, docId, date, branchId = null) => require('../../utils/docNumber').generateDocNo(client, docId, date, branchId);
 
 // Insert a GL entry bypassing OPEN check (closing entries go into any period)
 // gl_balance_accum is maintained by DB triggers on gl_entry_header/gl_entry_detail

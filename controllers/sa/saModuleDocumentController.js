@@ -220,6 +220,12 @@ const updateRow = async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(400).json({ message: `Doc.Code ${doc_code} not found.` });
         }
+        // ล็อกโมดูล/ประเภทเอกสารของระบบเมื่อมีเอกสารแล้ว (user 2026-11-29)
+        const lock = await require('./saMasterToolsController').moduleDocSysTypeLock(client, id, req.body);
+        if (lock) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ message: lock, error: lock });
+        }
 
         const result = await client.query(
             `UPDATE sa_module_document SET
@@ -268,6 +274,15 @@ const deleteRow = async (req, res) => {
     const client = await req.dbPool.connect(); // ใช้ transaction เพื่อความปลอดภัย
     try {
         await client.query('BEGIN');
+        // บอกเหตุผลเมื่อลบไม่ได้ แล้วล้างสิทธิ์ผู้ใช้/เลขที่ของสาขาก่อนลบ (user 2026-11-29)
+        const tools = require('./saMasterToolsController');
+        const block = await tools.moduleDocDeleteBlock(client, id);
+        if (block) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ message: block, error: block });
+        }
+        if (await tools.has(client, 'sa_user_document')) await client.query('DELETE FROM sa_user_document WHERE doc_id = $1', [id]);
+        if (await tools.has(client, 'sa_doc_number_branch')) await client.query('DELETE FROM sa_doc_number_branch WHERE doc_id = $1', [id]);
         const result = await client.query('DELETE FROM sa_module_document WHERE id = $1 RETURNING *', [id]);
 
         if (result.rows.length === 0) {

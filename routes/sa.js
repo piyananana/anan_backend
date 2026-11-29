@@ -14,6 +14,7 @@ const saPasswordPolicyController = require('../controllers/sa/saPasswordPolicyCo
 const saDocNumberBranchController = require('../controllers/sa/saDocNumberBranchController');
 const saUserBranchController = require('../controllers/sa/saUserBranchController');
 const saUserController = require('../controllers/sa/saUserController');
+const saMasterToolsController = require('../controllers/sa/saMasterToolsController');
 const saUserDocumentController = require('../controllers/sa/saUserDocumentController');
 const saUserMenuController = require('../controllers/sa/saUserMenuController');
 const saModuleApproverController = require('../controllers/sa/saModuleApproverController');
@@ -107,12 +108,15 @@ router.post('/backup/instant/restore', saBackupController.restoreFromInstantBack
 router.post('/backup/restore-from-upload', fileUpload.single('backupFile'), saBackupController.restoreFromUpload);
 
 // For saCompanyController
+router.get('/sa_company/summary', saMasterToolsController.fetchCompanySummary);
 router.get('/sa_company', saCompanyController.getCompanyInfo);
 router.post('/sa_company', imageUpload.single('logo'), saCompanyController.createCompanyInfo);
 router.put('/sa_company/:id', imageUpload.single('logo'), saCompanyController.updateCompanyInfo);
 
 // For saGroupController
 router.get('/sa_group', saGroupController.getAllGroup);
+router.get('/sa_group/usage', saMasterToolsController.fetchGroupUsage);
+router.get('/sa_group/:id/summary', saMasterToolsController.fetchGroupSummary);
 router.get('/sa_group/:id', saGroupController.getGroupById);
 router.post('/sa_group', saGroupController.createGroup);
 router.put('/sa_group/:id', saGroupController.updateGroup);
@@ -152,6 +156,9 @@ router.post('/sa_menu/:menuId/doc_types', saMenuController.addMenuDocType);
 router.delete('/sa_menu/:menuId/doc_types/:docType', saMenuController.deleteMenuDocType);
 
 // For saModuleDocumentController
+router.get('/sa_module_document/usage', saMasterToolsController.fetchModuleDocUsage);
+router.get('/sa_module_document/:id/summary', saMasterToolsController.fetchModuleDocSummary);
+router.post('/sa_module_document/:id/use_next_free', saMasterToolsController.moduleDocUseNextFree);
 router.get('/sa_module_document', saModuleDocumentController.fetchRows);
 router.get('/sa_module_document/user/:userId', saModuleDocumentController.fetchRowsByUserId);
 router.get('/sa_module_document/module_user/:docCode/:userId', saModuleDocumentController.fetchRowsByModuleUserId);
@@ -169,6 +176,7 @@ router.get('/sa_password_policy', saPasswordPolicyController.getPasswordPolicy);
 router.put('/sa_password_policy/:policy', saPasswordPolicyController.updatePolicy);
 
 // For saDocNumberBranchController
+router.get('/sa_doc_number_branch/overview', saMasterToolsController.docNumberBranchOverview);
 router.get('/sa_doc_number_branch', saDocNumberBranchController.fetchByBranch);
 router.put('/sa_doc_number_branch/:branchId', saDocNumberBranchController.upsertByBranch);
 router.put('/sa_doc_number_branch/:branchId/:docId', saDocNumberBranchController.upsertSingle);
@@ -181,6 +189,8 @@ router.put('/sa_user_branch/:userId', saUserBranchController.updateBranchesByUse
 
 // For saUserController — inject role for all user CRUD
 router.get('/sa_user', saAuthController.injectUserRole, saUserController.getAllUser);
+router.get('/sa_user/usage', saMasterToolsController.fetchUserUsage);
+router.get('/sa_user/:id/summary', saMasterToolsController.fetchUserSummary);
 router.post('/sa_user', saAuthController.injectUserRole, saUserController.createUser);
 router.put('/sa_user/:id', saAuthController.injectUserRole, saUserController.updateUser);
 router.delete('/sa_user/:id', saAuthController.injectUserRole, saUserController.deleteUser);
