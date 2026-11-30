@@ -47,7 +47,7 @@ const fetchBalances = async (req, res) => {
               FROM gl_balance_accum b JOIN gl_posting_period p ON p.id = b.period_id
              WHERE p.fiscal_year_id = $1
              GROUP BY b.account_id`, [fy.id]);
-        res.json({ fiscal_year: fy, rows: r.rows });
+        res.json({ fiscal_year: fy, fiscal_years: await fiscalYears(client), rows: r.rows });
     } catch (err) {
         console.error('gl_account balances:', err);
         res.status(500).json({ message: err.message });
@@ -159,6 +159,53 @@ const accountUsage = async (client, accountId) => {
     return out;
 };
 
+// GET /gl_account/usage_all — ที่ที่ตั้งค่าใช้แต่ละบัญชี (นับรวมต่อหน้าจอ/ช่อง) ครั้งเดียวทุกบัญชี — รายงานผังบัญชี (user 2026-11-30)
+// คืน { rows: [{ account_id, items: [{ module, screen_th, screen_en, field_th, field_en, count }] }] }
+const fetchUsageAll = async (req, res) => {
+    const client = await req.dbPool.connect();
+    try {
+        const fk = (await client.query(`
+            SELECT DISTINCT kcu.table_name, kcu.column_name
+              FROM information_schema.referential_constraints rc
+              JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name AND kcu.constraint_schema = rc.constraint_schema
+              JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.unique_constraint_name AND ccu.constraint_schema = rc.unique_constraint_schema
+             WHERE ccu.table_name = 'gl_account'`)).rows.map(r => [r.table_name, r.column_name]);
+        const cols = (await client.query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`)).rows;
+        const have = new Set(cols.map(x => `${x.table_name}.${x.column_name}`));
+        const seen = new Set();
+        const out = new Map();
+        const push = (id, item) => {
+            if (!out.has(id)) out.set(id, []);
+            out.get(id).push(item);
+        };
+        for (const [t, c] of [...fk, ...NON_FK]) {
+            const key = `${t}.${c}`;
+            if (!USAGE_TABLES[t] || !have.has(key) || seen.has(key)) continue;
+            seen.add(key);
+            const cfg = USAGE_TABLES[t];
+            const [fth, fen] = fieldLabel(c);
+            for (const r of (await client.query(`SELECT "${c}" AS id, COUNT(*)::int AS n FROM "${t}" WHERE "${c}" IS NOT NULL GROUP BY 1`)).rows) {
+                push(Number(r.id), { module: cfg.module, screen_th: cfg.th, screen_en: cfg.en, field_th: fth, field_en: fen, count: r.n });
+            }
+        }
+        if (have.has('gl_fin_report_row_acct.header_account_code') && have.has('gl_fin_report_row.report_id')) {
+            for (const r of (await client.query(`
+                SELECT a.id, COUNT(DISTINCT w.report_id)::int AS n
+                  FROM gl_fin_report_row_acct ra JOIN gl_fin_report_row w ON w.id = ra.row_id
+                  JOIN gl_account a ON a.account_code = ra.header_account_code
+                 GROUP BY a.id`)).rows) {
+                push(Number(r.id), { module: 'GL', screen_th: 'งบการเงิน', screen_en: 'Financial report', field_th: 'หัวบัญชี', field_en: 'Header account', count: r.n });
+            }
+        }
+        res.json({ rows: [...out.entries()].map(([account_id, items]) => ({ account_id, items })) });
+    } catch (err) {
+        console.error('gl_account usage_all:', err);
+        res.status(500).json({ message: err.message });
+    } finally {
+        client.release();
+    }
+};
+
 // GET /gl_account/:id/summary
 const fetchSummary = async (req, res) => {
     const id = Number(req.params.id) || 0;
@@ -237,4 +284,5 @@ const moveNode = async (req, res) => {
     }
 };
 
-module.exports = { resolveFiscalYear, fiscalYears, fetchBalances, fetchSummary, moveNode, tableExists };
+module.exports = {
+    fetchUsageAll, resolveFiscalYear, fiscalYears, fetchBalances, fetchSummary, moveNode, tableExists };

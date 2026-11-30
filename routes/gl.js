@@ -34,6 +34,7 @@ router.get('/gl_account/all', glAccountController.fetchAllRows);
 router.get('/gl_account/control_account', glAccountController.fetchRowsControlAccount);
 // หน้าจอผังบัญชีแบบใหม่ (2026-11-28): ยอดบนต้นไม้, สรุปบัญชี (ยอดรายงวด + ที่ตั้งค่าใช้บัญชี), ลากย้ายใต้หัวบัญชี
 router.get('/gl_account/balances', glAccountToolsController.fetchBalances);
+router.get('/gl_account/usage_all', glAccountToolsController.fetchUsageAll);
 router.get('/gl_account/:id/summary', glAccountToolsController.fetchSummary);
 router.put('/gl_account/:id/move', glAccountToolsController.moveNode);
 router.post('/gl_account', glAccountController.addRow);
