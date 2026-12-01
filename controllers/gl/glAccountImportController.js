@@ -289,8 +289,11 @@ const validateFile = [
         if (r.__rowErrors.length > 0) {
           errors.push({ row: r.__rowNum, accountCode: r.account_code || '(ไม่ระบุ)', errors: r.__rowErrors });
         } else {
-          delete r.__rowNum;
           delete r.__rowErrors;
+          // รหัสที่มีในระบบแล้ว — ตอนนำเข้าจะข้าม ไม่เขียนทับ (ON CONFLICT DO NOTHING) แจ้งตั้งแต่ขั้นตรวจ (user 2026-12-01)
+          r.exists = !!existingCodeMap[r.account_code];
+          r.row_no = r.__rowNum;
+          delete r.__rowNum;
           validatedRows.push(r);
         }
       }
@@ -298,6 +301,7 @@ const validateFile = [
       res.json({
         totalRows: validatedRows.length + errors.length,
         validRows: validatedRows.length,
+        existingRows: validatedRows.filter(r => r.exists).length,
         errorRows: errors.length,
         errors,
         data: validatedRows,

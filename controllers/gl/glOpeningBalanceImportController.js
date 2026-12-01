@@ -301,10 +301,10 @@ const validateFile = [
 
       // ── Pre-fetch lookup tables ──────────────────────────────────────────
       const [periodsR, branchesR, currenciesR, accountsR, dimRulesR, dimValuesR, existingDocsR] = await Promise.all([
-        req.dbPool.query(`SELECT id, period_start_date, period_end_date, gl_status FROM gl_posting_period`),
+        req.dbPool.query(`SELECT id, period_name, period_start_date, period_end_date, gl_status FROM gl_posting_period`),
         req.dbPool.query(`SELECT id, branch_code FROM cd_branch WHERE is_active = true`),
         req.dbPool.query(`SELECT id, currency_code, base_rate, base_currency_flag FROM cd_currency WHERE is_active = true`),
-        req.dbPool.query(`SELECT id, account_code, account_name_thai, account_name_eng, is_active, is_normal_account, branch_required FROM gl_account`),
+        req.dbPool.query(`SELECT id, account_code, account_name_thai, account_name_eng, account_type, is_active, is_normal_account, branch_required FROM gl_account`),
         req.dbPool.query(`SELECT account_id, type_code FROM gl_account_dim_rule WHERE is_required = true`),
         req.dbPool.query(`SELECT id, type_code, value_code FROM gl_dimension_value WHERE is_active = true`),
         req.dbPool.query(`SELECT doc_no FROM gl_entry_header`),
@@ -315,6 +315,7 @@ const validateFile = [
         start: ymd(p.period_start_date),
         end: ymd(p.period_end_date),
         status: p.gl_status,
+        name: p.period_name,
       }));
 
       const branchMap = {};
@@ -542,6 +543,7 @@ const validateFile = [
           account_code: accountCode,
           account_name_thai: account ? account.account_name_thai : null,
           account_name_eng: account ? account.account_name_eng : null,
+          account_type: account ? account.account_type : null, // สำหรับหน้าจอ: เตือนบัญชีรายได้/ค่าใช้จ่าย + สรุปตามประเภท (2026-12-01)
           description: trunc(get('description'), 255),
           branch_id: lineBranchId,
           branch_code: lineBranchRaw ? lineBranchRaw.toUpperCase() : null,
@@ -601,6 +603,7 @@ const validateFile = [
           doc_no: h.doc_no,
           doc_date: h.doc_date,
           period_id: h.period_id,
+          period_name: (periods.find(p => p.id === h.period_id) || {}).name || null,
           ref_no: h.ref_no,
           description: h.description,
           branch_id: h.branch_id,
@@ -618,6 +621,7 @@ const validateFile = [
           account_code: d.account_code,
           account_name_thai: d.account_name_thai,
           account_name_eng: d.account_name_eng,
+          account_type: d.account_type,
           description: d.description,
           branch_id: d.branch_id,
           branch_code: d.branch_code,

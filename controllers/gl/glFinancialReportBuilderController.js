@@ -84,7 +84,22 @@ const findRowCodeUsages = async (client, reportId, rowCode, excludeRowId) => {
 const getReports = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
-        const result = await client.query(`SELECT * FROM gl_fin_report ORDER BY report_code`);
+        // จำนวนบรรทัด/คอลัมน์ + บรรทัดบัญชีที่ยังไม่เลือกบัญชี สำหรับการ์ดรายการงบ (หน้าจอแบบใหม่ user 2026-12-01)
+        //   ฐานที่ยังไม่มีตารางคอลัมน์/เงื่อนไขบัญชี (ยังไม่ได้ migrate) → คืนรายการแบบเดิม
+        let result;
+        try {
+            result = await client.query(`
+            SELECT r.*,
+                   (SELECT COUNT(*)::int FROM gl_fin_report_row x WHERE x.report_id = r.id) AS row_count,
+                   (SELECT COUNT(*)::int FROM gl_fin_report_col c WHERE c.report_id = r.id) AS col_count,
+                   (SELECT COUNT(*)::int FROM gl_fin_report_row x
+                     WHERE x.report_id = r.id AND x.row_kind = 'ACCOUNTS' AND COALESCE(x.row_type, 'BODY') = 'BODY'
+                       AND COALESCE(x.account_from, '') = ''
+                       AND NOT EXISTS (SELECT 1 FROM gl_fin_report_row_acct a WHERE a.row_id = x.id AND a.is_exclude IS NOT TRUE)) AS empty_account_rows
+              FROM gl_fin_report r ORDER BY r.report_code`);
+        } catch (_) {
+            result = await client.query(`SELECT * FROM gl_fin_report ORDER BY report_code`);
+        }
         res.status(200).json(result.rows);
     } catch (err) {
         res.status(500).json({ error: err.message });

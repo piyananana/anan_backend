@@ -1,4 +1,5 @@
 // controllers/gl/glDailyTransactionController.js
+const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 
 const getDailyTransactions = async (req, res) => {
   const {
@@ -9,8 +10,8 @@ const getDailyTransactions = async (req, res) => {
     ref_doc_codes,
     ref_doc_no_from, ref_doc_no_to,
     ref_doc_date_from, ref_doc_date_to,
-    branch_id,
   } = req.query;
+  const branchIds = parseBranchIds(req.query);
 
   if (!fiscal_year_id) {
     return res.status(400).json({ error: 'fiscal_year_id is required' });
@@ -18,19 +19,10 @@ const getDailyTransactions = async (req, res) => {
 
   const client = await req.dbPool.connect();
   try {
-    // 1. Determine target period IDs (skip period 1 = opening balance)
-    let periodIds;
-    if (period_id) {
-      periodIds = [parseInt(period_id)];
-    } else {
-      const periodsRes = await client.query(
-        `SELECT id FROM gl_posting_period
-         WHERE fiscal_year_id = $1 AND period_number > 1
-         ORDER BY period_number ASC`,
-        [fiscal_year_id]
-      );
-      periodIds = periodsRes.rows.map(p => p.id);
-    }
+    // 1. ช่วงงวด: period_from_id..period_to_id (ใหม่) / period_id เดิม = งวดเดียว / ว่าง = ทุกงวดปกติ (ข้ามงวดยกยอด = งวดแรกของปี)
+    const range = await resolvePeriodRange(client, req.query, 'single');
+    if (!range || range.error) return res.json([]);
+    const periodIds = range.rangeIds;
     if (periodIds.length === 0) return res.json([]);
 
     // 2. Build dynamic query
@@ -41,9 +33,10 @@ const getDailyTransactions = async (req, res) => {
         h.description AS header_desc,
         h.ref_doc_no, h.ref_doc_date,
         h.total_debit_lc, h.total_credit_lc,
-        d.doc_code, d.doc_name_thai,
+        d.doc_code, d.doc_name_thai, d.doc_name_eng,
         rd.doc_code  AS ref_doc_code,
         rd.doc_name_thai AS ref_doc_name,
+        rd.doc_name_eng AS ref_doc_name_eng,
         det.id        AS detail_id,
         det.line_no,
         det.account_id,
@@ -90,7 +83,7 @@ const getDailyTransactions = async (req, res) => {
     if (ref_doc_date_from) { params.push(ref_doc_date_from); sql += ` AND h.ref_doc_date >= $${params.length}`; }
     if (ref_doc_date_to)   { params.push(ref_doc_date_to);   sql += ` AND h.ref_doc_date <= $${params.length}`; }
     // สาขาของบรรทัด ถ้าว่างใช้ของหัวรายการ (รายการที่แยกหลายสาขาแสดงเฉพาะบรรทัดของสาขาที่เลือก)
-    if (branch_id)         { params.push(parseInt(branch_id)); sql += ` AND COALESCE(det.branch_id, h.branch_id) = $${params.length}`; }
+    if (branchIds)         { params.push(branchIds); sql += ` AND COALESCE(det.branch_id, h.branch_id) = ANY($${params.length}::int[])`; }
 
     // Order: by header (date, doc_code, doc_no), then detail (debit rows first, then by account_code)
     sql += `
@@ -110,10 +103,12 @@ const getDailyTransactions = async (req, res) => {
           doc_date:        row.doc_date,
           doc_code:        row.doc_code,
           doc_name_thai:   row.doc_name_thai,
+          doc_name_eng:    row.doc_name_eng,
           doc_no:          row.doc_no,
           description:     row.header_desc,
           ref_doc_code:    row.ref_doc_code,
           ref_doc_name:    row.ref_doc_name,
+          ref_doc_name_eng: row.ref_doc_name_eng,
           ref_doc_no:      row.ref_doc_no,
           ref_doc_date:    row.ref_doc_date,
           total_debit_lc:  Number(row.total_debit_lc)  || 0,
@@ -153,7 +148,7 @@ const getDocTypes = async (req, res) => {
   const client = await req.dbPool.connect();
   try {
     const result = await client.query(`
-      SELECT id, doc_code, doc_name_thai, sys_module
+      SELECT id, doc_code, doc_name_thai, doc_name_eng, sys_module
       FROM sa_module_document
       WHERE is_doc_type = TRUE AND is_active = TRUE
       ORDER BY sys_module, doc_code

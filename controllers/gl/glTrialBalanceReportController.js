@@ -1,8 +1,10 @@
 // controllers/gl/glTrialBalanceReportController.js
+const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 
 const getTrialBalance = async (req, res) => {
-  const { fiscal_year_id, period_id, show_dimensions, hide_zero, show_header_totals, branch_id } = req.query;
-  const branchId = branch_id ? parseInt(branch_id) : null;
+  const { show_dimensions, hide_zero } = req.query;
+  // หลายสาขา (branch_ids=1,2) หรือ branch_id เดิม; ว่าง = ทุกสาขา
+  const branchIds = parseBranchIds(req.query);
 
   // Convert string 'true'/'false' to boolean for easier logic
   const isShowDim = show_dimensions === 'true';
@@ -11,36 +13,18 @@ const getTrialBalance = async (req, res) => {
   try {
     const client = await req.dbPool.connect();
     try {
-      // 1. หา Period Config
-      const periodsRes = await client.query(
-        `SELECT id, period_number FROM gl_posting_period 
-         WHERE fiscal_year_id = $1 ORDER BY period_number ASC`,
-        [fiscal_year_id]
-      );
-      if (periodsRes.rows.length === 0) return res.status(400).json({ error: 'No periods found' });
-
-      const allPeriods = periodsRes.rows; // เรียงตาม period_number ASC
-      // งวดแรกสุด = งวดยกยอด, งวดที่เหลือ = งวดปกติ
-      const begPeriod = allPeriods[0];
-      const normalPeriods = allPeriods.slice(1);
-      const begPeriodIds = begPeriod ? [begPeriod.id] : [];
-
-      let targetPeriodIds = [];
-      let prevPeriodIds = [];
-
-      if (period_id) {
-        const pIndex = normalPeriods.findIndex(p => p.id == period_id);
-        if (pIndex === -1) return res.status(400).json({ error: 'Period not found' });
-        targetPeriodIds = [period_id];
-        prevPeriodIds = normalPeriods.slice(0, pIndex).map(p => p.id);
-      } else {
-        targetPeriodIds = normalPeriods.map(p => p.id);
-        prevPeriodIds = [];
-      }
+      // 1. ช่วงงวด: period_from_id..period_to_id (ใหม่) หรือ period_id เดิม (= เฉพาะงวดนั้น) — ว่าง = ทั้งปี
+      //    ยอดยกมา = งวดยกยอด + งวดปกติก่อน "ตั้งแต่"
+      const range = await resolvePeriodRange(client, req.query, 'single');
+      if (!range) return res.status(400).json({ error: 'No periods found' });
+      if (range.error) return res.status(400).json({ error: range.error });
+      const begPeriodIds = range.begIds;
+      const prevPeriodIds = range.prevIds;
+      const targetPeriodIds = range.rangeIds;
 
       // 2. ดึงผังบัญชีทั้งหมด (เพิ่ม parent_id)
       const accountsRes = await client.query(`
-        SELECT id, account_code, account_name_thai, account_name_eng, parent_id, is_normal_account
+        SELECT id, account_code, account_name_thai, account_name_eng, parent_id, is_normal_account, account_type, normal_balance
         FROM gl_account
         ORDER BY account_code ASC
       `);
@@ -112,7 +96,7 @@ const getTrialBalance = async (req, res) => {
           FROM gl_balance_accum t
           JOIN gl_dim_combination c ON c.id = t.combo_id
           WHERE period_id = ANY($1::int[])
-            AND ($4::int IS NULL OR c.branch_id = $4)
+            AND ($4::int[] IS NULL OR c.branch_id = ANY($4::int[]))
           GROUP BY account_id ${dimFields}
         ),
         prev_mvmt AS (
@@ -120,7 +104,7 @@ const getTrialBalance = async (req, res) => {
           FROM gl_balance_accum t
           JOIN gl_dim_combination c ON c.id = t.combo_id
           WHERE period_id = ANY($2::int[])
-            AND ($4::int IS NULL OR c.branch_id = $4)
+            AND ($4::int[] IS NULL OR c.branch_id = ANY($4::int[]))
           GROUP BY account_id ${dimFields}
         ),
         curr_mvmt AS (
@@ -128,7 +112,7 @@ const getTrialBalance = async (req, res) => {
           FROM gl_balance_accum t
           JOIN gl_dim_combination c ON c.id = t.combo_id
           WHERE period_id = ANY($3::int[])
-            AND ($4::int IS NULL OR c.branch_id = $4)
+            AND ($4::int[] IS NULL OR c.branch_id = ANY($4::int[]))
           GROUP BY account_id ${dimFields}
         ),
         -- รวม Keys ทั้งหมดที่เกิดขึ้นในระบบ (Union Distinct)
@@ -162,7 +146,7 @@ const getTrialBalance = async (req, res) => {
         ORDER BY a.account_code ASC
       `;
 
-      const balancesRes = await client.query(sql, [begPeriodIds, prevPeriodIds, targetPeriodIds, branchId]);
+      const balancesRes = await client.query(sql, [begPeriodIds, prevPeriodIds, targetPeriodIds, branchIds]);
       const balances = balancesRes.rows;
 
       // 4. Merge Data & Calculate Rollup (In-Memory)
@@ -275,6 +259,8 @@ const getTrialBalance = async (req, res) => {
           account_name_thai: d.account_name_thai,
           account_name_eng: d.account_name_eng,
           parent_id: d.parent_id, // ส่งกลับไปให้ Frontend
+          account_type: d.account_type,
+          normal_balance: d.normal_balance,
           is_header: !d.is_normal_account,
           // Values
           beg_dr: beg_dr_net, beg_cr: beg_cr_net,

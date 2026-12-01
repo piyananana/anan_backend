@@ -2,6 +2,7 @@
 // Year-end closing: 6-step wizard
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+const { logReverse } = require('../../utils/reverseLog');
 
 // เลขที่เอกสาร: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
 const generateDocNo = (client, docId, date, branchId = null) => require('../../utils/docNumber').generateDocNo(client, docId, date, branchId);
@@ -46,6 +47,59 @@ const createClosingEntry = async (client, { docId, docNo, docDate, periodId, des
 
 // ─── Endpoints ────────────────────────────────────────────────────────────────
 
+// หน้าจอปิดบัญชีแบบใหม่ (user 2026-12-01, project_gl_rest_screens_mock):
+//   เลขที่เอกสารของขั้น 3/4/5 + กำไรสุทธิของปี (ไม่นับรายการปิดบัญชี) ส่งไปพร้อมข้อมูลการปิด
+const CLOSING_EXTRA_SQL = `
+  SELECT y.*,
+         h3.doc_no AS step3_doc_no, to_char(h3.doc_date, 'YYYY-MM-DD') AS step3_doc_date, h3.total_debit_lc AS step3_total,
+         h4.doc_no AS step4_doc_no, to_char(h4.doc_date, 'YYYY-MM-DD') AS step4_doc_date, h4.total_debit_lc AS step4_total,
+         h5.doc_no AS step5_doc_no, to_char(h5.doc_date, 'YYYY-MM-DD') AS step5_doc_date, h5.total_debit_lc AS step5_total,
+         nf.fy_code AS next_fy_code
+    FROM gl_year_end_closing y
+    LEFT JOIN gl_entry_header h3 ON h3.id = y.step3_entry_id
+    LEFT JOIN gl_entry_header h4 ON h4.id = y.step4_entry_id
+    LEFT JOIN gl_entry_header h5 ON h5.id = y.step5_entry_id
+    LEFT JOIN gl_fiscal_year nf ON nf.id = y.next_fiscal_year_id`;
+
+/** กำไร(ขาดทุน)สุทธิของปี = รายได้ − ค่าใช้จ่าย จากรายการที่ผ่านแล้ว ไม่นับรายการปิดบัญชีขั้น 3 */
+const netIncomeOf = async (db, fyId, excludeEntryId) => {
+  const r = await db.query(`
+    SELECT COALESCE(SUM(d.credit_lc - d.debit_lc), 0) AS net
+      FROM gl_entry_detail d
+      JOIN gl_entry_header h ON h.id = d.header_id AND h.status = 'Posted'
+      JOIN gl_posting_period p ON p.id = h.period_id AND p.fiscal_year_id = $1
+      JOIN gl_account a ON a.id = d.account_id
+     WHERE a.account_type IN ('REVENUE', 'EXPENSE')
+       AND ($2::int IS NULL OR h.id <> $2)`, [fyId, excludeEntryId || null]);
+  return Number(r.rows[0].net);
+};
+
+const withExtra = async (db, id) => {
+  const row = (await db.query(`${CLOSING_EXTRA_SQL} WHERE y.id = $1`, [id])).rows[0];
+  if (row) row.net_income = await netIncomeOf(db, row.fiscal_year_id, row.step3_entry_id);
+  return row;
+};
+
+// GET /gl_year_end_closing_list — ทุกปีบัญชี + สถานะการปิด (รายการปีด้านซ้ายของหน้าจอ)
+const listClosings = async (req, res) => {
+  try {
+    const years = (await req.dbPool.query(`
+      SELECT f.id AS fiscal_year_id, f.fy_code, f.description, f.is_active,
+             to_char(f.year_start_date, 'YYYY-MM-DD') AS year_start_date,
+             to_char(f.year_end_date, 'YYYY-MM-DD') AS year_end_date,
+             c.id AS closing_id
+        FROM gl_fiscal_year f
+        LEFT JOIN LATERAL (SELECT id FROM gl_year_end_closing WHERE fiscal_year_id = f.id ORDER BY id DESC LIMIT 1) c ON TRUE
+       ORDER BY f.year_start_date DESC`)).rows;
+    for (const y of years) {
+      y.closing = y.closing_id ? await withExtra(req.dbPool, y.closing_id) : null;
+    }
+    res.json(years);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
 // GET /gl_year_end_closing/:fiscalYearId  — get or init closing session
 const getOrInitClosing = async (req, res) => {
   const { fiscalYearId } = req.params;
@@ -60,9 +114,61 @@ const getOrInitClosing = async (req, res) => {
         [fiscalYearId]
       );
     }
-    res.status(200).json(result.rows[0]);
+    res.status(200).json(await withExtra(req.dbPool, result.rows[0].id));
   } catch (err) {
     res.status(500).json({ message: err.message });
+  }
+};
+
+// POST /gl_year_end_closing/:id/undo/:step — ย้อนขั้นตอน 2-5 ก่อนล็อคปี (user 2026-12-01)
+//   ทำได้เมื่อขั้นถัดไปยังไม่ทำ; ขั้น 3/4/5: รายการปิดบัญชีกลับเป็นร่าง (trigger ตัดยอดสะสม) แล้วเปลี่ยนเป็น Deleted
+//   เก็บไว้ตรวจสอบ + บันทึกเหตุผลใน sa_document_reverse_log
+const STEP_COLS = {
+  2: { ok: 'step2_adjusting_ok', next: 'step3_closing_ok' },
+  3: { ok: 'step3_closing_ok', entry: 'step3_entry_id', next: 'step4_transfer_ok' },
+  4: { ok: 'step4_transfer_ok', entry: 'step4_entry_id', next: 'step5_carry_forward_ok' },
+  5: { ok: 'step5_carry_forward_ok', entry: 'step5_entry_id', next: 'step6_lock_ok' },
+};
+const undoStep = async (req, res) => {
+  const { id } = req.params;
+  const step = Number(req.params.step);
+  const reason = (req.body?.reason || '').trim();
+  const userId = req.body?.user_id || req.headers['userid'] || null;
+  const cols = STEP_COLS[step];
+  if (!cols) return res.status(400).json({ message: 'Only steps 2-5 can be undone' });
+  if (!reason) return res.status(400).json({ message: 'กรุณาระบุเหตุผล' });
+
+  const client = await req.dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const closing = (await client.query(`SELECT * FROM gl_year_end_closing WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!closing) throw new Error('Closing session not found');
+    if (closing.step6_lock_ok) throw new Error('ปีบัญชีถูกล็อคแล้ว ย้อนขั้นตอนไม่ได้');
+    if (!closing[cols.ok]) throw new Error(`ขั้นที่ ${step} ยังไม่ได้ทำ`);
+    if (closing[cols.next]) throw new Error(`ต้องย้อนขั้นที่ ${step + 1} ก่อน`);
+
+    if (cols.entry && closing[cols.entry]) {
+      const entryId = closing[cols.entry];
+      const h = (await client.query(`SELECT id, doc_no, status FROM gl_entry_header WHERE id = $1 FOR UPDATE`, [entryId])).rows[0];
+      if (h && h.status !== 'Deleted') {
+        await client.query(`UPDATE gl_entry_header SET status = 'Draft', posted_by = NULL, posted_at = NULL, updated_by = $2, updated_at = NOW() WHERE id = $1`, [entryId, userId]);
+        await client.query(`UPDATE gl_entry_header SET status = 'Deleted', updated_by = $2, updated_at = NOW() WHERE id = $1`, [entryId, userId]);
+        await logReverse(client, {
+          sysModule: '01', tableName: 'gl_entry_header', recordId: entryId,
+          docNo: h.doc_no, fromStatus: h.status, toStatus: 'Deleted', reason: `ย้อนขั้นปิดบัญชีสิ้นปีที่ ${step}: ${reason}`, userId,
+        });
+      }
+    }
+    const extra = cols.entry ? `, ${cols.entry} = NULL` : '';
+    const nextFy = step === 5 ? ', next_fiscal_year_id = NULL' : '';
+    await client.query(`UPDATE gl_year_end_closing SET ${cols.ok} = FALSE${extra}${nextFy}, updated_at = NOW() WHERE id = $1`, [id]);
+    await client.query('COMMIT');
+    res.json(await withExtra(req.dbPool, id));
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(400).json({ message: err.message });
+  } finally {
+    client.release();
   }
 };
 
@@ -92,7 +198,21 @@ const runStep1 = async (req, res) => {
     `, [fyId]);
     const unbalancedCount = Number(unbalancedRes.rows[0].cnt);
 
-    const step1Result = { unposted_count: unpostedCount, unbalanced_count: unbalancedCount };
+    // คำเตือน (ไม่บังคับ): งวด GL ของปีที่ยังเปิด และงวดของโมดูลอื่นที่ยังเปิด (user 2026-12-01)
+    //   คอลัมน์สถานะโมดูลมีไม่ครบทุกฐาน (เช่น cm_status) จึงอ่านจาก information_schema
+    const statusCols = (await pool.query(`
+      SELECT column_name FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'gl_posting_period'
+         AND column_name IN ('gl_status', 'ar_status', 'ap_status', 'im_status', 'cm_status')`)).rows.map(r => r.column_name);
+    const openPeriods = {};
+    for (const c of statusCols) {
+      const r = await pool.query(
+        `SELECT period_name FROM gl_posting_period
+          WHERE fiscal_year_id = $1 AND COALESCE(${c}, 'OPEN') = 'OPEN' ORDER BY period_start_date`, [fyId]);
+      openPeriods[c.replace('_status', '').toUpperCase()] = r.rows.map(x => x.period_name);
+    }
+
+    const step1Result = { unposted_count: unpostedCount, unbalanced_count: unbalancedCount, open_periods: openPeriods, checked_at: new Date().toISOString() };
     const ok = unpostedCount === 0 && unbalancedCount === 0;
 
     await pool.query(
@@ -124,7 +244,7 @@ const previewStep3 = async (req, res) => {
       SELECT
         a.id          AS account_id,
         a.account_code,
-        a.account_name_thai,
+        a.account_name_thai, a.account_name_eng,
         a.account_type,
         COALESCE(d.branch_id, h.branch_id) AS branch_id, br.branch_code,
         COALESCE(SUM(d.debit_lc - d.credit_lc), 0) AS net_balance
@@ -134,7 +254,7 @@ const previewStep3 = async (req, res) => {
       JOIN gl_posting_period p ON p.id = h.period_id AND p.fiscal_year_id = $1
       LEFT JOIN cd_branch br ON br.id = COALESCE(d.branch_id, h.branch_id)
       WHERE a.account_type = ANY($2::text[]) OR a.account_type = ANY($3::text[])
-      GROUP BY a.id, a.account_code, a.account_name_thai, a.account_type, COALESCE(d.branch_id, h.branch_id), br.branch_code
+      GROUP BY a.id, a.account_code, a.account_name_thai, a.account_name_eng, a.account_type, COALESCE(d.branch_id, h.branch_id), br.branch_code
       HAVING ABS(SUM(d.debit_lc - d.credit_lc)) > 0.001
       ORDER BY a.account_code, br.branch_code NULLS FIRST
     `, [fyId, config.revenue_account_types, config.expense_account_types]);
@@ -402,7 +522,7 @@ const previewStep5 = async (req, res) => {
       SELECT
         a.id AS account_id,
         a.account_code,
-        a.account_name_thai,
+        a.account_name_thai, a.account_name_eng,
         a.account_type,
         COALESCE(d.branch_id, h.branch_id) AS branch_id, br.branch_code,
         COALESCE(SUM(d.debit_lc - d.credit_lc), 0) AS net_balance
@@ -412,7 +532,7 @@ const previewStep5 = async (req, res) => {
       JOIN gl_posting_period p ON p.id = h.period_id AND p.fiscal_year_id = $1
       LEFT JOIN cd_branch br ON br.id = COALESCE(d.branch_id, h.branch_id)
       WHERE a.account_type != ALL($2::text[])
-      GROUP BY a.id, a.account_code, a.account_name_thai, a.account_type, COALESCE(d.branch_id, h.branch_id), br.branch_code
+      GROUP BY a.id, a.account_code, a.account_name_thai, a.account_name_eng, a.account_type, COALESCE(d.branch_id, h.branch_id), br.branch_code
       HAVING ABS(SUM(d.debit_lc - d.credit_lc)) > 0.001
       ORDER BY a.account_code, br.branch_code NULLS FIRST
     `, [closing.fiscal_year_id, allTypes]);
@@ -572,6 +692,8 @@ const confirmStep6 = async (req, res) => {
 };
 
 module.exports = {
+  listClosings,
+  undoStep,
   getOrInitClosing,
   runStep1,
   confirmStep2,

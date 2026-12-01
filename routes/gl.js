@@ -105,6 +105,8 @@ router.post('/gl_period_close_request/:id/reject', glPeriodController.rejectClos
 router.post('/gl_period_close_request/:id/cancel', glPeriodController.cancelCloseRequest);
 // Router สำหรับจัดการข้อมูลรายงาน Trial Balance
 router.get('/gl_trial_balance', glTrialBalanceReportController.getTrialBalance);
+// รายการบัญชีที่ยังเป็นร่างในช่วงงวด/สาขาของรายงาน (ทุกรายงาน GL)
+router.get('/gl_report/pending_drafts', require('../utils/glReportRange').getPendingDrafts);
 // Router สำหรับรายงานงบดุล (Balance Sheet)
 router.get('/gl_balance_sheet', glBalanceSheetController.getBalanceSheet);
 // Router สำหรับรายงานงบกำไรขาดทุน (Income Statement)
@@ -170,6 +172,8 @@ router.put('/gl_adjusting_template/:id', glAdjustingTemplateController.updateRow
 router.delete('/gl_adjusting_template/:id', glAdjustingTemplateController.deleteRow);
 
 // Year-End Closing Wizard
+router.get('/gl_year_end_closing_list', glYearEndClosingController.listClosings); // หน้าจอปิดบัญชีแบบใหม่ 2026-12-01
+router.post('/gl_year_end_closing/:id/undo/:step', glYearEndClosingController.undoStep);
 router.get('/gl_year_end_closing/:fiscalYearId', glYearEndClosingController.getOrInitClosing);
 router.post('/gl_year_end_closing/:id/step1', glYearEndClosingController.runStep1);
 router.post('/gl_year_end_closing/:id/step2/confirm', glYearEndClosingController.confirmStep2);
