@@ -1,6 +1,6 @@
 // controllers/ap/apResetController.js — ล้างข้อมูลหลัก/การตั้งค่าของ AP (เครื่องมือผู้พัฒนาระบบ)
 // ธุรกรรมล้างที่หน้าจอ "ล้างธุรกรรมทุกโมดูล" (saSystemResetController) — ต้องไม่มีธุรกรรมค้างก่อนจึงจะล้างที่นี่ได้
-const { transactionTotal, rejectIfTransactions } = require('../../utils/resetGuard');
+const { transactionTotal, rejectIfTransactions, clearRefs } = require('../../utils/resetGuard');
 
 async function _checkDeveloper(req) {
     const userId = req.headers['userid'];
@@ -48,7 +48,8 @@ const getCounts = async (req, res) => {
         let vendorRunning = null;
         try {
             const r = await req.dbPool.query(
-                `SELECT is_auto_numbering, next_running_number FROM ap_vendor_running ORDER BY id LIMIT 1`
+                `SELECT is_auto_numbering, next_running_number, format_prefix, format_separator, running_length
+                   FROM ap_vendor_running ORDER BY id LIMIT 1`
             );
             vendorRunning = r.rows[0] || null;
         } catch (_) {}
@@ -65,7 +66,19 @@ const getCounts = async (req, res) => {
             yearEndConfigured = r.rows.length > 0;
         } catch (_) {}
 
+        // ตัวเลขผลกระทบ (ส่วนที่ 3): ประเภทผู้ขาย, ผู้ขายที่อ้างอิงกลุ่ม, ข้อมูลย่อย, ผู้ขายเริ่มต้นซื้อเงินสดของ IM
+        const one = async (sql) => { try { return Number((await req.dbPool.query(sql)).rows[0]?.n) || 0; } catch (_) { return 0; } };
+        const [individual, withGroup, childRows, imDefaultVendor] = await Promise.all([
+            one(`SELECT COUNT(*) AS n FROM ap_vendor WHERE vendor_type = 'individual'`),
+            one(`SELECT COUNT(*) AS n FROM ap_vendor WHERE vendor_group_id IS NOT NULL`),
+            one(`SELECT (SELECT COUNT(*) FROM ap_vendor_address) + (SELECT COUNT(*) FROM ap_vendor_contact) + (SELECT COUNT(*) FROM ap_vendor_bank_account) AS n`),
+            one(`SELECT COUNT(*) AS n FROM im_gl_account_setup WHERE default_vendor_id IS NOT NULL`),
+        ]);
         res.json({
+            ap_vendor_individual:   individual,
+            ap_vendor_with_group:   withGroup,
+            ap_vendor_child_rows:   childRows,
+            im_default_vendor:      imDefaultVendor,
             transactions_total:     transactionsTotal,
             ap_vendor:              vendorCount,
             ap_vendor_group:        vendorGroupCount,
@@ -116,6 +129,8 @@ const resetMasterData = async (req, res) => {
         // ผู้ขาย (ที่อยู่/ผู้ติดต่อ/บัญชีธนาคาร ลบตาม CASCADE) — ลบก่อนกลุ่มผู้ขายเพื่อให้ FK vendor_group_id ว่างก่อน
         if (resetVendors) {
             await runStep('ap_vendor', async () => {
+                // ล้างช่องที่อ้างอิงผู้ขาย (เช่น ผู้ขายเริ่มต้นซื้อเงินสดในตั้งค่า GL ของ IM) ก่อนลบ ไม่เช่นนั้นติด FK
+                Object.assign(deleted, await clearRefs(client, 'ap_vendor'));
                 const r = await client.query(`DELETE FROM ap_vendor RETURNING id`);
                 deleted.ap_vendor = r.rowCount;
             });

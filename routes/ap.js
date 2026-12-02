@@ -75,6 +75,7 @@ router.get('/ap_movement_report',        apMovementReportController.getMovementR
 router.get('/ap_payment_report',         apPaymentReportController.getPaymentReport);
 router.get('/ap_transaction_report',     apTransactionReportController.getTransactionReport);
 router.get('/ap_credit_limit_report',   apCreditLimitReportController.getCreditLimitReport);
+router.get('/ap_report/pending_drafts', require('../utils/apReportFilter').getPendingDrafts); // รายงาน AP แบบใหม่ 2026-12-02
 
 // ── WHT Report ────────────────────────────────────────────────────────────
 router.get('/ap_wht_report', apWhtReportController.fetchWhtReport);

@@ -1,11 +1,12 @@
 // controllers/ap/apMovementReportController.js
 const { today } = require('../../utils/dateUtil');
+const { apReportFilters } = require('../../utils/apReportFilter');
 // รายงานการเคลื่อนไหวเจ้าหนี้ (AP Movement Report)
 
-// DR_TYPES: PI(10), DN(50) → เพิ่มยอดเจ้าหนี้
-const DR_TYPES  = ['10', '50'];
-// CR_TYPES: CN(30), จ่ายมัดจำ(60), คืนมัดจำ(65), ชำระ(80) → ลดยอดเจ้าหนี้
-const CR_TYPES  = ['30', '60', '65', '80'];
+// DR_TYPES: PI(10), DN(50), DN ใบแจ้งหนี้(55) → เพิ่มยอดเจ้าหนี้ (55 เดิมตกหล่น 2026-12-02)
+const DR_TYPES  = ['10', '50', '55'];
+// CR_TYPES: CN(30), CN ใบแจ้งหนี้(35), จ่ายมัดจำ(60), คืนมัดจำ(65), ชำระ(80) → ลดยอดเจ้าหนี้ (35 เดิมตกหล่น)
+const CR_TYPES  = ['30', '35', '60', '65', '80'];
 // ADV_TYPES: advance payment/return ที่อาจถูกตัดแยก
 const ADV_TYPES = ['60', '65'];
 
@@ -34,24 +35,8 @@ const getMovementReport = async (req, res) => {
         ];
         const filters = [];
 
-        if (vendor_group_id) {
-            const groupIds = String(vendor_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`v.vendor_group_id = ANY($${params.length})`);
-            }
-        }
-        if (vendor_code_from) {
-            params.push(vendor_code_from);
-            filters.push(`t.vendor_code >= $${params.length}`);
-        }
-        if (vendor_code_to) {
-            params.push(vendor_code_to);
-            filters.push(`t.vendor_code <= $${params.length}`);
-        }
+        // ตัวกรองผู้ขายมาตรฐาน (ช่วงรหัส หลายกลุ่ม ประเภท หลายสาขา สกุลเงิน) — utils/apReportFilter.js
+        filters.push(...apReportFilters(req.query, params, { t: 't', v: 'v', code: 't.vendor_code' }));
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')

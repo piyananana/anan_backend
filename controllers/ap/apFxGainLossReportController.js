@@ -1,5 +1,7 @@
 // controllers/ap/apFxGainLossReportController.js
 const { today } = require('../../utils/dateUtil');
+const { apReportFilters } = require('../../utils/apReportFilter');
+const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // รายงานกำไร/ขาดทุนจากอัตราแลกเปลี่ยน (AP FX Gain/Loss Report)
 // คำนวณจาก: applied_amount_fc × (payment.exchange_rate − invoice.exchange_rate)
 // หมายเหตุ: AP → จ่ายอัตราสูงกว่าตั้งหนี้ = ขาดทุน, จ่ายต่ำกว่า = กำไร
@@ -21,37 +23,14 @@ const getFxGainLossReport = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         // ─── ดึง base currency ───────────────────────────────────────────────
-        const baseCurRes = await client.query(
-            `SELECT currency_code FROM cd_currency WHERE base_currency_flag = TRUE LIMIT 1`
-        );
-        const baseCurrencyCode = baseCurRes.rows[0]?.currency_code || 'THB';
+        const baseCurrencyCode = await getBaseCurrencyCode(client);
 
         // ─── Build filter params ─────────────────────────────────────────────
         const params  = [dateFrom, dateTo, baseCurrencyCode];
         const filters = [];
 
-        if (currency_code) {
-            params.push(currency_code);
-            filters.push(`pay.currency_code = $${params.length}`);
-        }
-        if (vendor_group_id) {
-            const groupIds = String(vendor_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`v.vendor_group_id = ANY($${params.length})`);
-            }
-        }
-        if (vendor_code_from) {
-            params.push(vendor_code_from);
-            filters.push(`pay.vendor_code >= $${params.length}`);
-        }
-        if (vendor_code_to) {
-            params.push(vendor_code_to);
-            filters.push(`pay.vendor_code <= $${params.length}`);
-        }
+        // ตัวกรองผู้ขายมาตรฐานบนใบจ่ายชำระ (ช่วงรหัส หลายกลุ่ม ประเภท หลายสาขา หลายสกุลเงิน; currency_code เดิมยังใช้ได้)
+        filters.push(...apReportFilters(req.query, params, { t: 'pay', v: 'v', code: 'pay.vendor_code' }));
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
@@ -83,7 +62,7 @@ const getFxGainLossReport = async (req, res) => {
             LEFT JOIN ap_vendor v       ON v.id    = pay.vendor_id
             WHERE pay.status          = 'Posted'
               AND pd.sys_doc_type     = '80'
-              AND id.sys_doc_type     IN ('10', '50')
+              AND id.sys_doc_type     IN ('10', '50', '55')
               AND a.apply_type        = 'invoice'
               AND pay.currency_code  != $3
               AND pay.doc_date       >= $1::date

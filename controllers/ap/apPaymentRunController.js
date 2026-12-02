@@ -1,3 +1,4 @@
+const { openRefSelect, findOpenConflict, conflictMessage } = require('../../utils/apPayGuard');
 // controllers/ap/apPaymentRunController.js
 
 const { generateNextRunNumber } = require('./apPaymentRunRunningController');
@@ -138,6 +139,13 @@ const createRun = async (req, res) => {
     try {
         await client.query('BEGIN');
         await ensureApPaymentRunColumns(req.dbPool);
+        // กันจ่ายซ้ำ: ใบเดียวกันซ้ำในฉบับ หรืออยู่ในใบขออนุมัติจ่าย/ชุดจ่ายอื่นที่ยังไม่จ่าย (2026-12-02)
+        {
+            const ids = lines.map(l => Number(l.ap_transaction_id)).filter(Boolean);
+            if (new Set(ids).size !== ids.length) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'เลือกใบตั้งหนี้ซ้ำในใบขออนุมัติจ่ายเดียวกัน' }); }
+            const c = await findOpenConflict(client, ids);
+            if (c) { await client.query('ROLLBACK'); return res.status(400).json({ message: conflictMessage(c) }); }
+        }
         const runNumber = await generateRunNumber(client, run_date);
         const total = lines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0);
         const hRes = await client.query(`
@@ -201,6 +209,13 @@ const updateRun = async (req, res) => {
         const existing = await client.query(`SELECT status FROM ap_payment_run WHERE id=$1`, [id]);
         if (existing.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Not found' }); }
         if (existing.rows[0].status !== 'Draft') { await client.query('ROLLBACK'); return res.status(400).json({ message: 'แก้ไขได้เฉพาะเอกสาร Draft เท่านั้น' }); }
+        // กันจ่ายซ้ำ (ไม่นับฉบับนี้เอง) (2026-12-02)
+        {
+            const ids = lines.map(l => Number(l.ap_transaction_id)).filter(Boolean);
+            if (new Set(ids).size !== ids.length) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'เลือกใบตั้งหนี้ซ้ำในใบขออนุมัติจ่ายเดียวกัน' }); }
+            const c = await findOpenConflict(client, ids, { excludeRunId: Number(id) });
+            if (c) { await client.query('ROLLBACK'); return res.status(400).json({ message: conflictMessage(c) }); }
+        }
 
         const total = lines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0);
         await client.query(`
@@ -421,7 +436,8 @@ const fetchMyPending = async (req, res) => {
 
 // --- GET open invoices for payment run picker ---
 const fetchOpenInvoicesForRun = async (req, res) => {
-    const { vendor_code, date_from, date_to, payment_method_id, due_date_max, ref_no } = req.query;
+    const { vendor_code, date_from, date_to, payment_method_id, due_date_max, ref_no, run_id } = req.query;
+    const exRun = parseInt(run_id, 10) || null; // ฉบับที่กำลังแก้ — ไม่นับว่าซ้ำ
     await req.dbPool.query(`ALTER TABLE ap_vendor ADD COLUMN IF NOT EXISTS payment_method_id INTEGER`).catch(() => {});
     let query = `
         SELECT t.id AS txn_id, t.doc_no, t.doc_date, t.due_date, t.ref_no,
@@ -429,14 +445,15 @@ const fetchOpenInvoicesForRun = async (req, res) => {
                t.currency_code, t.exchange_rate,
                v.id AS vendor_id, v.vendor_code, v.vendor_name_th, v.vendor_name_en,
                b.bank_name, b.branch_name AS bank_branch_name,
-               b.account_number, b.account_name
+               b.account_number, b.account_name,
+               t.branch_id, ${openRefSelect('t', exRun ? String(exRun) : 'NULL')}
         FROM ap_transaction t
         JOIN sa_module_document d ON d.id = t.doc_id
         JOIN ap_vendor v ON v.id = t.vendor_id
         LEFT JOIN ap_vendor_bank_account b ON b.vendor_id = t.vendor_id AND b.is_default = true
         WHERE t.status = 'Posted'
           AND t.balance_amount_lc > 0.005
-          AND d.sys_doc_type IN ('10','50')`;
+          AND d.sys_doc_type IN ('10','50','55')`;
     const params = [];
     let pi = 1;
     if (vendor_code) { params.push(`%${vendor_code.toUpperCase()}%`); query += ` AND UPPER(v.vendor_code) LIKE $${pi++}`; }

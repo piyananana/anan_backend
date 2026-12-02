@@ -11,6 +11,8 @@
  * Returns vendors with aggregated addresses / contacts / bank_accounts
  * so the frontend never needs N+1 fetchRow calls.
  */
+const { apReportFilters } = require('../../utils/apReportFilter');
+
 const fetchReport = async (req, res) => {
   const { group_ids, code_from, code_to, status } = req.query;
 
@@ -55,6 +57,10 @@ const fetchReport = async (req, res) => {
     // สถานะ
     if (status === 'active')   conds.push(`v.is_active = TRUE`);
     if (status === 'inactive') conds.push(`v.is_active = FALSE`);
+
+    // ตัวกรองผู้ขายมาตรฐาน (2026-12-02): vendor_code_from/to, vendor_group_id, vendor_types, currency_codes — ชื่อเดิมยังใช้ได้
+    conds.push(...apReportFilters(req.query, params, { t: null, v: 'v' }));
+    p = params.length + 1;
 
     const where = conds.length > 0 ? 'AND ' + conds.join(' AND ') : '';
 

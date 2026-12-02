@@ -101,8 +101,23 @@ const YES_VALUES = ['y', 'yes', 'true', '1', 'ใช่'];
 // GET /ap_vendor/import/template
 const getTemplate = async (req, res) => {
   // การตั้งค่ารหัสอัตโนมัติ — หน้าจอใช้แสดงคำเตือนว่ารหัสเจ้าหนี้ใหม่มาจากไหน
-  let autoNumbering = false, autoGroupCodes = [];
+  let autoNumbering = false, autoGroupCodes = [], running = null, refs = {};
   if (req.dbPool) {
+    // รหัสอ้างอิงที่ใช้ได้ (แผงซ้ายของหน้าจอนำเข้า) + รูปแบบรหัสอัตโนมัติ
+    const q = (sql) => req.dbPool.query(sql).then(r => r.rows).catch(() => []);
+    const [grp, bt, pm, acc, cur, pl, run] = await Promise.all([
+      q(`SELECT group_code AS code, group_name_thai AS name_th, group_name_eng AS name_en FROM ap_vendor_group WHERE is_active = true ORDER BY group_code`),
+      q(`SELECT business_type_code AS code, business_type_name_thai AS name_th, business_type_name_eng AS name_en FROM cd_business_type WHERE is_active = true ORDER BY 1`),
+      q(`SELECT method_code AS code, method_name_th AS name_th, method_name_en AS name_en FROM cm_payment_method WHERE is_active = true ORDER BY 1`),
+      q(`SELECT account_code AS code, account_name_thai AS name_th, account_name_eng AS name_en FROM gl_account
+          WHERE is_active = true AND is_control_account = true AND is_normal_account = true ORDER BY 1`),
+      q(`SELECT currency_code AS code, currency_name_th AS name_th, currency_name_en AS name_en FROM cd_currency WHERE is_active = true ORDER BY 1`),
+      q(`SELECT price_list_code AS code, price_list_name AS name_th, price_list_name_en AS name_en FROM im_price_list WHERE is_active = true AND list_type = 'PURCHASE' ORDER BY 1`),
+      q(`SELECT is_auto_numbering, format_prefix, format_separator, format_suffix_date, running_length, next_running_number FROM ap_vendor_running ORDER BY id LIMIT 1`),
+    ]);
+    refs = { groups: grp, business_types: bt, payment_methods: pm, ap_accounts: acc, currencies: cur, price_lists: pl,
+             vendor_types: [{ code: 'juristic', name_th: 'นิติบุคคล', name_en: 'Juristic person' }, { code: 'individual', name_th: 'บุคคลธรรมดา', name_en: 'Individual' }] };
+    running = run[0] || null;
     const [runningR, groupsR] = await Promise.all([
       req.dbPool.query(`SELECT is_auto_numbering FROM ap_vendor_running LIMIT 1`).catch(() => ({ rows: [] })),
       req.dbPool.query(`SELECT group_code AS code FROM ap_vendor_group WHERE is_active = true AND is_auto_number = true ORDER BY group_code`).catch(() => ({ rows: [] })),
@@ -110,7 +125,7 @@ const getTemplate = async (req, res) => {
     autoNumbering = !!runningR.rows[0]?.is_auto_numbering;
     autoGroupCodes = groupsR.rows.map(r => r.code);
   }
-  res.json({ sheets: withEnSheets('ap_vendor', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes });
+  res.json({ sheets: withEnSheets('ap_vendor', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes, running, refs });
 };
 
 // GET /ap_vendor/import/template/download
@@ -212,7 +227,7 @@ const validateFile = [
       const [groupsR, businessTypesR, accountsR, currenciesR, runningR, paymentMethodsR, priceListsR] = await Promise.all([
         req.dbPool.query(`SELECT id, group_code, is_auto_number FROM ap_vendor_group WHERE is_active = true`),
         req.dbPool.query(`SELECT id, business_type_code FROM cd_business_type WHERE is_active = true`),
-        req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true AND is_control_account = true`),
+        req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true AND is_control_account = true AND is_normal_account = true`),
         req.dbPool.query(`SELECT currency_code FROM cd_currency WHERE is_active = true`),
         req.dbPool.query(`SELECT is_auto_numbering FROM ap_vendor_running LIMIT 1`),
         req.dbPool.query(`SELECT id, method_code FROM cm_payment_method WHERE is_active = true`),
@@ -258,6 +273,7 @@ const validateFile = [
         if (!oldCode && !nameTh && !vendorCode && !groupCode) continue;
 
         const rowErrors = [];
+        let existsMsg = null; // มีอยู่ในระบบแล้ว → ข้าม (แท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด
 
         if (!oldCode) {
           rowErrors.push({ column: 'old_vendor_code', message: 'จำเป็นต้องระบุรหัสเก่าเจ้าหนี้ (ใช้เป็นตัวเชื่อมข้อมูลกับ sheet อื่น)' });
@@ -281,7 +297,7 @@ const validateFile = [
 
         // รหัสเก่าเจ้าหนี้ซ้ำกับที่มีอยู่ในระบบ
         if (existingOldCodes.has(oldCode.toUpperCase())) {
-          rowErrors.push({ column: 'old_vendor_code', message: `รหัสเก่าเจ้าหนี้ "${oldCode}" มีอยู่แล้วในระบบ` });
+          existsMsg = `รหัสเก่าเจ้าหนี้ "${oldCode}" มีอยู่แล้วในระบบ`;
         }
 
         // ไม่ระบุรหัสเจ้าหนี้ และไม่มีรหัสอัตโนมัติ (ทั้งกลุ่ม/หมวดและระบบ) → ใช้รหัสเก่าเจ้าหนี้เป็นรหัสเจ้าหนี้ใหม่
@@ -301,9 +317,9 @@ const validateFile = [
         if (vendorCode) {
           const upper = vendorCode.toUpperCase();
           if (existingNewCodes.has(upper)) {
-            rowErrors.push({ column: vendorCodeFromOld ? 'old_vendor_code' : 'vendor_code', message: vendorCodeFromOld
-              ? `รหัสเก่าเจ้าหนี้ "${upper}" ซ้ำกับรหัสเจ้าหนี้ที่มีอยู่แล้วในระบบ (ใช้เป็นรหัสเจ้าหนี้ใหม่ไม่ได้)`
-              : `รหัสเจ้าหนี้ "${upper}" มีอยู่แล้วในระบบ` });
+            existsMsg = existsMsg || (vendorCodeFromOld
+              ? `รหัสเก่าเจ้าหนี้ "${upper}" ตรงกับรหัสเจ้าหนี้ที่มีอยู่แล้วในระบบ`
+              : `รหัสเจ้าหนี้ "${upper}" มีอยู่แล้วในระบบ`);
           }
           if (newCodeRows.has(upper)) {
             rowErrors.push({ column: vendorCodeFromOld ? 'old_vendor_code' : 'vendor_code', message: `รหัสเจ้าหนี้ "${upper}" ซ้ำกับแถว ${newCodeRows.get(upper)} ในไฟล์` });
@@ -369,6 +385,7 @@ const validateFile = [
         const vendor = {
           __rowNum: rowNum,
           __rowErrors: rowErrors,
+          __exists: existsMsg,
           vendor_code:          vendorCode ? vendorCode.toUpperCase() : null,
           vendor_group_code:    groupCode || null,
           vendor_group_id:      resolvedGroup?.id || null,
@@ -508,7 +525,7 @@ const validateFile = [
         const apAccountCode = get('ap_account_code').toUpperCase();
         if (apAccountCode) {
           const acc = accountMap[apAccountCode];
-          if (!acc) vendor.__rowErrors.push({ column: `${apAccountDef.name}: ap_account_code`, message: `ไม่พบรหัสบัญชีเจ้าหนี้ "${apAccountCode}" (ต้องเป็นบัญชีคุมยอดที่ใช้งานอยู่)` });
+          if (!acc) vendor.__rowErrors.push({ column: `${apAccountDef.name}: ap_account_code`, message: `ไม่พบรหัสบัญชีเจ้าหนี้ "${apAccountCode}" (ต้องเป็นบัญชีคุมยอดที่ใช้งานอยู่และลงรายการได้ ไม่ใช่หัวบัญชี)` });
           else { vendor.ap_account_code = apAccountCode; vendor.ap_account_id = acc.id; }
         }
 
@@ -522,9 +539,14 @@ const validateFile = [
 
       // ── สรุปผล ────────────────────────────────────────────────────────────
       const validatedRows = [];
+      const existing = [];
       for (const code of order) {
         const vendor = vendors.get(code);
-        if (vendor.__rowErrors.length > 0) {
+        if (vendor.__exists) {
+          // มีในระบบแล้ว — ข้ามทั้งรายการ (รวมข้อมูลย่อย) ไม่เขียนทับ
+          existing.push({ row: vendor.__rowNum, old_vendor_code: vendor.old_vendor_code, vendor_code: vendor.vendor_code,
+            vendor_name_th: vendor.vendor_name_th, vendor_name_en: vendor.vendor_name_en, reason: vendor.__exists });
+        } else if (vendor.__rowErrors.length > 0) {
           errors.push({ row: vendor.__rowNum, vendorCode: vendor.old_vendor_code || vendor.vendor_code || '(อัตโนมัติ)', errors: vendor.__rowErrors });
         } else {
           delete vendor.__rowNum;
@@ -533,11 +555,13 @@ const validateFile = [
         }
       }
 
+      errors.sort((a, b) => (a.row || 0) - (b.row || 0));
       res.json({
-        totalRows: validatedRows.length + errors.length,
+        totalRows: validatedRows.length + errors.length + existing.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
         data: validatedRows,
       });
     } catch (err) {

@@ -1,3 +1,5 @@
+const { openRefSelect, findOpenConflict, conflictMessage } = require('../../utils/apPayGuard');
+const { apReportFilters } = require('../../utils/apReportFilter');
 // controllers/ap/apBulkPaymentController.js
 'use strict';
 const { checkCmPeriodOpen } = require('../cm/cmPeriodCheckHelper');
@@ -59,9 +61,10 @@ const getEligibleInvoices = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         const params = [];
-        const wheres = [`t.status = 'Posted'`, `t.balance_amount_lc > 0.005`, `d.sys_doc_type IN ('10','50')`,
-            `NOT EXISTS (SELECT 1 FROM ap_bulk_payment_detail bd JOIN ap_bulk_payment b ON b.id = bd.batch_id
-                          WHERE bd.ap_transaction_id = t.id AND b.status IN ${OPEN_STATUSES})`];
+        // ใบที่อยู่ในใบขออนุมัติจ่าย/ชุดจ่ายที่ยังไม่จ่าย ส่ง in_run_no / in_bulk_no มาให้หน้าจอแสดงป้ายและห้ามเลือก (2026-12-02)
+        const wheres = [`t.status = 'Posted'`, `t.balance_amount_lc > 0.005`, `d.sys_doc_type IN ('10','50','55')`];
+        // ตัวกรองผู้ขายมาตรฐาน (ช่วงรหัส หลายกลุ่ม ประเภท หลายสาขา สกุลเงิน)
+        wheres.push(...apReportFilters(req.query, params, { t: 't', v: 'v' }));
         if (vendor_search) {
             params.push(`%${vendor_search.toUpperCase()}%`);
             const p = params.length;
@@ -75,7 +78,9 @@ const getEligibleInvoices = async (req, res) => {
                    t.paid_amount_lc   AS paid_amount,
                    t.balance_amount_lc AS remaining_amount,
                    t.currency_code, t.exchange_rate,
-                   v.id AS vendor_id, v.vendor_code, v.vendor_name_th, v.vendor_name_en
+                   v.id AS vendor_id, v.vendor_code, v.vendor_name_th, v.vendor_name_en, t.branch_id,
+                   EXISTS (SELECT 1 FROM ap_vendor_bank_account ba WHERE ba.vendor_id = v.id) AS has_bank_account,
+                   ${openRefSelect('t')}
             FROM ap_transaction t
             JOIN sa_module_document d ON d.id = t.doc_id
             JOIN ap_vendor v ON v.id = t.vendor_id
@@ -359,11 +364,9 @@ const createBatch = async (req, res) => {
         const { docs, totalAmount } = await prepareBulkPayment(client, body);
         const ids = docs.map(d => d.doc.id);
         if (new Set(ids).size !== ids.length) throw new BulkPayError(400, 'เลือกใบตั้งหนี้ซ้ำในชุดเดียวกัน');
-        const dup = (await client.query(`
-            SELECT t.doc_no, b.batch_no FROM ap_bulk_payment_detail d
-              JOIN ap_bulk_payment b ON b.id = d.batch_id JOIN ap_transaction t ON t.id = d.ap_transaction_id
-             WHERE d.ap_transaction_id = ANY($1::int[]) AND b.status IN ${OPEN_STATUSES} LIMIT 1`, [ids])).rows[0];
-        if (dup) throw new BulkPayError(400, `ใบตั้งหนี้ ${dup.doc_no} อยู่ในชุดจ่ายแบบกลุ่ม ${dup.batch_no} ที่ยังค้างอยู่แล้ว`);
+        // กันจ่ายซ้ำกับชุดจ่ายและใบขออนุมัติจ่ายที่ยังไม่จ่าย (เดิมกันเฉพาะชุดจ่ายด้วยกัน) (2026-12-02)
+        const dup = await findOpenConflict(client, ids);
+        if (dup) throw new BulkPayError(400, conflictMessage(dup));
         const batchNo = await nextBatchNo(client, body.payment_date);
         const b = (await client.query(`
             INSERT INTO ap_bulk_payment (batch_no, payment_date, bank_account_id, payment_method, description, total_amount_lc, status, created_by, updated_by)

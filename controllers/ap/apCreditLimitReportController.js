@@ -1,5 +1,7 @@
 // controllers/ap/apCreditLimitReportController.js
 // รายงานวงเงินคงเหลือผู้ขาย (เหมือน AR แต่ใช้ credit_limit จาก ap_vendor)
+// แบบใหม่ 2026-12-02: ตัวกรองผู้ขายมาตรฐาน (ระดับผู้ขาย: ไม่มีสาขา, สกุลเงินของผู้ขาย) + รวมเพิ่มหนี้ใบแจ้งหนี้ (55)
+const { apReportFilters } = require('../../utils/apReportFilter');
 
 const getCreditLimitReport = async (req, res) => {
     const {
@@ -20,33 +22,16 @@ const getCreditLimitReport = async (req, res) => {
         const params  = [];
         const filters = [];
 
-        if (vendor_group_id) {
-            const groupIds = String(vendor_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`v.vendor_group_id = ANY($${params.length})`);
-            }
-        }
-        if (vendor_code_from) {
-            params.push(vendor_code_from);
-            filters.push(`v.vendor_code >= $${params.length}`);
-        }
-        if (vendor_code_to) {
-            params.push(vendor_code_to);
-            filters.push(`v.vendor_code <= $${params.length}`);
-        }
+        filters.push(...apReportFilters(req.query, params, { t: null, v: 'v' }));
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
             : '';
 
-        // ยอดหนี้คงค้าง = PI(10) + DN(50) ที่ยัง balance_amount_lc > 0
+        // ยอดหนี้คงค้าง = ตั้งหนี้(10) + เพิ่มหนี้(50, 55) ที่ยัง balance_amount_lc > 0
         const outstandingExpr = `COALESCE(SUM(t.balance_amount_lc) FILTER (
                     WHERE t.status = 'Posted'
-                      AND d.sys_doc_type IN ('10', '50')
+                      AND d.sys_doc_type IN ('10', '50', '55')
                       AND t.balance_amount_lc > 0.005
                 ), 0)`;
 

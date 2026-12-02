@@ -69,7 +69,7 @@ const ensureRevalTables = async (client) => {
 
 // ── Helper: คำนวณ revaluation details สำหรับ outstanding FC invoices ──────────
 const calcRevalDetails = async (client, revalDate, yearEndRates) => {
-    const AP_TYPES = ['10', '50'];
+    const AP_TYPES = ['10', '50', '55']; // ตั้งหนี้ + เพิ่มหนี้ (55 เดิมตกหล่น 2026-12-02)
     const rows = await client.query(`
         SELECT t.id AS invoice_id, t.vendor_id, t.currency_id,
                t.currency_code, t.balance_amount_lc, t.exchange_rate AS original_rate,
@@ -250,11 +250,15 @@ const postRevalGlEntry = async (client, setup, details, revalDate, isUnrealized,
 const fetchOutstandingCurrencies = async (req, res) => {
     const { reval_date } = req.query;
     if (!reval_date) return res.status(400).json({ error: 'reval_date required' });
-    const AP_TYPES = ['10', '50'];
+    const AP_TYPES = ['10', '50', '55']; // ตั้งหนี้ + เพิ่มหนี้ (55 เดิมตกหล่น 2026-12-02)
     try {
         const result = await req.dbPool.query(`
-            SELECT DISTINCT t.currency_id, t.currency_code,
-                   c.currency_name_th, c.currency_name_en
+            -- ยอดค้างสกุลเงินต่างประเทศ + อัตราเฉลี่ยเดิม + อัตราปัจจุบันในระบบ (ค่าตั้งต้นของช่องอัตราใหม่) (2026-12-02)
+            SELECT t.currency_id, t.currency_code,
+                   c.currency_name_th, c.currency_name_en, c.base_rate AS system_rate,
+                   COUNT(*)::int AS doc_count,
+                   SUM(t.balance_amount_lc) AS balance_lc,
+                   SUM(t.balance_amount_lc / NULLIF(COALESCE(t.revaluation_rate, t.exchange_rate), 0)) AS balance_fc
             FROM ap_transaction t
             JOIN sa_module_document d ON d.id = t.doc_id
             JOIN cd_currency c ON c.id = t.currency_id
@@ -263,6 +267,7 @@ const fetchOutstandingCurrencies = async (req, res) => {
               AND t.balance_amount_lc > 0.005
               AND t.currency_code <> ${BASE_CURRENCY_CODE_SQL}
               AND t.doc_date <= $2::date
+            GROUP BY t.currency_id, t.currency_code, c.currency_name_th, c.currency_name_en, c.base_rate
             ORDER BY t.currency_code
         `, [AP_TYPES, reval_date]);
         res.json(result.rows);

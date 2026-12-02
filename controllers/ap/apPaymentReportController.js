@@ -1,5 +1,6 @@
 // controllers/ap/apPaymentReportController.js
 const { today } = require('../../utils/dateUtil');
+const { apReportFilters, ints } = require('../../utils/apReportFilter');
 // รายงานการชำระเงินเจ้าหนี้ — ยอดสรุปตามประเภทการชำระเงิน
 
 const getPaymentReport = async (req, res) => {
@@ -49,23 +50,13 @@ const getPaymentReport = async (req, res) => {
         const params  = [dateFrom, dateTo];
         const filters = [];
 
-        if (vendor_group_id) {
-            const groupIds = String(vendor_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`v.vendor_group_id = ANY($${params.length})`);
-            }
-        }
-        if (vendor_code_from) {
-            params.push(vendor_code_from);
-            filters.push(`t.vendor_code >= $${params.length}`);
-        }
-        if (vendor_code_to) {
-            params.push(vendor_code_to);
-            filters.push(`t.vendor_code <= $${params.length}`);
+        // ตัวกรองผู้ขายมาตรฐาน (ช่วงรหัส หลายกลุ่ม ประเภท หลายสาขา สกุลเงิน) — utils/apReportFilter.js
+        filters.push(...apReportFilters(req.query, params, { t: 't', v: 'v', code: 't.vendor_code' }));
+        // บัญชีธนาคารที่จ่าย (bank_account_ids CSV) — เอกสารที่มีรายการจ่ายจากบัญชีนั้น
+        const banks = ints(req.query.bank_account_ids);
+        if (banks.length) {
+            params.push(banks);
+            filters.push(`EXISTS (SELECT 1 FROM ap_transaction_payment bp WHERE bp.header_id = t.id AND bp.cm_bank_account_id = ANY($${params.length}::int[]))`);
         }
 
         const extraFilters = filters.length > 0
@@ -83,6 +74,10 @@ const getPaymentReport = async (req, res) => {
                 t.doc_date,
                 t.ref_doc_no,
                 t.total_amount_lc,
+                t.wht_amount_lc, t.discount_amount_lc, t.currency_code, t.total_amount_fc,
+                (SELECT ARRAY_AGG(rt.doc_no ORDER BY rt.doc_date, rt.doc_no)
+                   FROM ap_transaction_apply ta JOIN ap_transaction rt ON rt.id = ta.applied_to_id
+                  WHERE ta.transaction_id = t.id) AS apply_refs,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type = 'CASH'), 0)                                     AS cash_amount,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type = 'CHECK'), 0)                                    AS check_amount,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type IN ('CREDIT_CARD','DEBIT_CARD')), 0)              AS card_amount,
@@ -102,7 +97,8 @@ const getPaymentReport = async (req, res) => {
               ${extraFilters}
             GROUP BY
                 t.vendor_id, t.vendor_code, t.vendor_name_th, v.vendor_name_en,
-                t.id, t.doc_no, t.doc_date, t.ref_doc_no, t.total_amount_lc
+                t.id, t.doc_no, t.doc_date, t.ref_doc_no, t.total_amount_lc,
+                t.wht_amount_lc, t.discount_amount_lc, t.currency_code, t.total_amount_fc
             ORDER BY t.vendor_code ASC, t.doc_date ASC, t.doc_no ASC
         `, params);
 
@@ -144,6 +140,11 @@ const getPaymentReport = async (req, res) => {
                 doc_date:        row.doc_date,
                 ref_doc_no:      row.ref_doc_no || '',
                 total_amount_lc: amt,
+                wht_amount_lc:      Number(row.wht_amount_lc || 0),
+                discount_amount_lc: Number(row.discount_amount_lc || 0),
+                currency_code:      row.currency_code,
+                total_amount_fc:    Number(row.total_amount_fc || 0),
+                apply_refs:         row.apply_refs || [],
                 cash_amount:     Number(row.cash_amount     || 0),
                 check_amount:    Number(row.check_amount    || 0),
                 card_amount:     Number(row.card_amount     || 0),

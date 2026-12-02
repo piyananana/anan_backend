@@ -8,7 +8,7 @@ const { templateDimColumns, loadDimLookup, parseRowDims } = require('../../utils
 const upload = multer({ storage: multer.memoryStorage() });
 
 // AP doc types that increase a vendor's outstanding balance (bills/invoices)
-const AP_BILL_DOC_TYPES = ['10', '50'];
+const AP_BILL_DOC_TYPES = ['10', '50', '55']; // ตั้งหนี้ / เพิ่มหนี้ / เพิ่มหนี้ใบแจ้งหนี้ (55 เพิ่ม 2026-12-02)
 
 const TEMPLATE_SHEET = {
   key: 'balance',
@@ -39,7 +39,12 @@ const getTemplate = async (req, res) => {
        ORDER BY doc_code`,
       [AP_BILL_DOC_TYPES]
     );
-    res.json({ sheet: withEnSheet('ap_vendor_balance', await sheetDef(req.dbPool)), docTypes: docTypesR.rows });
+    // รหัสอ้างอิงที่ใช้ได้ (แผงซ้ายของหน้าจอนำเข้า)
+    const [brR, curR] = await Promise.all([
+      req.dbPool.query(`SELECT branch_code AS code, branch_name_thai AS name_th, branch_name_eng AS name_en FROM cd_branch WHERE is_active = true ORDER BY branch_code`),
+      req.dbPool.query(`SELECT currency_code AS code, currency_name_th AS name_th, currency_name_en AS name_en FROM cd_currency WHERE is_active = true ORDER BY currency_code`),
+    ]);
+    res.json({ sheet: withEnSheet('ap_vendor_balance', await sheetDef(req.dbPool)), docTypes: docTypesR.rows, branches: brR.rows, currencies: curR.rows });
   } catch (err) {
     console.error('getTemplate error:', err);
     res.status(500).json({ message: 'เกิดข้อผิดพลาด: ' + err.message });
@@ -133,7 +138,7 @@ const validateFile = [
 
       const [vendorsR, groupsR, currenciesR, docTypesR, periodR, branchesR] = await Promise.all([
         req.dbPool.query(
-          `SELECT id, vendor_code, vendor_name_th, ap_account_id, vendor_group_id, credit_term_months, credit_term_days
+          `SELECT id, vendor_code, vendor_name_th, vendor_name_en, ap_account_id, vendor_group_id, credit_term_months, credit_term_days
            FROM ap_vendor WHERE is_active = true`
         ),
         req.dbPool.query(`SELECT id, ap_account_id FROM ap_vendor_group`),
@@ -282,6 +287,7 @@ const validateFile = [
           vendor_id:      vendor.id,
           vendor_code:    vendor.vendor_code,
           vendor_name_th: vendor.vendor_name_th,
+          vendor_name_en: vendor.vendor_name_en,
           doc_id:         docType.id,
           doc_code:       docCode.toUpperCase(),
           doc_no:         docNo,
@@ -300,6 +306,26 @@ const validateFile = [
         });
       }
 
+      // ── เลขที่ซ้ำกันเองในไฟล์ (ผู้ขายเดียวกัน) — เดิมไม่ตรวจ แถวหลังถูกข้ามเงียบๆ ตอนนำเข้า ──
+      {
+        const firstRow = new Map();
+        const keep = [];
+        for (const r of validatedRows) {
+          const key = `${r.vendor_id}|${String(r.doc_no).toUpperCase()}`;
+          if (firstRow.has(key)) {
+            errors.push({ row: r.__rowNum, vendorCode: r.vendor_code,
+              errors: [{ column: 'doc_no', message: `เลขที่เอกสาร "${r.doc_no}" ซ้ำกับแถว ${firstRow.get(key)} ในไฟล์` }] });
+          } else {
+            firstRow.set(key, r.__rowNum);
+            keep.push(r);
+          }
+        }
+        validatedRows.length = 0;
+        validatedRows.push(...keep);
+      }
+
+      // ── เลขที่มีในระบบแล้ว: ข้าม (แท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด — นำเข้าหลายรอบได้ ──
+      const existing = [];
       if (validatedRows.length > 0) {
         const vendorIds = [...new Set(validatedRows.map(r => r.vendor_id))];
         const existingR = await req.dbPool.query(
@@ -312,11 +338,9 @@ const validateFile = [
         for (const r of validatedRows) {
           const key = `${r.vendor_id}|${r.doc_no}`;
           if (existingSet.has(key)) {
-            errors.push({
-              row: r.__rowNum,
-              vendorCode: r.vendor_code,
-              errors: [{ column: 'doc_no', message: `เอกสารเลขที่ "${r.doc_no}" มีอยู่ในระบบแล้วสำหรับเจ้าหนี้นี้` }],
-            });
+            existing.push({ row: r.__rowNum, vendor_code: r.vendor_code, vendor_name_th: r.vendor_name_th,
+              vendor_name_en: r.vendor_name_en, doc_code: r.doc_code, doc_no: r.doc_no, doc_date: r.doc_date,
+              currency_code: r.currency_code, amount: r.amount });
           } else {
             delete r.__rowNum;
             stillValid.push(r);
@@ -328,11 +352,16 @@ const validateFile = [
 
       errors.sort((a, b) => a.row - b.row);
 
+      // ── กระทบยอดกับ GL ต่อบัญชีเจ้าหนี้ (คำเตือน): ทะเบียนเจ้าหนี้ปัจจุบัน + จากไฟล์ เทียบยอดเครดิต GL ในปีบัญชีของวันนี้ ──
+      const reconcile = await reconcileWithGl(req.dbPool, validatedRows);
+
       res.json({
-        totalRows: validatedRows.length + errors.length,
+        totalRows: validatedRows.length + errors.length + existing.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
+        reconcile,
         data: validatedRows,
       });
     } catch (err) {
@@ -346,6 +375,50 @@ const validateFile = [
 ];
 
 // ---------------------------------------------------------------------------
+// ยอดต่อบัญชีเจ้าหนี้: ในทะเบียนแล้ว (ยอดค้างตั้งหนี้/เพิ่มหนี้ − ใบลดหนี้ที่ยังไม่ตัด) + จากไฟล์ เทียบยอดเครดิตสุทธิ GL ในปีบัญชีของวันนี้
+const reconcileWithGl = async (db, rows) => {
+  const fileMap = new Map();
+  for (const r of rows) {
+    if (!r.ap_account_id) continue;
+    const lc = Math.round((Number(r.amount) || 0) * (Number(r.exchange_rate) || 1) * 100) / 100;
+    fileMap.set(r.ap_account_id, (fileMap.get(r.ap_account_id) || 0) + lc);
+  }
+  try {
+    const subR = await db.query(`
+      SELECT t.ap_account_id,
+             SUM(CASE WHEN d.sys_doc_type IN ('30', '35') THEN -t.balance_amount_lc ELSE t.balance_amount_lc END) AS amt
+        FROM ap_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+       WHERE t.status IN ('Posted', 'Paid') AND t.ap_account_id IS NOT NULL
+         AND d.sys_doc_type IN ('10', '50', '55', '30', '35')
+       GROUP BY t.ap_account_id`);
+    const subMap = new Map(subR.rows.map(x => [x.ap_account_id, Number(x.amt) || 0]));
+    const ids = [...new Set([...fileMap.keys(), ...subMap.keys()])];
+    if (ids.length === 0) return [];
+    const [glR, accR] = await Promise.all([
+      db.query(`
+        SELECT d.account_id, SUM(d.credit_lc - d.debit_lc) AS amt
+          FROM gl_entry_detail d
+          JOIN gl_entry_header h ON h.id = d.header_id AND h.status = 'Posted'
+          JOIN gl_posting_period p ON p.id = h.period_id
+         WHERE d.account_id = ANY($1::int[])
+           AND p.fiscal_year_id = (SELECT fiscal_year_id FROM gl_posting_period
+                                    WHERE CURRENT_DATE BETWEEN period_start_date AND period_end_date ORDER BY id LIMIT 1)
+         GROUP BY d.account_id`, [ids]),
+      db.query(`SELECT id, account_code, account_name_thai, account_name_eng FROM gl_account WHERE id = ANY($1::int[])`, [ids]),
+    ]);
+    const glMap = new Map(glR.rows.map(x => [x.account_id, Number(x.amt) || 0]));
+    return ids.map(id => {
+      const a = accR.rows.find(x => x.id === id) || {};
+      const existingLc = subMap.get(id) || 0, fileLc = fileMap.get(id) || 0, glLc = glMap.get(id) || 0;
+      return { account_id: id, account_code: a.account_code || '', account_name_thai: a.account_name_thai || '', account_name_eng: a.account_name_eng || '',
+               existing_lc: existingLc, file_lc: fileLc, after_lc: existingLc + fileLc, gl_lc: glLc, diff: existingLc + fileLc - glLc };
+    }).sort((x, y) => x.account_code.localeCompare(y.account_code));
+  } catch (err) {
+    console.error('reconcileWithGl:', err.message);
+    return [];
+  }
+};
+
 // POST /ap_vendor_balance/import/confirm
 // ---------------------------------------------------------------------------
 const confirmImport = async (req, res) => {
