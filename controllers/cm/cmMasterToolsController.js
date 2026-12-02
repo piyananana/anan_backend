@@ -35,12 +35,15 @@ const balancesSql = async (db) => {
     return `
       SELECT ba.id,
              ${ob ? 'COALESCE(o.bal, 0)' : '0'}
-             ${rc ? `+ COALESCE((SELECT SUM(amount_lc) FROM cm_receipt r WHERE r.bank_account_id = ba.id AND r.status <> 'Voided' AND r.receipt_date <= $1::date ${after('r.receipt_date')}), 0)` : ''}
+             ${rc ? `+ COALESCE((SELECT SUM(amount_lc) FROM cm_receipt r WHERE r.bank_account_id = ba.id AND r.status NOT IN ('Voided', 'Bounced') AND r.receipt_date <= $1::date ${after('r.receipt_date')}), 0)` : ''}
              ${pm ? `- COALESCE((SELECT SUM(amount_lc) FROM cm_payment p WHERE p.bank_account_id = ba.id AND p.status <> 'Voided' AND p.payment_date <= $1::date ${after('p.payment_date')}), 0)` : ''}
              ${fx ? `+ COALESCE((SELECT SUM(rl.fx_gain_loss) FROM cm_bank_fx_revaluation_line rl JOIN cm_bank_fx_revaluation rv ON rv.id = rl.revaluation_id
-                       WHERE rl.bank_account_id = ba.id AND rv.status = 'Posted' AND rv.revaluation_date <= $1::date ${after('rv.revaluation_date')}), 0)` : ''}
+                       WHERE rl.bank_account_id = ba.id AND rv.status = 'Posted' AND rv.revaluation_date <= $1::date ${after('rv.revaluation_date')}), 0)
+                     - COALESCE((SELECT SUM(rl.fx_gain_loss) FROM cm_bank_fx_revaluation_line rl JOIN cm_bank_fx_revaluation rv ON rv.id = rl.revaluation_id
+                       WHERE rl.bank_account_id = ba.id AND rv.status = 'Posted' AND to_jsonb(rv)->>'method' = 'REVERSING'
+                         AND (to_jsonb(rv)->>'reversal_date')::date <= $1::date ${after("(to_jsonb(rv)->>'reversal_date')::date")}), 0)` : ''}
                AS balance,
-             ${recRc ? `(SELECT COUNT(*) FROM cm_receipt r WHERE r.bank_account_id = ba.id AND r.status <> 'Voided' AND r.is_reconciled IS NOT TRUE)` : '0'}
+             ${recRc ? `(SELECT COUNT(*) FROM cm_receipt r WHERE r.bank_account_id = ba.id AND r.status NOT IN ('Voided', 'Bounced') AND r.is_reconciled IS NOT TRUE)` : '0'}
              + ${recPm ? `(SELECT COUNT(*) FROM cm_payment p WHERE p.bank_account_id = ba.id AND p.status <> 'Voided' AND p.is_reconciled IS NOT TRUE)` : '0'}
                AS unreconciled_count,
              ${cb ? `(SELECT SUM(${REMAIN_SQL}) FROM cm_checkbook cb WHERE cb.bank_account_id = ba.id)` : 'NULL'} AS checks_left,
@@ -88,7 +91,7 @@ const fetchBankSummary = async (req, res) => {
             const u = (await db.query(`SELECT COUNT(*) FILTER (WHERE is_reconciled IS NOT TRUE) n,
                          COALESCE(SUM(amount_lc) FILTER (WHERE is_reconciled IS NOT TRUE),0) a,
                          to_char(MAX(reconcile_date) FILTER (WHERE is_reconciled),'YYYY-MM-DD') lr
-                  FROM cm_receipt WHERE bank_account_id = $1 AND status <> 'Voided'`, [id])).rows[0];
+                  FROM cm_receipt WHERE bank_account_id = $1 AND status NOT IN ('Voided', 'Bounced')`, [id])).rows[0];
             unrec.in_count = Number(u.n); unrec.in_amount = num(u.a);
             lastReconcile = u.lr;
         }

@@ -1,12 +1,14 @@
-// controllers/cm/cmYearEndController.js
-const { bankBalanceLc } = require('../../utils/cmBankBalance');
+// controllers/cm/cmYearEndController.js — ปิดสิ้นปี CM (CM ส่วนที่ 4 — user 2026-12-02)
+// - ปีบัญชีจาก gl_fiscal_year (เดิมใช้ 1 ม.ค. - 31 ธ.ค. เสมอ)
+// - ตรวจด้วยชุดเดียวกับตรวจสอบก่อนปิดงวด ณ วันสิ้นปี — มีข้อผิดพลาด (ERROR) ปิดปีไม่ได้ (เดิม backend ยอมให้ปิด)
+// - เก็บยอดสิ้นปีทุกบัญชี (ธนาคาร + เงินสดย่อย) ยอดสกุลเงินของบัญชี ยอดบาท และยอด GL
+// - การปิดปีไม่ปิดงวด CM (user 2026-12-02 ข้อ 13) — เป็นการยืนยันและเก็บยอดสิ้นปี
+// - เปิดปีอีกครั้งต้องมีเหตุผล — ประวัติที่ cm_year_end_log
 'use strict';
+const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
+const { runPreCloseChecks } = require('./cmPreCloseCheckController');
 
-const tableExists = async (client, name) => {
-    const r = await client.query(
-        `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name=$1`, [name]);
-    return r.rows.length > 0;
-};
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const ensureTables = async (client) => {
     await client.query(`
@@ -22,164 +24,153 @@ const ensureTables = async (client) => {
             updated_at     TIMESTAMP DEFAULT NOW()
         )
     `);
+    await client.query(`ALTER TABLE cm_year_end ADD COLUMN IF NOT EXISTS fiscal_year_id INTEGER`);
+    await client.query(`ALTER TABLE cm_year_end ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP`);
+    await client.query(`
+        CREATE TABLE IF NOT EXISTS cm_year_end_log (
+            id             SERIAL PRIMARY KEY,
+            fiscal_year_id INTEGER,
+            fiscal_year    INTEGER,
+            action         VARCHAR(10) NOT NULL,
+            reason         TEXT,
+            user_name      VARCHAR(100),
+            created_at     TIMESTAMP DEFAULT NOW()
+        )`);
 };
 
-// Check readiness for closing a fiscal year
-const checkReadiness = async (req, res) => {
-    const { fiscal_year } = req.query;
-    if (!fiscal_year) return res.status(400).json({ error: 'ต้องระบุ fiscal_year' });
+const fiscalYearOf = async (db, id) => (await db.query(`
+    SELECT fy.id, fy.fy_code, to_char(fy.year_start_date, 'YYYY-MM-DD') AS year_start_date,
+           to_char(fy.year_end_date, 'YYYY-MM-DD') AS year_end_date, EXTRACT(YEAR FROM fy.year_end_date)::int AS end_year,
+           (SELECT to_char(MAX(p.period_start_date), 'YYYY-MM-DD') FROM gl_posting_period p
+             WHERE p.fiscal_year_id = fy.id AND p.period_start_date <= fy.year_end_date) AS last_period_start,
+           (SELECT string_agg(p.period_name, ', ' ORDER BY p.period_start_date) FROM gl_posting_period p
+             WHERE p.fiscal_year_id = fy.id AND COALESCE(p.cm_status, 'OPEN') = 'OPEN') AS open_cm_periods
+      FROM gl_fiscal_year fy WHERE fy.id = $1`, [id])).rows[0] || null;
 
-    const yearStart = `${fiscal_year}-01-01`;
-    const yearEnd   = `${fiscal_year}-12-31`;
+// แถวปิดปีของปีบัญชี (แถวเก่าผูกด้วย fiscal_year = ปีของวันสิ้นปี)
+const yearEndRow = (db, fy) => db.query(`
+    SELECT * FROM cm_year_end WHERE fiscal_year_id = $1 OR (fiscal_year_id IS NULL AND fiscal_year = $2)
+     ORDER BY fiscal_year_id NULLS LAST LIMIT 1`, [fy.id, fy.end_year]).then(r => r.rows[0] || null);
 
+// ยอดสิ้นปีที่จะเก็บ: จากผลตรวจ (ยอด CM บาท + GL) + ยอดสกุลเงินของบัญชี
+const snapshotOf = async (db, checks, asOf) => {
+    const base = await getBaseCurrencyCode(db);
+    const { calcAccountBalance } = require('./cmBankFxRevaluationController');
+    const out = [];
+    for (const a of checks.accounts) {
+        const fc = a.currency_code === base ? a.cm_balance : r2((await calcAccountBalance(db, a.bank_account_id, asOf)).balanceFc);
+        out.push({ ...a, balance: a.cm_balance, balance_fc: fc });
+    }
+    return out;
+};
+
+// GET /cm_year_end — ปีบัญชีทั้งหมดพร้อมสถานะปิดปี CM
+const fetchRows = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureTables(client);
-        const issues = [];
+        const rows = (await client.query(`
+            SELECT fy.id AS fiscal_year_id, fy.fy_code,
+                   to_char(fy.year_start_date, 'YYYY-MM-DD') AS year_start_date, to_char(fy.year_end_date, 'YYYY-MM-DD') AS year_end_date,
+                   COALESCE(ye.status, 'Open') AS status, ye.id, ye.closed_by, ye.closed_at, ye.notes,
+                   COALESCE(jsonb_array_length(ye.bank_balances), 0) AS account_count,
+                   (SELECT COUNT(*)::int FROM gl_posting_period p WHERE p.fiscal_year_id = fy.id AND COALESCE(p.cm_status, 'OPEN') = 'OPEN') AS open_cm_periods
+              FROM gl_fiscal_year fy
+              LEFT JOIN LATERAL (
+                  SELECT * FROM cm_year_end y
+                   WHERE y.fiscal_year_id = fy.id OR (y.fiscal_year_id IS NULL AND y.fiscal_year = EXTRACT(YEAR FROM fy.year_end_date)::int)
+                   ORDER BY y.fiscal_year_id NULLS LAST LIMIT 1) ye ON TRUE
+             ORDER BY fy.year_start_date DESC`)).rows;
+        res.json(rows);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+    finally { client.release(); }
+};
 
-        const hasStmt     = await tableExists(client, 'cm_bank_statement');
-        const hasReceipt  = await tableExists(client, 'cm_receipt');
-        const hasPayment  = await tableExists(client, 'cm_payment');
-        const hasFxReval  = await tableExists(client, 'cm_bank_fx_revaluation');
-        const hasCmTx     = await tableExists(client, 'cm_transaction');
-
-        if (hasStmt) {
-            let r = await client.query(
-                `SELECT COUNT(*) AS cnt FROM cm_bank_statement WHERE status='Draft' AND statement_date_to BETWEEN $1 AND $2`,
-                [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'WARNING', title: 'Bank Statement ยังไม่ยืนยัน', count: parseInt(r.rows[0].cnt) });
-
-            r = await client.query(`
-                SELECT COUNT(*) AS cnt FROM cm_bank_statement_line l
-                JOIN cm_bank_statement s ON s.id = l.statement_id
-                WHERE s.status='Confirmed' AND l.is_reconciled=FALSE
-                  AND s.statement_date_to BETWEEN $1 AND $2`, [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'WARNING', title: 'รายการ Reconcile ที่ยังค้าง', count: parseInt(r.rows[0].cnt) });
-        }
-        if (hasReceipt) {
-            const r = await client.query(
-                `SELECT COUNT(*) AS cnt FROM cm_receipt WHERE check_no IS NOT NULL AND check_no!='' AND status='Pending' AND receipt_date BETWEEN $1 AND $2`,
-                [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'WARNING', title: 'เช็คที่รับยังไม่ผ่านเรียกเก็บ', count: parseInt(r.rows[0].cnt) });
-        }
-        if (hasPayment) {
-            const r = await client.query(
-                `SELECT COUNT(*) AS cnt FROM cm_payment WHERE check_no IS NOT NULL AND check_no!='' AND status='Pending' AND payment_date BETWEEN $1 AND $2`,
-                [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'WARNING', title: 'เช็คที่จ่ายยังไม่ผ่าน', count: parseInt(r.rows[0].cnt) });
-        }
-        if (hasFxReval) {
-            const r = await client.query(
-                `SELECT COUNT(*) AS cnt FROM cm_bank_fx_revaluation WHERE status='Draft' AND revaluation_date BETWEEN $1 AND $2`,
-                [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'ERROR', title: 'FX Revaluation ยังไม่ Post GL', count: parseInt(r.rows[0].cnt) });
-        }
-        if (hasCmTx) {
-            let r = await client.query(`SELECT COUNT(*) AS cnt FROM cm_transaction t WHERE t.status = 'Draft' AND t.doc_date BETWEEN $1 AND $2`, [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'ERROR', title: 'ธุรกรรม CM ยังไม่ Post', count: parseInt(r.rows[0].cnt) });
-            r = await client.query(`SELECT COUNT(*) AS cnt FROM cm_transaction t JOIN sa_module_document d ON d.id = t.doc_id
-                 WHERE d.sys_doc_type = '40' AND t.status = 'Posted' AND t.balance_amount_lc > 0.005 AND t.doc_date BETWEEN $1 AND $2`, [yearStart, yearEnd]);
-            if (parseInt(r.rows[0].cnt) > 0)
-                issues.push({ severity: 'INFO', title: 'ใบเบิกเงินสดย่อยรอเติมเงิน', count: parseInt(r.rows[0].cnt) });
-        }
-
-        // Check if already closed
-        const yr = await client.query(`SELECT * FROM cm_year_end WHERE fiscal_year=$1`, [fiscal_year]);
-        const alreadyClosed = yr.rows.length > 0 && yr.rows[0].status === 'Closed';
-
+// GET /cm_year_end/readiness?fiscal_year_id= — ผลตรวจ ณ วันสิ้นปี + ยอดที่จะเก็บ (หรือยอดที่เก็บไว้เมื่อปิดแล้ว) + ประวัติ
+const checkReadiness = async (req, res) => {
+    const { fiscal_year_id } = req.query;
+    if (!fiscal_year_id) return res.status(400).json({ error: 'ต้องระบุ fiscal_year_id' });
+    const client = await req.dbPool.connect();
+    try {
+        await ensureTables(client);
+        const fy = await fiscalYearOf(client, fiscal_year_id);
+        if (!fy) return res.status(404).json({ error: 'ไม่พบปีบัญชี' });
+        const checks = await runPreCloseChecks(client, { asOf: fy.year_end_date, periodStart: fy.last_period_start });
+        const row = await yearEndRow(client, fy);
+        const closed = row?.status === 'Closed';
+        const history = (await client.query(`
+            SELECT action, reason, user_name, created_at FROM cm_year_end_log
+             WHERE fiscal_year_id = $1 OR (fiscal_year_id IS NULL AND fiscal_year = $2) ORDER BY created_at DESC, id DESC`,
+            [fy.id, fy.end_year])).rows;
         res.json({
-            fiscal_year: parseInt(fiscal_year),
-            year_start: yearStart,
-            year_end:   yearEnd,
-            issues,
-            has_errors:    issues.some(i => i.severity === 'ERROR'),
-            already_closed: alreadyClosed,
-            year_end_record: yr.rows[0] || null,
+            fiscal_year: fy, checks, closed, record: row,
+            balances: closed && Array.isArray(row.bank_balances) ? row.bank_balances : await snapshotOf(client, checks, fy.year_end_date),
+            history,
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
     finally { client.release(); }
 };
 
-// Fetch all year-end records
-const fetchRows = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureTables(client);
-        const r = await client.query(`SELECT * FROM cm_year_end ORDER BY fiscal_year DESC`);
-        res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
-    finally { client.release(); }
-};
-
-// Close the year — take bank balance snapshot and mark as Closed
+// POST /cm_year_end/close { fiscal_year_id, notes }
 const closeYear = async (req, res) => {
-    const { fiscal_year, notes } = req.body;
-    if (!fiscal_year) return res.status(400).json({ error: 'ต้องระบุ fiscal_year' });
-
-    const closedBy = req.headers.username || 'system';
-    const yearEnd  = `${fiscal_year}-12-31`;
-
+    const { fiscal_year_id, notes } = req.body || {};
+    if (!fiscal_year_id) return res.status(400).json({ error: 'ต้องระบุ fiscal_year_id' });
+    const user = req.headers.username || 'system';
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
         await ensureTables(client);
-
-        // Check if already closed
-        const chk = await client.query(`SELECT status FROM cm_year_end WHERE fiscal_year=$1`, [fiscal_year]);
-        if (chk.rows.length > 0 && chk.rows[0].status === 'Closed') {
+        const fy = await fiscalYearOf(client, fiscal_year_id);
+        if (!fy) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบปีบัญชี' }); }
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext('cm_year_end'), $1)`, [fy.id]);
+        const row = await yearEndRow(client, fy);
+        if (row?.status === 'Closed') { await client.query('ROLLBACK'); return res.status(400).json({ error: `ปีบัญชี ${fy.fy_code} ปิดไปแล้ว`, code: 'ALREADY_CLOSED' }); }
+        const checks = await runPreCloseChecks(client, { asOf: fy.year_end_date, periodStart: fy.last_period_start });
+        if (checks.has_errors) {
             await client.query('ROLLBACK');
-            return res.status(400).json({ error: `ปี ${fiscal_year} ถูกปิดไปแล้ว` });
+            const errs = checks.checks.filter(c => c.severity === 'ERROR' && c.count > 0).map(c => `${c.title} (${c.count})`);
+            return res.status(400).json({ error: `ยังมีข้อผิดพลาดที่ต้องแก้ก่อนปิดปี: ${errs.join(', ')}`, code: 'HAS_ERRORS' });
         }
-
-        // Take bank balance snapshot as of Dec 31
-        const accsRes = await client.query(`
-            SELECT ba.id, ba.account_code, ba.account_name_th, ba.currency_code,
-                   cb.short_name AS bank_short_name
-            FROM cm_bank_account ba
-            LEFT JOIN cd_bank cb ON cb.id = ba.bank_id
-            WHERE ba.cm_type='BANK' AND ba.is_active=TRUE ORDER BY ba.account_code`);
-
-        const bankSnapshots = [];
-        for (const acc of accsRes.rows) {
-            const balance = await bankBalanceLc(client, acc.id, yearEnd);
-            bankSnapshots.push({
-                bank_account_id: acc.id, bank_account_code: acc.account_code,
-                bank_account_name: acc.account_name_th, currency_code: acc.currency_code,
-                bank_short_name: acc.bank_short_name,
-                balance: Math.round(balance * 100) / 100,
-            });
+        const balances = await snapshotOf(client, checks, fy.year_end_date);
+        if (row) {
+            await client.query(`
+                UPDATE cm_year_end SET fiscal_year_id = $1, close_date = $2, status = 'Closed', notes = $3, closed_by = $4,
+                       closed_at = NOW(), bank_balances = $5, updated_at = NOW() WHERE id = $6`,
+                [fy.id, fy.year_end_date, notes || null, user, JSON.stringify(balances), row.id]);
+        } else {
+            await client.query(`
+                INSERT INTO cm_year_end (fiscal_year, fiscal_year_id, close_date, status, notes, closed_by, closed_at, bank_balances)
+                VALUES ($1, $2, $3, 'Closed', $4, $5, NOW(), $6)`,
+                [fy.end_year, fy.id, fy.year_end_date, notes || null, user, JSON.stringify(balances)]);
         }
-
-        await client.query(`
-            INSERT INTO cm_year_end (fiscal_year, close_date, status, notes, closed_by, bank_balances)
-            VALUES ($1, $2, 'Closed', $3, $4, $5)
-            ON CONFLICT (fiscal_year) DO UPDATE SET
-                close_date=$2, status='Closed', notes=$3, closed_by=$4, bank_balances=$5, updated_at=NOW()`,
-            [fiscal_year, yearEnd, notes || null, closedBy, JSON.stringify(bankSnapshots)]);
-
+        await client.query(`INSERT INTO cm_year_end_log (fiscal_year_id, fiscal_year, action, reason, user_name) VALUES ($1,$2,'CLOSE',$3,$4)`,
+            [fy.id, fy.end_year, notes || null, user]);
         await client.query('COMMIT');
-        res.json({ success: true, fiscal_year: parseInt(fiscal_year), bank_balances: bankSnapshots });
+        res.json({ success: true, fiscal_year_id: fy.id, account_count: balances.length });
     } catch (err) {
         await client.query('ROLLBACK');
         res.status(500).json({ error: err.message });
     } finally { client.release(); }
 };
 
-// Reopen a closed year (admin action)
+// PUT /cm_year_end/:id/reopen { reason } — ต้องมีเหตุผล
 const reopenYear = async (req, res) => {
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผล', code: 'REASON_REQUIRED' });
     const client = await req.dbPool.connect();
     try {
-        const r = await client.query(`UPDATE cm_year_end SET status='Open', updated_at=NOW() WHERE id=$1 RETURNING *`, [req.params.id]);
-        if (!r.rows.length) return res.status(404).json({ error: 'ไม่พบข้อมูล' });
+        await client.query('BEGIN');
+        await ensureTables(client);
+        const r = await client.query(`UPDATE cm_year_end SET status = 'Open', updated_at = NOW() WHERE id = $1 AND status = 'Closed' RETURNING *`, [req.params.id]);
+        if (!r.rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'ไม่พบปีที่ปิดแล้ว' }); }
+        await client.query(`INSERT INTO cm_year_end_log (fiscal_year_id, fiscal_year, action, reason, user_name) VALUES ($1,$2,'REOPEN',$3,$4)`,
+            [r.rows[0].fiscal_year_id, r.rows[0].fiscal_year, reason, req.headers.username || 'system']);
+        await client.query('COMMIT');
         res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-    finally { client.release(); }
+    } catch (err) {
+        await client.query('ROLLBACK');
+        res.status(500).json({ error: err.message });
+    } finally { client.release(); }
 };
 
 module.exports = { fetchRows, checkReadiness, closeYear, reopenYear };

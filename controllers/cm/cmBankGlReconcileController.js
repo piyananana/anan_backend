@@ -1,3 +1,4 @@
+const { cmFilteredAccounts } = require('../../utils/cmReportFilter');
 // controllers/cm/cmBankGlReconcileController.js
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { ymd } = require('../../utils/dateUtil');
@@ -27,44 +28,28 @@ const getReport = async (req, res) => {
             hasOpeningBalance:  await tableExists(client, 'cm_bank_opening_balance'),
         };
 
-        // Active BANK accounts that have a GL account assigned
-        let accWhere = `WHERE ba.cm_type='BANK' AND ba.is_active=TRUE AND ba.gl_account_id IS NOT NULL`;
-        const accParams = [];
-        if (account_code_from) {
-            accParams.push(account_code_from);
-            accWhere += ` AND ba.account_code >= $${accParams.length}`;
-        }
-        if (account_code_to) {
-            accParams.push(account_code_to);
-            accWhere += ` AND ba.account_code <= $${accParams.length}`;
-        }
-        const accsRes = await client.query(`
-            SELECT ba.id, ba.account_code, ba.account_name_th, ba.account_name_en, ba.currency_code, ba.gl_account_id,
-                   ga.account_code AS gl_account_code, ga.account_name_thai AS gl_account_name, ga.account_name_eng AS gl_account_name_en,
-                   cb.short_name   AS bank_short_name
-            FROM cm_bank_account ba
-            LEFT JOIN gl_account  ga ON ga.id = ba.gl_account_id
-            LEFT JOIN cd_bank     cb ON cb.id = ba.bank_id
-            ${accWhere}
-            ORDER BY ba.account_code`, accParams);
+        // บัญชีตามตัวกรองมาตรฐาน (ธนาคาร + เงินสดย่อย) ที่ผูกบัญชี GL แล้ว (2026-12-02)
+        const accsRes = { rows: await cmFilteredAccounts(client, req.query, {
+            extraWhere: 'ba.gl_account_id IS NOT NULL',
+            extraCols: ', ba.gl_account_id, ga.account_code AS gl_account_code, ga.account_name_thai AS gl_account_name, ga.account_name_eng AS gl_account_name_en',
+            extraJoin: 'LEFT JOIN gl_account ga ON ga.id = ba.gl_account_id',
+        }) };
 
         const rows = [];
         for (const acc of accsRes.rows) {
             const cmBalance = await getCmBalance(client, acc.id, as_of_date, flags);
 
-            // GL balance: beginning balance + gl_entry_detail postings (debit_lc - credit_lc)
+            // ยอด GL ณ วันที่ = รายการที่ผ่านแล้วในงวดของปีบัญชีที่วันที่นั้นอยู่ (รวมงวดยกยอด) ลงวันที่ไม่เกิน ณ วันที่
+            // เดิมรวมทุกปี + ตาราง gl_beginning_balance → หลังปิดปี รายการยกยอดไปปีใหม่ถูกนับซ้ำ (แก้ 2026-12-02)
             let glBalance = 0;
-            if (flags.hasBB) {
-                const bbRes = await client.query(
-                    `SELECT COALESCE(SUM(balance),0) AS bb FROM gl_beginning_balance WHERE gl_account_id=$1`,
-                    [acc.gl_account_id]);
-                glBalance += parseFloat(bbRes.rows[0].bb);
-            }
             const glRes = await client.query(`
                 SELECT COALESCE(SUM(l.debit_lc - l.credit_lc),0) AS gl_bal
                 FROM gl_entry_detail l
                 JOIN gl_entry_header h ON h.id = l.header_id
-                WHERE l.account_id=$1 AND h.status='Posted' AND h.doc_date<=$2`,
+                JOIN gl_posting_period p ON p.id = h.period_id
+                WHERE l.account_id=$1 AND h.status='Posted' AND h.doc_date<=$2
+                  AND p.fiscal_year_id = (SELECT fiscal_year_id FROM gl_posting_period
+                                           WHERE $2::date BETWEEN period_start_date AND period_end_date ORDER BY id LIMIT 1)`,
                 [acc.gl_account_id, as_of_date]);
             glBalance += parseFloat(glRes.rows[0].gl_bal);
             glBalance = Math.round(glBalance * 100) / 100;
@@ -77,6 +62,7 @@ const getReport = async (req, res) => {
                 bank_account_name: acc.account_name_th,
                 bank_account_name_en: acc.account_name_en,
                 bank_short_name:   acc.bank_short_name,
+                cm_type:           acc.cm_type,
                 currency_code:     acc.currency_code,
                 gl_account_code:   acc.gl_account_code,
                 gl_account_name:   acc.gl_account_name,

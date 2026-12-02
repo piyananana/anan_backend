@@ -1,5 +1,9 @@
 // controllers/cm/cmReportController.js — CM Reporting
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
+const { cmAccountFilters, cmFilteredAccounts, strs } = require('../../utils/cmReportFilter');
+const { ensureBankItemColumns } = require('../../utils/cmBankItems');
+// แบบใหม่ 2026-12-02: ตัวกรองบัญชีมาตรฐาน (utils/cmReportFilter.js — รวมเงินสดย่อย, หลายบัญชี/ธนาคาร/สาขา/สกุลเงิน),
+//   ธุรกรรมธนาคารส่งที่มา (AR/AP/CM) + สถานะ, ทะเบียนเช็คส่งประเภทบัญชี
 'use strict';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -26,28 +30,8 @@ const getCashPosition = async (req, res) => {
         const hasReceipt = await tableExists(client, 'cm_receipt');
         const hasPayment = await tableExists(client, 'cm_payment');
 
-        // Get active BANK accounts
-        let accWhere = `WHERE ba.cm_type = 'BANK' AND ba.is_active = TRUE`;
-        const accParams = [];
-        if (bank_account_id) {
-            accParams.push(bank_account_id);
-            accWhere += ` AND ba.id = $${accParams.length}`;
-        }
-        if (account_code_from) {
-            accParams.push(account_code_from);
-            accWhere += ` AND ba.account_code >= $${accParams.length}`;
-        }
-        if (account_code_to) {
-            accParams.push(account_code_to);
-            accWhere += ` AND ba.account_code <= $${accParams.length}`;
-        }
-        const accRes = await client.query(`
-            SELECT ba.id, ba.account_code, ba.account_name_th, ba.account_name_en, ba.currency_code,
-                   cb.short_name AS bank_short_name
-            FROM cm_bank_account ba
-            LEFT JOIN cd_bank cb ON cb.id = ba.bank_id
-            ${accWhere}
-            ORDER BY ba.account_code`, accParams);
+        // บัญชีตามตัวกรองมาตรฐาน (ธนาคาร + เงินสดย่อย)
+        const accRes = { rows: await cmFilteredAccounts(client, req.query) };
 
         const rows = [];
         for (const acc of accRes.rows) {
@@ -60,7 +44,7 @@ const getCashPosition = async (req, res) => {
                         COALESCE(SUM(CASE WHEN receipt_date < $2 THEN amount_lc ELSE 0 END), 0) AS opening,
                         COALESCE(SUM(CASE WHEN receipt_date >= $2 AND receipt_date <= $3 THEN amount_lc ELSE 0 END), 0) AS period
                     FROM cm_receipt
-                    WHERE bank_account_id = $1 AND status != 'Voided'`,
+                    WHERE bank_account_id = $1 AND status NOT IN ('Voided', 'Bounced')`,
                     [acc.id, date_from, date_to]);
                 openingReceipt = parseFloat(r.rows[0].opening) || 0;
                 periodReceipt  = parseFloat(r.rows[0].period)  || 0;
@@ -89,6 +73,7 @@ const getCashPosition = async (req, res) => {
                 bank_account_name: acc.account_name_th,
                 bank_account_name_en: acc.account_name_en,
                 bank_short_name:   acc.bank_short_name,
+                cm_type:           acc.cm_type,
                 currency_code:     acc.currency_code,
                 opening_balance:   Math.round(opening         * 100) / 100,
                 period_receipts:   Math.round(periodReceipt   * 100) / 100,
@@ -104,6 +89,7 @@ const getCashPosition = async (req, res) => {
 
 // Build one account's transaction section (opening/transactions/totals/closing)
 const buildAccountTxReport = async (client, bankAccountId, date_from, date_to, record_type) => {
+    await ensureBankItemColumns(client); // คอลัมน์ที่มา (ar/ap/cm_transaction_id) อาจยังไม่ถูกสร้างในฐานข้อมูลที่ยังไม่เคยใช้ CM
     const hasReceipt = await tableExists(client, 'cm_receipt');
     const hasPayment = await tableExists(client, 'cm_payment');
 
@@ -118,6 +104,9 @@ const buildAccountTxReport = async (client, bankAccountId, date_from, date_to, r
                    COALESCE(r.customer_name_th, r.drawer_bank, '') AS description,
                    r.check_no,
                    sl.reference   AS reference_no,
+                   r.status,
+                   CASE WHEN r.cm_transaction_id IS NOT NULL THEN 'CM' WHEN r.ar_transaction_id IS NOT NULL THEN 'AR'
+                        WHEN r.ap_transaction_id IS NOT NULL THEN 'AP' ELSE '' END AS source,
                    0              AS debit_amount,
                    r.amount_lc    AS credit_amount,
                    r.id           AS source_id
@@ -135,6 +124,9 @@ const buildAccountTxReport = async (client, bankAccountId, date_from, date_to, r
                    COALESCE(p.payee_name_th, '') AS description,
                    p.check_no,
                    sl.reference   AS reference_no,
+                   p.status,
+                   CASE WHEN p.cm_transaction_id IS NOT NULL THEN 'CM' WHEN p.ap_transaction_id IS NOT NULL THEN 'AP'
+                        WHEN p.ar_transaction_id IS NOT NULL THEN 'AR' ELSE '' END AS source,
                    p.amount_lc    AS debit_amount,
                    0              AS credit_amount,
                    p.id           AS source_id
@@ -160,6 +152,8 @@ const buildAccountTxReport = async (client, bankAccountId, date_from, date_to, r
             description:     r.description,
             check_no:        r.check_no,
             reference_no:    r.reference_no,
+            status:          r.status,
+            source:          r.source,
             debit_amount:    Math.round(parseFloat(r.debit_amount)  * 100) / 100,
             credit_amount:   Math.round(parseFloat(r.credit_amount) * 100) / 100,
             running_balance: Math.round(parseFloat(r.running_balance) * 100) / 100,
@@ -189,27 +183,7 @@ const getBankTransactions = async (req, res) => {
 
     const client = await req.dbPool.connect();
     try {
-        let accWhere = `WHERE ba.cm_type = 'BANK' AND ba.is_active = TRUE`;
-        const accParams = [];
-        if (bank_account_id) {
-            accParams.push(bank_account_id);
-            accWhere += ` AND ba.id = $${accParams.length}`;
-        }
-        if (account_code_from) {
-            accParams.push(account_code_from);
-            accWhere += ` AND ba.account_code >= $${accParams.length}`;
-        }
-        if (account_code_to) {
-            accParams.push(account_code_to);
-            accWhere += ` AND ba.account_code <= $${accParams.length}`;
-        }
-        const accRes = await client.query(`
-            SELECT ba.id, ba.account_code, ba.account_name_th, ba.account_name_en, ba.currency_code,
-                   cb.short_name AS bank_short_name
-            FROM cm_bank_account ba
-            LEFT JOIN cd_bank cb ON cb.id = ba.bank_id
-            ${accWhere}
-            ORDER BY ba.account_code`, accParams);
+        const accRes = { rows: await cmFilteredAccounts(client, req.query) };
 
         const accounts = [];
         for (const acc of accRes.rows) {
@@ -220,6 +194,7 @@ const getBankTransactions = async (req, res) => {
                 bank_account_name:    acc.account_name_th,
                 bank_account_name_en: acc.account_name_en,
                 bank_short_name:      acc.bank_short_name,
+                cm_type:              acc.cm_type,
                 currency_code:        acc.currency_code,
                 ...section,
             });
@@ -245,10 +220,10 @@ const getCheckRegister = async (req, res) => {
         // $1/$2 = ช่วงวันที่ ตัวกรองอื่นต่อท้ายเป็นพารามิเตอร์ (ใช้ชุดเดียวกันทั้งสองส่วนของ UNION)
         const params = [date_from, date_to];
         const arg = (v) => { params.push(v); return `$${params.length}`; };
-        let accFilter = bank_account_id ? `AND ba.id = ${arg(parseInt(bank_account_id))}` : '';
-        if (account_code_from) accFilter += ` AND ba.account_code >= ${arg(account_code_from)}`;
-        if (account_code_to)   accFilter += ` AND ba.account_code <= ${arg(account_code_to)}`;
-        const statusArg = (status && status !== 'All') ? arg(status) : null;
+        // ตัวกรองบัญชีมาตรฐาน + หลายสถานะ (statuses CSV; status เดิมยังใช้ได้)
+        const accFilter = 'AND ' + cmAccountFilters(req.query, params).join(' AND ');
+        const sts = strs(req.query.statuses ?? (status && status !== 'All' ? status : ''));
+        const statusArg = sts.length ? arg(sts) : null;
 
         const parts = [];
         if (hasReceipt && (!check_type || check_type === 'RECEIVED')) {
@@ -267,6 +242,7 @@ const getCheckRegister = async (req, res) => {
                        r.amount_lc,
                        r.currency_code,
                        r.status,
+                       ba.cm_type,
                        r.ar_doc_no      AS doc_no
                 FROM cm_receipt r
                 LEFT JOIN cm_bank_account ba ON ba.id = r.bank_account_id
@@ -274,7 +250,7 @@ const getCheckRegister = async (req, res) => {
                 LEFT JOIN cm_bank_statement_line sl ON sl.id = r.statement_line_id
                 WHERE r.check_no IS NOT NULL AND r.check_no != ''
                   AND r.receipt_date >= $1::date AND r.receipt_date <= $2::date
-                  ${accFilter} ${statusArg ? `AND r.status = ${statusArg}` : ''}`);
+                  ${accFilter} ${statusArg ? `AND r.status = ANY(${statusArg}::text[])` : ''}`);
         }
         if (hasPayment && (!check_type || check_type === 'ISSUED')) {
             parts.push(`
@@ -292,6 +268,7 @@ const getCheckRegister = async (req, res) => {
                        p.amount_lc,
                        p.currency_code,
                        p.status,
+                       ba.cm_type,
                        p.ap_doc_no      AS doc_no
                 FROM cm_payment p
                 LEFT JOIN cm_bank_account ba ON ba.id = p.bank_account_id
@@ -299,7 +276,7 @@ const getCheckRegister = async (req, res) => {
                 LEFT JOIN cm_bank_statement_line sl ON sl.id = p.statement_line_id
                 WHERE p.check_no IS NOT NULL AND p.check_no != ''
                   AND p.payment_date >= $1::date AND p.payment_date <= $2::date
-                  ${accFilter} ${statusArg ? `AND p.status = ${statusArg}` : ''}`);
+                  ${accFilter} ${statusArg ? `AND p.status = ANY(${statusArg}::text[])` : ''}`);
         }
 
         let checks = [];

@@ -31,6 +31,7 @@ const ensureTable = async (client) => {
             updated_at           TIMESTAMPTZ  DEFAULT NOW()
         )
     `);
+    await client.query(`ALTER TABLE cm_post_dated_check ADD COLUMN IF NOT EXISTS replaces_check_id INTEGER`);
 };
 
 const fetchRows = async (req, res) => {
@@ -57,14 +58,21 @@ const fetchRows = async (req, res) => {
 const BASE_SELECT = `
     SELECT p.*,
            b.bank_name_thai       AS bank_name,
+           b.bank_name_eng        AS bank_name_en,
            b.short_name          AS bank_short_name,
            ba.account_code       AS our_account_code,
            ba.account_name_th    AS our_account_name,
-           cb.short_name         AS our_bank_name
+           ba.account_name_en    AS our_account_name_en,
+           cb.short_name         AS our_bank_name,
+           rc.ar_doc_no          AS linked_receipt_doc_no,
+           rp.check_date         AS replacement_check_date
     FROM cm_post_dated_check p
     LEFT JOIN cd_bank         b  ON b.id  = p.bank_id
     LEFT JOIN cm_bank_account ba ON ba.id = p.our_bank_account_id
-    LEFT JOIN cd_bank         cb ON cb.id = ba.bank_id`;
+    LEFT JOIN cd_bank         cb ON cb.id = ba.bank_id
+    LEFT JOIN cm_receipt      rc ON rc.id = p.linked_receipt_id
+    LEFT JOIN LATERAL (SELECT x.check_date FROM cm_post_dated_check x
+                        WHERE x.replaces_check_id = p.id AND x.status <> 'Deleted' ORDER BY x.id DESC LIMIT 1) rp ON TRUE`;
 
 // ทะเบียนเช็คลงวันที่ล่วงหน้า ไม่มีรายการบัญชี
 // - ถอยสถานะ: กลับไปสถานะก่อนหน้า (นำฝาก → ถือไว้, เคลียร์/คืน → นำฝาก หรือถือไว้, ยกเลิก → สถานะก่อนยกเลิก)
@@ -82,6 +90,11 @@ const previousStatus = (r) => {
 const getRevertBlock = async (db, r) => {
     const col = EVENT_DATE_COL[r.status];
     if (!col) return { code: 'NOT_REVERTIBLE' };
+    // เช็คคืนที่รับเช็คใหม่แทนแล้ว ถอยไม่ได้ (ต้องยกเลิก/ลบเช็คใบใหม่ก่อน)
+    if (r.status === 'Returned' && r.replacement_check_no) {
+        const live = (await db.query(`SELECT 1 FROM cm_post_dated_check WHERE replaces_check_id = $1 AND status NOT IN ('Deleted','Cancelled')`, [r.id])).rows.length;
+        if (live) return { code: 'HAS_REPLACEMENT', message: `รับเช็คใหม่แทนแล้ว (${r.replacement_check_no}) — ยกเลิกหรือลบเช็คใบใหม่ก่อน` };
+    }
     if (r[col]) {
         const pc = await checkCmPeriodOpen(db, ymd(r[col]));
         if (!pc.allowed) return { code: 'PERIOD_CLOSED', message: pc.message };
@@ -124,6 +137,7 @@ const revertCheck = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
+        await ensureTable(client);
         const r = (await client.query(`SELECT * FROM cm_post_dated_check WHERE id = $1 FOR UPDATE`, [id])).rows[0];
         if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
         const b = await getRevertBlock(client, r);
@@ -317,6 +331,67 @@ const deleteRow = (req, res) => changeStatus(req, res, {
     blockMessage: 'ลบได้เฉพาะเช็คที่ถือไว้',
 });
 
+// POST /bulk_deposit — นำฝากหลายใบในครั้งเดียว { ids, deposit_date, our_bank_account_id? } (เฉพาะถือไว้; ทั้งชุดหรือไม่ทำเลย)
+const bulkDeposit = async (req, res) => {
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter((x) => x > 0);
+    const { deposit_date, our_bank_account_id } = req.body || {};
+    if (!ids.length) return res.status(400).json({ error: 'กรุณาเลือกเช็ค' });
+    const client = await req.dbPool.connect();
+    try {
+        await client.query('BEGIN');
+        await ensureTable(client);
+        const pm = await periodBlock(client, deposit_date);
+        if (pm) { await client.query('ROLLBACK'); return res.status(400).json({ error: pm, code: 'PERIOD_CLOSED' }); }
+        const rows = (await client.query(`SELECT id, check_no, status FROM cm_post_dated_check WHERE id = ANY($1::int[]) FOR UPDATE`, [ids])).rows;
+        const bad = rows.filter((r) => r.status !== 'Holding').map((r) => r.check_no);
+        if (bad.length || rows.length !== ids.length) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: `นำฝากได้เฉพาะเช็คที่ถือไว้${bad.length ? ': ' + bad.join(', ') : ''}` });
+        }
+        await client.query(`
+            UPDATE cm_post_dated_check SET status = 'Deposited', deposit_date = COALESCE($2, NOW()::date),
+                   our_bank_account_id = COALESCE($3, our_bank_account_id), updated_at = NOW()
+             WHERE id = ANY($1::int[])`, [ids, deposit_date || null, our_bank_account_id || null]);
+        await client.query('COMMIT');
+        res.json({ count: ids.length });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        res.status(500).json({ error: err.message });
+    } finally { client.release(); }
+};
+
+// POST /:id/replace — เช็คคืนแล้วลูกค้า/เราออกเช็คใบใหม่แทน: สร้างเช็คใบใหม่ (ถือไว้) คัดลอกผู้สั่งจ่าย/บัญชี และบันทึกเลขเช็คใหม่ในใบเดิม
+const replaceCheck = async (req, res) => {
+    const { id } = req.params;
+    const { check_no, check_date, amount, bank_id, notes } = req.body || {};
+    if (!check_no || !check_date || !(Number(amount) > 0)) return res.status(400).json({ error: 'ต้องระบุเลขที่เช็ค วันที่บนเช็ค และจำนวนเงิน' });
+    const client = await req.dbPool.connect();
+    try {
+        await client.query('BEGIN');
+        await ensureTable(client);
+        const r = (await client.query(`SELECT * FROM cm_post_dated_check WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+        if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
+        if (r.status !== 'Returned') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'รับเช็คใหม่แทนได้เฉพาะเช็คที่คืนแล้ว' }); }
+        const live = (await client.query(`SELECT 1 FROM cm_post_dated_check WHERE replaces_check_id = $1 AND status NOT IN ('Deleted','Cancelled')`, [id])).rows.length;
+        if (live) { await client.query('ROLLBACK'); return res.status(400).json({ error: `รับเช็คใหม่แทนไปแล้ว (${r.replacement_check_no})` }); }
+        const pc = await checkCmPeriodOpen(client, check_date);
+        if (!pc.allowed) { await client.query('ROLLBACK'); return res.status(400).json({ error: pc.message }); }
+        const n = (await client.query(`
+            INSERT INTO cm_post_dated_check
+                (direction, check_no, check_date, bank_id, payee_payer_name, amount, currency_code, our_bank_account_id,
+                 linked_receipt_id, linked_payment_id, status, notes, created_by, replaces_check_id)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Holding',$11,$12,$13) RETURNING id`,
+            [r.direction, check_no, check_date, bank_id || r.bank_id, r.payee_payer_name, amount, r.currency_code, r.our_bank_account_id,
+             r.linked_receipt_id, r.linked_payment_id, notes || `แทนเช็ค ${r.check_no}`, req.headers.username || 'system', r.id])).rows[0];
+        await client.query(`UPDATE cm_post_dated_check SET replacement_check_no = $1, updated_at = NOW() WHERE id = $2`, [check_no, id]);
+        await client.query('COMMIT');
+        res.status(201).json(await fetchById(client, n.id));
+    } catch (err) {
+        await client.query('ROLLBACK');
+        res.status(500).json({ error: err.message });
+    } finally { client.release(); }
+};
+
 // GET summary counts
 const getSummary = async (req, res) => {
     const client = await req.dbPool.connect();
@@ -333,4 +408,4 @@ const getSummary = async (req, res) => {
     finally { client.release(); }
 };
 
-module.exports = { fetchRows, fetchRow, createRow, updateRow, presentCheck, clearCheck, returnCheck, cancelCheck, revertCheck, deleteRow, getSummary };
+module.exports = { fetchRows, fetchRow, createRow, updateRow, presentCheck, clearCheck, returnCheck, cancelCheck, revertCheck, deleteRow, getSummary, bulkDeposit, replaceCheck };

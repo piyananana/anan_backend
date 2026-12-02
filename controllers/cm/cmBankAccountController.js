@@ -32,14 +32,17 @@ const ensureColumns = async (pool) => {
     await pool.query(`ALTER TABLE cm_bank_account ADD COLUMN IF NOT EXISTS tax_branch_code VARCHAR(5)`);
     // สาขาของบัญชีธนาคาร — ตีราคา FX ธนาคารลงรายการบัญชีที่สาขานี้ (user-approved 2026-11-18, sql/cm_bank_account_branch.sql)
     await pool.query(`ALTER TABLE cm_bank_account ADD COLUMN IF NOT EXISTS branch_id INT REFERENCES cd_branch(id)`);
+    // วงเงินกองเงินสดย่อย (เฉพาะ PETTY_CASH) — แดชบอร์ด CM แสดงวงเงิน/คงเหลือ (user 2026-12-02)
+    await pool.query(`ALTER TABLE cm_bank_account ADD COLUMN IF NOT EXISTS petty_cash_limit NUMERIC(18,2)`);
 };
 
 // บันทึกเลขผู้เสียภาษี/สาขา (สาขา 5 หลัก, 00000 = สำนักงานใหญ่) + สาขาของบัญชีธนาคาร (cd_branch)
 const saveTaxFields = async (db, id, body) => {
   const branch = normalizeTaxBranch(body.tax_branch_code);
   if (branch.error) throw Object.assign(new Error(branch.error), { status: 400 });
-  await db.query(`UPDATE cm_bank_account SET tax_id = $1, tax_branch_code = $2, branch_id = $3 WHERE id = $4`,
-    [(body.tax_id || '').trim() || null, branch.value, Number(body.branch_id) || null, id]);
+  const limit = body.cm_type === 'PETTY_CASH' && Number(body.petty_cash_limit) > 0 ? Number(body.petty_cash_limit) : null;
+  await db.query(`UPDATE cm_bank_account SET tax_id = $1, tax_branch_code = $2, branch_id = $3, petty_cash_limit = $5 WHERE id = $4`,
+    [(body.tax_id || '').trim() || null, branch.value, Number(body.branch_id) || null, id, limit]);
 };
 
 const BASE_SELECT = `

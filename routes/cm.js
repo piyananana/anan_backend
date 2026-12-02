@@ -121,7 +121,6 @@ router.get('/cm_bank_statement/:id/lines',                cmBankStatementControl
 router.get('/cm_bank_statement/:id',                      cmBankStatementController.fetchRow);
 router.post('/cm_bank_statement',                         cmBankStatementController.createRow);
 router.post('/cm_bank_statement/:id/lines',               cmBankStatementController.addLine);
-router.post('/cm_bank_statement/:id/lines/bulk',          cmBankStatementController.bulkInsertLines);
 router.put('/cm_bank_statement/:id',                      cmBankStatementController.updateRow);
 router.put('/cm_bank_statement/:id/confirm',              cmBankStatementController.confirmRow);
 router.put('/cm_bank_statement/:id/reverse',              cmBankStatementController.reverseRow);
@@ -132,9 +131,9 @@ router.delete('/cm_bank_statement_line/:lineId',          cmBankStatementControl
 
 // cm_bank_reconcile
 router.get('/cm_reconcile/items',                               cmBankReconcileController.fetchItems);
-router.get('/cm_reconcile/summary',                             cmBankReconcileController.getSummary);
-router.put('/cm_reconcile/statement_line/:id/reconcile',        cmBankReconcileController.reconcilePair);
+router.post('/cm_reconcile/match',                              cmBankReconcileController.match);
 router.put('/cm_reconcile/statement_line/:id/unreconcile',      cmBankReconcileController.unreconcileStatementLine);
+router.post('/cm_reconcile/statement_line/:id/record_fee',      cmBankReconcileController.recordFee);
 
 // cm_bank_fx_revaluation — preview/outstanding_currencies BEFORE /:id to avoid route conflict
 router.get('/cm_bank_fx_revaluation/outstanding_currencies', cmBankFxRevaluationController.getOutstandingCurrencies);
@@ -152,9 +151,11 @@ router.delete('/cm_bank_fx_revaluation/:id',      cmBankFxRevaluationController.
 router.get('/cm_report/cash_position',       cmReportController.getCashPosition);
 router.get('/cm_report/bank_transactions',   cmReportController.getBankTransactions);
 router.get('/cm_report/check_register',      cmReportController.getCheckRegister);
+router.get('/cm_report/pending_drafts', require('../utils/cmReportFilter').getPendingDrafts); // รายงาน CM แบบใหม่ 2026-12-02
 
 
 // cm_pre_close_check
+router.get('/cm_pre_close_check/periods', cmPreCloseCheckController.fetchPeriods);
 router.get('/cm_pre_close_check', cmPreCloseCheckController.runChecks);
 
 // cm_reset_master — ล้างข้อมูลหลัก CM (ธุรกรรมล้างที่ /api/sa/system_reset)
@@ -176,9 +177,12 @@ router.put('/cm_year_end/:id/reopen',           cmYearEndController.reopenYear);
 // cm_check_print
 router.get('/cm_check_print/checks',                    cmCheckPrintController.getChecks);
 router.get('/cm_check_print/config/:bank_account_id',   cmCheckPrintController.getPrintConfig);
+router.get('/cm_check_print/log',                       cmCheckPrintController.getPrintLog);
+router.post('/cm_check_print/log',                      cmCheckPrintController.logPrint);
 
 // cm_bank_opening_balance
 router.get('/cm_bank_opening_balance',                  cmBankOpeningBalanceController.fetchRows);
+router.get('/cm_bank_opening_balance/:bank_account_id/detail', cmBankOpeningBalanceController.fetchDetail);
 router.put('/cm_bank_opening_balance',                  cmBankOpeningBalanceController.upsertRow);
 router.delete('/cm_bank_opening_balance/:bank_account_id', cmBankOpeningBalanceController.deleteRow);
 
@@ -191,16 +195,23 @@ router.get('/cm_cash_flow_statement', cmCashFlowStatementController.getStatement
 // cm_bank_file_export
 router.get('/cm_bank_file_export/payments',  cmBankFileExportController.getPayments);
 router.post('/cm_bank_file_export/generate', cmBankFileExportController.generateFile);
+router.get('/cm_bank_file_export/logs',      cmBankFileExportController.getLogs);
+router.get('/cm_bank_file_export/logs/:id',  cmBankFileExportController.getLog);
 
 
 // cm_bank_statement_import
 router.post('/cm_bank_statement_import', cmBankStatementImportController.importStatement);
+router.post('/cm_bank_statement_import/check', cmBankStatementImportController.checkImport);
+router.get('/cm_bank_statement_import/profile/:bank_account_id', cmBankStatementImportController.getProfile);
+router.put('/cm_bank_statement_import/profile/:bank_account_id', cmBankStatementImportController.putProfile);
 
 // cm_post_dated_check — summary BEFORE /:id
 router.get('/cm_post_dated_check/summary',         cmPostDatedCheckController.getSummary);
 router.get('/cm_post_dated_check',                  cmPostDatedCheckController.fetchRows);
 router.get('/cm_post_dated_check/:id',              cmPostDatedCheckController.fetchRow);
+router.post('/cm_post_dated_check/bulk_deposit',    cmPostDatedCheckController.bulkDeposit);
 router.post('/cm_post_dated_check',                 cmPostDatedCheckController.createRow);
+router.post('/cm_post_dated_check/:id/replace',     cmPostDatedCheckController.replaceCheck);
 router.put('/cm_post_dated_check/:id',              cmPostDatedCheckController.updateRow);
 router.put('/cm_post_dated_check/:id/present',      cmPostDatedCheckController.presentCheck);
 router.put('/cm_post_dated_check/:id/clear',        cmPostDatedCheckController.clearCheck);

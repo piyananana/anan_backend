@@ -1,5 +1,6 @@
 // controllers/cm/cmFxGainLossReportController.js
 'use strict';
+const { cmAccountFilters } = require('../../utils/cmReportFilter'); // ตัวกรองบัญชีมาตรฐาน (2026-12-02)
 
 const getReport = async (req, res) => {
     const { date_from, date_to, bank_account_id, account_code_from, account_code_to } = req.query;
@@ -11,18 +12,7 @@ const getReport = async (req, res) => {
     try {
         const params  = [date_from, date_to];
         const wheres  = [`rv.status='Posted'`, `rv.revaluation_date>=$1`, `rv.revaluation_date<=$2`];
-        if (bank_account_id) {
-            params.push(bank_account_id);
-            wheres.push(`rl.bank_account_id=$${params.length}`);
-        }
-        if (account_code_from) {
-            params.push(account_code_from);
-            wheres.push(`ba.account_code>=$${params.length}`);
-        }
-        if (account_code_to) {
-            params.push(account_code_to);
-            wheres.push(`ba.account_code<=$${params.length}`);
-        }
+        wheres.push(...cmAccountFilters(req.query, params));
 
         const r = await client.query(`
             SELECT
@@ -41,7 +31,9 @@ const getReport = async (req, res) => {
                 rl.balance_lc_book,
                 rl.new_rate,
                 rl.balance_lc_new,
-                rl.fx_gain_loss
+                rl.fx_gain_loss,
+                COALESCE(to_jsonb(rv)->>'method', 'CARRY') AS method,
+                to_jsonb(rv)->>'reversal_date' AS reversal_date
             FROM cm_bank_fx_revaluation_line rl
             JOIN cm_bank_fx_revaluation rv ON rv.id = rl.revaluation_id
             LEFT JOIN cm_bank_account ba ON ba.id = rl.bank_account_id

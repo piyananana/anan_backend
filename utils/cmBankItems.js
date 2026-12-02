@@ -31,6 +31,28 @@ const ensureBankItemColumns = makeEnsureOnce(
     await backfillBankItems(db);
 });
 
+// คอลัมน์กระทบยอดกับ Bank Statement (statement_line_id = บรรทัดที่จับคู่ — หนึ่งบรรทัดจับคู่ได้หลายรายการ)
+// cleared_by_reconcile = เคลียร์อัตโนมัติตอนจับคู่ (ยกเลิกจับคู่แล้วกลับเป็นรอเคลียร์เฉพาะรายการที่เคลียร์โดยการจับคู่)
+const ensureReconcileColumns = makeEnsureOnce(
+    [['cm_receipt', 'cleared_by_reconcile'], ['cm_payment', 'cleared_by_reconcile']],
+    async (db) => {
+        await ensureBankItemColumns(db);
+        for (const t of ['cm_receipt', 'cm_payment']) {
+            await db.query(`ALTER TABLE IF EXISTS ${t} ADD COLUMN IF NOT EXISTS is_reconciled BOOLEAN DEFAULT FALSE`);
+            await db.query(`ALTER TABLE IF EXISTS ${t} ADD COLUMN IF NOT EXISTS reconcile_date DATE`);
+            await db.query(`ALTER TABLE IF EXISTS ${t} ADD COLUMN IF NOT EXISTS statement_line_id INTEGER`);
+            await db.query(`ALTER TABLE IF EXISTS ${t} ADD COLUMN IF NOT EXISTS cleared_by_reconcile BOOLEAN DEFAULT FALSE`);
+            await db.query(`CREATE INDEX IF NOT EXISTS ${t}_stmt_line_idx ON ${t} (statement_line_id)`).catch(() => {});
+        }
+    });
+
+// ยอดของรายการในสกุลเงินของบัญชีธนาคาร: บัญชีสกุลเงินหลักใช้ยอดบาท, บัญชีเงินตราต่างประเทศใช้ยอดเงินตราต่างประเทศ
+// (เอกสารต้องเป็นสกุลเงินเดียวกับบัญชีอยู่แล้ว — ถ้าไม่ตรงใช้ยอดบาทหารอัตรา) — alias = cm_receipt/cm_payment
+const acctAmountSql = (alias, isBase) => isBase
+    ? `${alias}.amount_lc`
+    : `(CASE WHEN COALESCE(${alias}.amount_fc, 0) <> 0 THEN ${alias}.amount_fc
+             ELSE ROUND(${alias}.amount_lc / NULLIF(${alias}.exchange_rate, 0), 2) END)`;
+
 // เอกสารที่โพสต์ไว้ก่อนเริ่มเขียนรายการธนาคาร (CM ทุกประเภท, AR/AP 60/65) — สร้างรายการให้ครั้งเดียว (เฉพาะที่ยังไม่มี)
 // เอกสารที่ยกเลิกแล้วไม่ต้องสร้าง (ไม่นับยอดอยู่แล้ว) — AR/AP 80 มีรายการอยู่แล้วตั้งแต่เดิม
 const backfillBankItems = async (db) => {
@@ -194,5 +216,5 @@ const syncCmBankItems = async (client, id, glEntryId) => {
 };
 
 module.exports = {
-    ensureBankItemColumns, syncPartyBankItems, syncCmBankItems, deleteBankItems, voidBankItems, bankItemsClearedSql,
+    ensureBankItemColumns, ensureReconcileColumns, acctAmountSql, syncPartyBankItems, syncCmBankItems, deleteBankItems, voidBankItems, bankItemsClearedSql,
 };

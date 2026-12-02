@@ -1,6 +1,8 @@
 // controllers/cm/cmCashFlowStatementController.js
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { addDays, ymd } = require('../../utils/dateUtil');
+const { cmFilteredAccounts } = require('../../utils/cmReportFilter');
+const { ensureBankItemColumns } = require('../../utils/cmBankItems'); // ตัวกรองบัญชีมาตรฐาน รวมเงินสดย่อย (2026-12-02)
 'use strict';
 
 const tableExists = async (client, name) => {
@@ -24,30 +26,15 @@ const getStatement = async (req, res) => {
 
     const client = await req.dbPool.connect();
     try {
+        // คอลัมน์ source_type ถูกสร้างตอนใช้ CM ครั้งแรก — ฐานข้อมูลที่ยังไม่เคยใช้เดิม error (แก้ 2026-12-02)
+        await ensureBankItemColumns(client);
         const tables = {
             receipt:  await tableExists(client, 'cm_receipt'),
             payment:  await tableExists(client, 'cm_payment'),
             fxReval:  await tableExists(client, 'cm_bank_fx_revaluation'),
         };
 
-        // Get all active BANK accounts (optionally within an account_code range)
-        let accWhere = `WHERE ba.cm_type='BANK' AND ba.is_active=TRUE`;
-        const accParams = [];
-        if (account_code_from) {
-            accParams.push(account_code_from);
-            accWhere += ` AND ba.account_code >= $${accParams.length}`;
-        }
-        if (account_code_to) {
-            accParams.push(account_code_to);
-            accWhere += ` AND ba.account_code <= $${accParams.length}`;
-        }
-        const accsRes = await client.query(`
-            SELECT ba.id, ba.account_code, ba.account_name_th, ba.account_name_en, ba.currency_code,
-                   cb.short_name AS bank_short_name
-            FROM cm_bank_account ba
-            LEFT JOIN cd_bank cb ON cb.id = ba.bank_id
-            ${accWhere}
-            ORDER BY ba.account_code`, accParams);
+        const accsRes = { rows: await cmFilteredAccounts(client, req.query) };
 
         const rows = [];
         for (const acc of accsRes.rows) {
@@ -94,6 +81,15 @@ const getStatement = async (req, res) => {
                        AND rv.revaluation_date>=$2 AND rv.revaluation_date<=$3`,
                     [acc.id, date_from, date_to]);
                 fxAdj = parseFloat(r.rows[0].adj);
+                // วิธีกลับรายการอัตโนมัติ: หักผลปรับมูลค่าที่ถูกกลับรายการในช่วงนี้
+                const rv = await client.query(
+                    `SELECT COALESCE(SUM(rl.fx_gain_loss),0) AS adj
+                     FROM cm_bank_fx_revaluation_line rl
+                     JOIN cm_bank_fx_revaluation rv ON rv.id=rl.revaluation_id
+                     WHERE rl.bank_account_id=$1 AND rv.status='Posted' AND to_jsonb(rv)->>'method' = 'REVERSING'
+                       AND (to_jsonb(rv)->>'reversal_date')::date BETWEEN $2::date AND $3::date`,
+                    [acc.id, date_from, date_to]);
+                fxAdj -= parseFloat(rv.rows[0].adj);
             }
 
             const closing = Math.round(
@@ -105,6 +101,7 @@ const getStatement = async (req, res) => {
                 bank_account_name: acc.account_name_th,
                 bank_account_name_en: acc.account_name_en,
                 bank_short_name:   acc.bank_short_name,
+                cm_type:           acc.cm_type,
                 currency_code:     acc.currency_code,
                 opening:  Math.round(opening      * 100) / 100,
                 receipts: Math.round(receipts      * 100) / 100,
