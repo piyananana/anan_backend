@@ -1,7 +1,7 @@
 // controllers/ar/arBulkBillingController.js
 // สร้างเอกสารวางบิลแบบกลุ่ม (Bulk Bill Collection)
 // สร้าง BC (sys_doc_type='70') ทีละหลายลูกค้าในคราวเดียว
-// BC 1 ใบต่อ 1 ลูกค้า โดย reference ใบแจ้งหนี้หลายใบได้
+// BC 1 ใบต่อ 1 กลุ่มที่ส่งมา (หน้าจอแยกกลุ่มตามลูกค้า + สกุลเงิน และสาขาถ้าเลือก) โดย reference ใบแจ้งหนี้หลายใบได้
 // สกุลเงิน: ใบแจ้งหนี้ใน BC เดียวกันต้องสกุลเงินเดียวกัน (หน้าจอเตือนตอนเลือก + ตรวจซ้ำที่นี่)
 //   amount ที่ส่งมาเป็นสกุลเงินของใบแจ้งหนี้ — BC ใช้สกุลเงินนั้น, ยอดบาทคิดตามอัตราของใบแจ้งหนี้
 //   (วางบิลเต็มยอดคงค้าง = ใช้ยอดบาทคงค้างตรงๆ ไม่ปัดเศษซ้ำ) อัตราหัว BC = อัตราของใบแจ้งหนี้ (อัตราต่างกัน = ยอดบาทรวม ÷ ยอดสกุลเงินรวม)
@@ -97,8 +97,17 @@ const createBulkBilling = async (req, res) => {
             const currencyId = lines.find(l => l.currency_id)?.currency_id
                 || (await client.query(`SELECT id FROM cd_currency WHERE currency_code = $1 LIMIT 1`, [codes[0]])).rows[0]?.id || null;
 
+            // สาขาของใบวางบิล (หน้าจอแยกตามสาขาได้ 2026-12-02) — ทุกใบแจ้งหนี้ในกลุ่มต้องเป็นสาขานี้
+            const branchId = cg.branch_id ? parseInt(cg.branch_id, 10) : null;
+            if (branchId) {
+                const bad = (await client.query(
+                    `SELECT doc_no FROM ar_transaction WHERE id = ANY($1::int[]) AND branch_id IS DISTINCT FROM $2`,
+                    [lines.map(l => l.txn_id), branchId])).rows;
+                if (bad.length) throw new Error(`ใบแจ้งหนี้ ${bad.map(b => b.doc_no).join(', ')} ไม่ได้อยู่สาขาที่เลือก`);
+            }
+
             // สร้างเลขที่เอกสารอัตโนมัติ
-            const docNo = await generateDocNo(client, bcDocId, billing_date, null);
+            const docNo = await generateDocNo(client, bcDocId, billing_date, branchId);
             if (!docNo)
                 throw new Error('ไม่สามารถสร้างเลขที่เอกสารอัตโนมัติได้ กรุณาตั้งค่า Auto Numbering ของเอกสารวางบิล');
 
@@ -114,18 +123,18 @@ const createBulkBilling = async (req, res) => {
                  subtotal_lc, discount_amount_lc, before_vat_lc,
                  vat_amount_lc, total_amount_lc,
                  paid_amount_lc, balance_amount_lc,
-                 billing_date, status, created_by, updated_by)
+                 billing_date, status, created_by, updated_by, branch_id)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$11,$12,
                         $8,0,$8,0,$8,
                         $13,0,$13,0,$13,
                         0,$13,
-                        $3,'Posted',$9,$9)
+                        $3,'Posted',$9,$9,$14)
                 RETURNING id
             `, [
                 bcDocId, docNo, billing_date, periodId,
                 cg.customer_id, cg.customer_code || null, cg.customer_name_th || null,
                 totalAmount, userName,
-                currencyId, codes[0], headRate, totalLc,
+                currencyId, codes[0], headRate, totalLc, branchId,
             ]);
             const bcId = hRes.rows[0].id;
 
@@ -149,6 +158,7 @@ const createBulkBilling = async (req, res) => {
                 currency_code:    codes[0],
                 total_amount:     totalAmount,
                 total_amount_lc:  totalLc,
+                branch_id:        branchId,
             });
         }
 

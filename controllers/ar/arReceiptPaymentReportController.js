@@ -1,6 +1,7 @@
 // controllers/ar/arReceiptPaymentReportController.js
 const { today } = require('../../utils/dateUtil');
-const { arDocSalespersonSql, ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { arReportFilters } = require('../../utils/arReportFilter');
 // รายงานการรับชำระ — ยอดสรุปตามประเภทการชำระเงิน
 
 const getReceiptPaymentReport = async (req, res) => {
@@ -50,31 +51,8 @@ const getReceiptPaymentReport = async (req, res) => {
 
         // Fixed params: $1=dateFrom, $2=dateTo
         const params  = [dateFrom, dateTo];
-        const filters = [];
-
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
-        if (salesperson_id) {
-            params.push(parseInt(salesperson_id));
-            // พนักงานขายของเอกสาร (ไม่ใช่ของลูกค้า) — ใบรับชำระ/ลดหนี้นับตามใบขายที่ตัด
-            filters.push(arDocSalespersonSql('t', `$${params.length}`));
-        }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`t.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`t.customer_code <= $${params.length}`);
-        }
+        // ตัวกรองลูกค้ามาตรฐาน: ช่วงรหัส กลุ่ม พนักงานขายของเอกสาร หลายสาขา สกุลเงิน (2026-12-01)
+        const filters = arReportFilters(req.query, params);
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
@@ -90,6 +68,11 @@ const getReceiptPaymentReport = async (req, res) => {
                 t.doc_date,
                 t.ref_doc_no,
                 t.total_amount_lc,
+                c.customer_name_en,
+                t.wht_amount_lc, t.discount_amount_lc, t.currency_code, t.total_amount_fc,
+                (SELECT ARRAY_AGG(rt.doc_no ORDER BY rt.doc_date, rt.doc_no)
+                   FROM ar_transaction_apply ta JOIN ar_transaction rt ON rt.id = ta.applied_to_id
+                  WHERE ta.transaction_id = t.id) AS apply_refs,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type = 'CASH'), 0)                                     AS cash_amount,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type = 'CHECK'), 0)                                    AS check_amount,
                 COALESCE(SUM(p.amount_lc) FILTER (WHERE p.payment_method_type IN ('CREDIT_CARD','DEBIT_CARD')), 0)              AS card_amount,
@@ -109,7 +92,8 @@ const getReceiptPaymentReport = async (req, res) => {
               ${extraFilters}
             GROUP BY
                 t.customer_id, t.customer_code, t.customer_name_th,
-                t.id, t.doc_no, t.doc_date, t.ref_doc_no, t.total_amount_lc
+                t.id, t.doc_no, t.doc_date, t.ref_doc_no, t.total_amount_lc,
+                c.customer_name_en, t.wht_amount_lc, t.discount_amount_lc, t.currency_code, t.total_amount_fc
             ORDER BY t.customer_code ASC, t.doc_date ASC, t.doc_no ASC
         `, params);
 
@@ -122,6 +106,7 @@ const getReceiptPaymentReport = async (req, res) => {
                     customer_id:      cid,
                     customer_code:    row.customer_code,
                     customer_name_th: row.customer_name_th,
+                    customer_name_en: row.customer_name_en,
                     total_amount:     0,
                     cash_amount:      0,
                     check_amount:     0,
@@ -150,6 +135,11 @@ const getReceiptPaymentReport = async (req, res) => {
                 doc_date:        row.doc_date,
                 ref_doc_no:      row.ref_doc_no || '',
                 total_amount_lc: amt,
+                wht_amount_lc:      Number(row.wht_amount_lc || 0),
+                discount_amount_lc: Number(row.discount_amount_lc || 0),
+                currency_code:      row.currency_code,
+                total_amount_fc:    Number(row.total_amount_fc || 0),
+                apply_refs:         row.apply_refs || [],
                 cash_amount:     Number(row.cash_amount     || 0),
                 check_amount:    Number(row.check_amount    || 0),
                 card_amount:     Number(row.card_amount     || 0),

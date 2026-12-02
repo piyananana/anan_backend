@@ -1,6 +1,7 @@
 // controllers/ar/arFxGainLossReportController.js
 const { today } = require('../../utils/dateUtil');
 const { arDocSalespersonSql, ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { arReportFilters } = require('../../utils/arReportFilter');
 // รายงานกำไร/ขาดทุนจากอัตราแลกเปลี่ยน (AR FX Gain/Loss Report)
 // คำนวณจาก: applied_amount_fc × (receipt.exchange_rate − invoice.exchange_rate)
 
@@ -33,34 +34,13 @@ const getFxGainLossReport = async (req, res) => {
         const params  = [dateFrom, dateTo, baseCurrencyCode];
         const filters = [];
 
-        if (currency_code) {
-            params.push(currency_code);
-            filters.push(`rec.currency_code = $${params.length}`);
-        }
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
+        // ตัวกรองลูกค้ามาตรฐาน (ใบรับชำระ): ช่วงรหัส กลุ่ม หลายสาขา หลายสกุลเงิน (2026-12-01) — พนักงานขายนับตามใบแจ้งหนี้แบบเดิม
+        filters.push(...arReportFilters({ ...req.query, salesperson_id: undefined }, params, { t: 'rec' }));
         if (salesperson_id) {
             params.push(parseInt(salesperson_id));
             // พนักงานขายของเอกสาร (ไม่ใช่ของลูกค้า) — ใบรับชำระ/ลดหนี้นับตามใบขายที่ตัด
             filters.push(arDocSalespersonSql('inv', `$${params.length}`));
         }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`rec.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`rec.customer_code <= $${params.length}`);
-        }
-
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
             : '';
@@ -75,6 +55,7 @@ const getFxGainLossReport = async (req, res) => {
                 rec.customer_id,
                 rec.customer_code,
                 rec.customer_name_th,
+                c.customer_name_en,
                 rec.currency_code,
                 COALESCE(rec.exchange_rate, 1) AS receipt_rate,
                 inv.id               AS invoice_id,
@@ -110,6 +91,7 @@ const getFxGainLossReport = async (req, res) => {
                     customer_id:      row.customer_id,
                     customer_code:    row.customer_code,
                     customer_name_th: row.customer_name_th,
+                    customer_name_en: row.customer_name_en,
                     currency_code:    row.currency_code,
                     total_fc:         0,
                     weighted_inv_sum: 0, // SUM(fc × inv_rate) — ใช้หาร total_fc

@@ -1,5 +1,7 @@
 // controllers/ar/arBillingStatusReportController.js
 const { today } = require('../../utils/dateUtil');
+const { arReportFilters } = require('../../utils/arReportFilter');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 // รายงานสถานะใบวางบิล — ตรวจดูว่าได้ชำระแล้วหรือไม่
 
 const getBillingStatusReport = async (req, res) => {
@@ -14,6 +16,7 @@ const getBillingStatusReport = async (req, res) => {
     const dateFrom = date_from || today();
     const dateTo   = date_to   || today();
 
+    await ensureArDocSalesperson(req.dbPool);
     const client = await req.dbPool.connect();
     try {
         const params  = [dateFrom, dateTo];
@@ -34,28 +37,8 @@ const getBillingStatusReport = async (req, res) => {
         }
         // 'all': no status filter
 
-        if (branch_id) {
-            params.push(parseInt(branch_id));
-            filters.push(`bc.branch_id = $${params.length}`);
-        }
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`bc.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`bc.customer_code <= $${params.length}`);
-        }
+        // ตัวกรองลูกค้ามาตรฐาน: ช่วงรหัส กลุ่ม พนักงานขาย หลายสาขา สกุลเงิน (2026-12-01)
+        filters.push(...arReportFilters(req.query, params, { t: 'bc' }));
 
         const whereClause = filters.join('\n  AND ');
 
@@ -75,6 +58,9 @@ const getBillingStatusReport = async (req, res) => {
                 bc.total_amount_lc,
                 bc.balance_amount_lc,
                 bc.status,
+                bc.branch_id,
+                (SELECT MAX(r.doc_date) FROM ar_transaction_apply ra JOIN ar_transaction r ON r.id = ra.transaction_id
+                  WHERE ra.applied_to_id = bc.id AND r.status = 'Posted') AS last_paid_date,
                 d.doc_code,
                 d.doc_name_thai,
                 d.doc_name_eng,
@@ -139,6 +125,7 @@ const getBillingStatusReport = async (req, res) => {
             total_amount_lc:   Number(bc.total_amount_lc   || 0),
             balance_amount_lc: Number(bc.balance_amount_lc || 0),
             status:            bc.status,
+            last_paid_date:    bc.last_paid_date,
             doc_code:          bc.doc_code,
             doc_name_thai:     bc.doc_name_thai,
             doc_name_eng:      bc.doc_name_eng || '',

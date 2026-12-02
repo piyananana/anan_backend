@@ -155,8 +155,24 @@ const YES_VALUES = ['y', 'yes', 'true', '1', 'ใช่'];
 // GET /ar_customer/import/template
 const getTemplate = async (req, res) => {
   // การตั้งค่ารหัสอัตโนมัติ — หน้าจอใช้แสดงคำเตือนว่ารหัสลูกหนี้ใหม่มาจากไหน
-  let autoNumbering = false, autoGroupCodes = [];
+  let autoNumbering = false, autoGroupCodes = [], running = null, refs = {};
   if (req.dbPool) {
+    // รหัสอ้างอิงที่ใช้ได้ (แผงซ้ายของหน้าจอนำเข้า) + รูปแบบรหัสอัตโนมัติ
+    const q = (sql) => req.dbPool.query(sql).then(r => r.rows).catch(() => []);
+    const [grp, bt, ter, col, sp, acc, cur, pl, run] = await Promise.all([
+      q(`SELECT group_code AS code, group_name_thai AS name_th, group_name_eng AS name_en FROM ar_customer_group WHERE is_active = true ORDER BY group_code`),
+      q(`SELECT business_type_code AS code, business_type_name_thai AS name_th, business_type_name_eng AS name_en FROM cd_business_type WHERE is_active = true ORDER BY 1`),
+      q(`SELECT territory_code AS code, territory_name_thai AS name_th, territory_name_eng AS name_en FROM cd_sales_territory WHERE is_active = true ORDER BY 1`),
+      q(`SELECT collector_code AS code, collector_name_thai AS name_th, collector_name_eng AS name_en FROM ar_collector WHERE is_active = true ORDER BY 1`),
+      q(`SELECT salesperson_code AS code, salesperson_name_thai AS name_th, salesperson_name_eng AS name_en FROM cd_salesperson WHERE is_active = true ORDER BY 1`),
+      q(`SELECT account_code AS code, account_name_thai AS name_th, account_name_eng AS name_en FROM gl_account
+          WHERE is_active = true AND is_control_account = true AND is_normal_account = true ORDER BY 1`),
+      q(`SELECT currency_code AS code, currency_name_th AS name_th, currency_name_en AS name_en FROM cd_currency WHERE is_active = true ORDER BY 1`),
+      q(`SELECT price_list_code AS code, price_list_name AS name_th, price_list_name_en AS name_en FROM im_price_list WHERE is_active = true AND list_type = 'SALES' ORDER BY 1`),
+      q(`SELECT is_auto_numbering, format_prefix, format_separator, format_suffix_date, running_length, next_running_number FROM ar_customer_running ORDER BY id LIMIT 1`),
+    ]);
+    refs = { groups: grp, business_types: bt, territories: ter, collectors: col, salespersons: sp, ar_accounts: acc, currencies: cur, price_lists: pl };
+    running = run[0] || null;
     const [runningR, groupsR] = await Promise.all([
       req.dbPool.query(`SELECT is_auto_numbering FROM ar_customer_running LIMIT 1`).catch(() => ({ rows: [] })),
       req.dbPool.query(`SELECT group_code AS code FROM ar_customer_group WHERE is_active = true AND is_auto_number = true ORDER BY group_code`).catch(() => ({ rows: [] })),
@@ -164,7 +180,7 @@ const getTemplate = async (req, res) => {
     autoNumbering = !!runningR.rows[0]?.is_auto_numbering;
     autoGroupCodes = groupsR.rows.map(r => r.code);
   }
-  res.json({ sheets: withEnSheets('ar_customer', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes });
+  res.json({ sheets: withEnSheets('ar_customer', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes, running, refs });
 };
 
 // GET /ar_customer/import/template/download — ส่งไฟล์ xlsx เทมเพลตหลาย sheet
@@ -293,7 +309,7 @@ const validateFile = [
         req.dbPool.query(`SELECT id, territory_code FROM cd_sales_territory WHERE is_active = true`),
         req.dbPool.query(`SELECT id, salesperson_code FROM cd_salesperson WHERE is_active = true`),
         req.dbPool.query(`SELECT id, collector_code FROM ar_collector WHERE is_active = true`),
-        req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true AND is_control_account = true`),
+        req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true AND is_control_account = true AND is_normal_account = true`),
         req.dbPool.query(`SELECT currency_code FROM cd_currency WHERE is_active = true`),
         req.dbPool.query(`SELECT is_auto_numbering FROM ar_customer_running LIMIT 1`),
         req.dbPool.query(`SELECT id, price_list_code FROM im_price_list WHERE is_active = true AND list_type = 'SALES'`).catch(() => ({ rows: [] })),
@@ -340,6 +356,7 @@ const validateFile = [
         if (!oldCode && !nameTh && !customerCode && !groupCode) continue; // skip blank row
 
         const rowErrors = [];
+        let existsMsg = null; // มีอยู่ในระบบแล้ว → ข้าม (แท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด
 
         if (!oldCode) {
           rowErrors.push({ column: 'old_customer_code', message: 'จำเป็นต้องระบุรหัสเก่าลูกหนี้ (ใช้เชื่อมข้อมูลกับ sheet อื่น)' });
@@ -365,7 +382,7 @@ const validateFile = [
 
         // รหัสเก่าลูกหนี้ซ้ำกับที่มีอยู่ในระบบ
         if (existingOldCodes.has(oldCode.toUpperCase())) {
-          rowErrors.push({ column: 'old_customer_code', message: `รหัสเก่าลูกหนี้ "${oldCode}" มีอยู่แล้วในระบบ` });
+          existsMsg = `รหัสเก่าลูกหนี้ "${oldCode}" มีอยู่แล้วในระบบ`;
         }
 
         // ไม่ระบุรหัสลูกหนี้ และไม่มีรหัสอัตโนมัติ (ทั้งกลุ่ม/หมวดและระบบ) → ใช้รหัสเก่าลูกหนี้เป็นรหัสลูกหนี้ใหม่
@@ -386,9 +403,9 @@ const validateFile = [
         if (customerCode) {
           const upper = customerCode.toUpperCase();
           if (existingNewCodes.has(upper)) {
-            rowErrors.push({ column: customerCodeFromOld ? 'old_customer_code' : 'customer_code', message: customerCodeFromOld
-              ? `รหัสเก่าลูกหนี้ "${upper}" ซ้ำกับรหัสลูกหนี้ที่มีอยู่แล้วในระบบ (ใช้เป็นรหัสลูกหนี้ใหม่ไม่ได้)`
-              : `รหัสลูกหนี้ "${upper}" มีอยู่แล้วในระบบ` });
+            existsMsg = existsMsg || (customerCodeFromOld
+              ? `รหัสเก่าลูกหนี้ "${upper}" ตรงกับรหัสลูกหนี้ที่มีอยู่แล้วในระบบ`
+              : `รหัสลูกหนี้ "${upper}" มีอยู่แล้วในระบบ`);
           }
           if (newCodeRows.has(upper)) {
             rowErrors.push({ column: customerCodeFromOld ? 'old_customer_code' : 'customer_code', message: `รหัสลูกหนี้ "${upper}" ซ้ำกับแถว ${newCodeRows.get(upper)} ในไฟล์` });
@@ -463,6 +480,7 @@ const validateFile = [
         const customer = {
           __rowNum: rowNum,
           __rowErrors: rowErrors,
+          __exists: existsMsg,
           customer_code: customerCode ? customerCode.toUpperCase() : null,
           customer_group_code: groupCode || null,
           customer_group_id: resolvedGroup?.id || null,
@@ -743,7 +761,7 @@ const validateFile = [
         const arAccountCode = get('ar_account_code').toUpperCase();
         if (arAccountCode) {
           const acc = accountMap[arAccountCode];
-          if (!acc) customer.__rowErrors.push({ column: `${arAccountDef.name}: ar_account_code`, message: `ไม่พบรหัสบัญชีลูกหนี้ "${arAccountCode}" (ต้องเป็นบัญชีคุมยอดที่ใช้งานอยู่)` });
+          if (!acc) customer.__rowErrors.push({ column: `${arAccountDef.name}: ar_account_code`, message: `ไม่พบรหัสบัญชีลูกหนี้ "${arAccountCode}" (ต้องเป็นบัญชีคุมยอดที่ใช้งานอยู่และลงรายการได้ ไม่ใช่หัวบัญชี)` });
           else { customer.ar_account_code = arAccountCode; customer.ar_account_id = acc.id; }
         }
       }
@@ -791,9 +809,14 @@ const validateFile = [
 
       // ── สรุปผล ────────────────────────────────────────────────────────────
       const validatedRows = [];
+      const existing = [];
       for (const code of order) {
         const customer = customers.get(code);
-        if (customer.__rowErrors.length > 0) {
+        if (customer.__exists) {
+          // มีในระบบแล้ว — ข้ามทั้งรายการ (รวมข้อมูลย่อย) ไม่เขียนทับ
+          existing.push({ row: customer.__rowNum, old_customer_code: customer.old_customer_code, customer_code: customer.customer_code,
+            customer_name_th: customer.customer_name_th, customer_name_en: customer.customer_name_en, reason: customer.__exists });
+        } else if (customer.__rowErrors.length > 0) {
           errors.push({ row: customer.__rowNum, customerCode: customer.old_customer_code || customer.customer_code || '(อัตโนมัติ)', errors: customer.__rowErrors });
         } else {
           delete customer.__rowNum;
@@ -802,11 +825,13 @@ const validateFile = [
         }
       }
 
+      errors.sort((a, b) => (a.row || 0) - (b.row || 0));
       res.json({
-        totalRows: validatedRows.length + errors.length,
+        totalRows: validatedRows.length + errors.length + existing.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
         data: validatedRows,
       });
     } catch (err) {

@@ -217,8 +217,12 @@ const fetchOutstandingCurrencies = async (req, res) => {
     const DR_TYPES = ['10', '30', '35'];
     try {
         const result = await req.dbPool.query(`
-            SELECT DISTINCT t.currency_id, t.currency_code,
-                   c.currency_name_th, c.currency_name_en
+            -- ยอดค้างสกุลเงินต่างประเทศ + อัตราเฉลี่ยเดิม + อัตราปัจจุบันในระบบ (ค่าตั้งต้นของช่องอัตราใหม่) (2026-12-02)
+            SELECT t.currency_id, t.currency_code,
+                   c.currency_name_th, c.currency_name_en, c.base_rate AS system_rate,
+                   COUNT(*)::int AS doc_count,
+                   SUM(t.balance_amount_lc) AS balance_lc,
+                   SUM(t.balance_amount_lc / NULLIF(COALESCE(t.revaluation_rate, t.exchange_rate), 0)) AS balance_fc
             FROM ar_transaction t
             JOIN sa_module_document d ON d.id = t.doc_id
             JOIN cd_currency c ON c.id = t.currency_id
@@ -227,6 +231,7 @@ const fetchOutstandingCurrencies = async (req, res) => {
               AND t.balance_amount_lc > 0.005
               AND t.currency_code <> ${BASE_CURRENCY_CODE_SQL}
               AND t.doc_date <= $2::date
+            GROUP BY t.currency_id, t.currency_code, c.currency_name_th, c.currency_name_en, c.base_rate
             ORDER BY t.currency_code
         `, [DR_TYPES, reval_date]);
         res.json(result.rows);

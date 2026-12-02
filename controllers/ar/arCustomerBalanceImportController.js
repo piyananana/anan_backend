@@ -46,7 +46,14 @@ const getTemplate = async (req, res) => {
        ORDER BY doc_code`,
       [DR_DOC_TYPES]
     );
-    res.json({ sheet: withEnSheet('ar_customer_balance', await sheetDef(req.dbPool)), docTypes: docTypesR.rows });
+    // รหัสอ้างอิงที่ใช้ได้ (แผงซ้ายของหน้าจอนำเข้า)
+    const [brR, curR, spR] = await Promise.all([
+      req.dbPool.query(`SELECT branch_code AS code, branch_name_thai AS name_th, branch_name_eng AS name_en FROM cd_branch WHERE is_active = true ORDER BY branch_code`),
+      req.dbPool.query(`SELECT currency_code AS code, currency_name_th AS name_th, currency_name_en AS name_en FROM cd_currency WHERE is_active = true ORDER BY currency_code`),
+      req.dbPool.query(`SELECT salesperson_code AS code, salesperson_name_thai AS name_th, salesperson_name_eng AS name_en FROM cd_salesperson WHERE is_active = true ORDER BY salesperson_code`),
+    ]);
+    res.json({ sheet: withEnSheet('ar_customer_balance', await sheetDef(req.dbPool)), docTypes: docTypesR.rows,
+               branches: brR.rows, currencies: curR.rows, salespersons: spR.rows });
   } catch (err) {
     console.error('getTemplate error:', err);
     res.status(500).json({ message: 'เกิดข้อผิดพลาด: ' + err.message });
@@ -146,7 +153,7 @@ const validateFile = [
 
       // ── Pre-fetch lookup tables ────────────────────────────────────────
       const [customersR, groupsR, currenciesR, docTypesR, periodR, branchesR, salespersonsR] = await Promise.all([
-        req.dbPool.query(`SELECT id, customer_code, customer_name_th, ar_account_id, customer_group_id, credit_term_months, credit_term_days FROM ar_customer WHERE is_active = true`),
+        req.dbPool.query(`SELECT id, customer_code, customer_name_th, customer_name_en, ar_account_id, customer_group_id, credit_term_months, credit_term_days FROM ar_customer WHERE is_active = true`),
         req.dbPool.query(`SELECT id, gl_account_id FROM ar_customer_group`),
         req.dbPool.query(`SELECT id, currency_code FROM cd_currency WHERE is_active = true`),
         req.dbPool.query(`SELECT d.id, d.doc_code, d.sys_doc_type, s.ar_account_id AS setup_ar_account_id
@@ -321,6 +328,7 @@ const validateFile = [
           customer_id: customer.id,
           customer_code: customer.customer_code,
           customer_name_th: customer.customer_name_th,
+          customer_name_en: customer.customer_name_en,
           doc_id: docType.id,
           doc_code: docCode.toUpperCase(),
           doc_no: docNo,
@@ -343,7 +351,26 @@ const validateFile = [
         });
       }
 
-      // ── Duplicate check: (customer_id, doc_no) ต้องไม่ซ้ำกับเอกสารที่มีอยู่แล้ว ──
+      // ── เลขที่ซ้ำกันเองในไฟล์ (ลูกค้าเดียวกัน) — เดิมไม่ตรวจ แถวหลังถูกข้ามเงียบๆ ตอนนำเข้า ──
+      {
+        const firstRow = new Map();
+        const keep = [];
+        for (const r of validatedRows) {
+          const key = `${r.customer_id}|${String(r.doc_no).toUpperCase()}`;
+          if (firstRow.has(key)) {
+            errors.push({ row: r.__rowNum, customerCode: r.customer_code,
+              errors: [{ column: 'doc_no', message: `เลขที่เอกสาร "${r.doc_no}" ซ้ำกับแถว ${firstRow.get(key)} ในไฟล์` }] });
+          } else {
+            firstRow.set(key, r.__rowNum);
+            keep.push(r);
+          }
+        }
+        validatedRows.length = 0;
+        validatedRows.push(...keep);
+      }
+
+      // ── เลขที่มีในระบบแล้ว: ข้าม (แสดงในแท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด — นำเข้าหลายรอบได้ ──
+      const existing = [];
       if (validatedRows.length > 0) {
         const customerIds = [...new Set(validatedRows.map(r => r.customer_id))];
         const existingR = await req.dbPool.query(
@@ -356,11 +383,9 @@ const validateFile = [
         for (const r of validatedRows) {
           const key = `${r.customer_id}|${r.doc_no}`;
           if (existingSet.has(key)) {
-            errors.push({
-              row: r.__rowNum,
-              customerCode: r.customer_code,
-              errors: [{ column: 'doc_no', message: `เอกสารเลขที่ "${r.doc_no}" มีอยู่ในระบบแล้วสำหรับลูกหนี้นี้` }],
-            });
+            existing.push({ row: r.__rowNum, customer_code: r.customer_code, customer_name_th: r.customer_name_th,
+              customer_name_en: r.customer_name_en, doc_code: r.doc_code, doc_no: r.doc_no, doc_date: r.doc_date,
+              currency_code: r.currency_code, amount: r.amount });
           } else {
             delete r.__rowNum;
             stillValid.push(r);
@@ -373,11 +398,16 @@ const validateFile = [
       // sort errors by row number for display
       errors.sort((a, b) => a.row - b.row);
 
+      // ── กระทบยอดกับ GL ต่อบัญชีลูกหนี้ (คำเตือน): ทะเบียนลูกหนี้ปัจจุบัน + จากไฟล์ เทียบยอด GL ในปีบัญชีของวันนี้ (รวมงวดยกยอด) ──
+      const reconcile = await reconcileWithGl(req.dbPool, validatedRows);
+
       res.json({
-        totalRows: validatedRows.length + errors.length,
+        totalRows: validatedRows.length + errors.length + existing.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
+        reconcile,
         data: validatedRows,
       });
     } catch (err) {
@@ -389,6 +419,50 @@ const validateFile = [
     }
   },
 ];
+
+// ยอดต่อบัญชีลูกหนี้: ในทะเบียนแล้ว (ยอดค้างเอกสารเพิ่มหนี้ − ใบลดหนี้ที่ยังไม่ตัด) + จากไฟล์ เทียบยอดสุทธิ GL ในปีบัญชีของวันนี้
+const reconcileWithGl = async (db, rows) => {
+  const fileMap = new Map();
+  for (const r of rows) {
+    if (!r.ar_account_id) continue;
+    const lc = Math.round((Number(r.amount) || 0) * (Number(r.exchange_rate) || 1) * 100) / 100;
+    fileMap.set(r.ar_account_id, (fileMap.get(r.ar_account_id) || 0) + lc);
+  }
+  try {
+    const subR = await db.query(`
+      SELECT t.ar_account_id,
+             SUM(CASE WHEN d.sys_doc_type IN ('50', '55') THEN -t.balance_amount_lc ELSE t.balance_amount_lc END) AS amt
+        FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+       WHERE t.status IN ('Posted', 'Paid') AND t.ar_account_id IS NOT NULL
+         AND d.sys_doc_type IN ('10', '30', '35', '50', '55')
+       GROUP BY t.ar_account_id`);
+    const subMap = new Map(subR.rows.map(x => [x.ar_account_id, Number(x.amt) || 0]));
+    const ids = [...new Set([...fileMap.keys(), ...subMap.keys()])];
+    if (ids.length === 0) return [];
+    const [glR, accR] = await Promise.all([
+      db.query(`
+        SELECT d.account_id, SUM(d.debit_lc - d.credit_lc) AS amt
+          FROM gl_entry_detail d
+          JOIN gl_entry_header h ON h.id = d.header_id AND h.status = 'Posted'
+          JOIN gl_posting_period p ON p.id = h.period_id
+         WHERE d.account_id = ANY($1::int[])
+           AND p.fiscal_year_id = (SELECT fiscal_year_id FROM gl_posting_period
+                                    WHERE CURRENT_DATE BETWEEN period_start_date AND period_end_date ORDER BY id LIMIT 1)
+         GROUP BY d.account_id`, [ids]),
+      db.query(`SELECT id, account_code, account_name_thai, account_name_eng FROM gl_account WHERE id = ANY($1::int[])`, [ids]),
+    ]);
+    const glMap = new Map(glR.rows.map(x => [x.account_id, Number(x.amt) || 0]));
+    return ids.map(id => {
+      const a = accR.rows.find(x => x.id === id) || {};
+      const existingLc = subMap.get(id) || 0, fileLc = fileMap.get(id) || 0, glLc = glMap.get(id) || 0;
+      return { account_id: id, account_code: a.account_code || '', account_name_thai: a.account_name_thai || '', account_name_eng: a.account_name_eng || '',
+               existing_lc: existingLc, file_lc: fileLc, after_lc: existingLc + fileLc, gl_lc: glLc, diff: existingLc + fileLc - glLc };
+    }).sort((x, y) => x.account_code.localeCompare(y.account_code));
+  } catch (err) {
+    console.error('reconcileWithGl:', err.message);
+    return [];
+  }
+};
 
 // ---------------------------------------------------------------------------
 // POST /ar_customer_balance/import/confirm (JSON body { rows: [...] })

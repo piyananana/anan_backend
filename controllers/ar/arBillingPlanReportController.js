@@ -1,5 +1,7 @@
 // controllers/ar/arBillingPlanReportController.js
 const { today } = require('../../utils/dateUtil');
+const { arReportFilters } = require('../../utils/arReportFilter');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 // รายงานวันวางบิล (Billing Plan Report)
 // ใช้วางแผนมอบหมายงานให้ผู้วางบิลไปติดต่อลูกหนี้ตามกำหนด
 // ดึงเฉพาะ Invoice/DN ที่ยังค้างชำระ (balance > 0) และมี billing_date กำหนดไว้
@@ -19,35 +21,19 @@ const getBillingPlanReport = async (req, res) => {
     const dateFrom = date_from || today();
     const dateTo   = date_to   || today();
 
+    // include_billed=true: รวมใบที่สร้างใบวางบิลแล้ว (มีป้าย has_bc) — ค่าตั้งต้นไม่รวม (แบบเดิม)
+    const includeBilled = req.query.include_billed === 'true';
+    await ensureArDocSalesperson(req.dbPool);
     const client = await req.dbPool.connect();
     try {
         // Fixed params: $1=dateFrom, $2=dateTo, $3=DR_TYPES
         const params  = [dateFrom, dateTo, DR_TYPES];
-        const filters = [];
-
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
+        // ตัวกรองลูกค้ามาตรฐาน (ช่วงรหัส กลุ่ม พนักงานขาย หลายสาขา สกุลเงิน) + ผู้วางบิล (2026-12-01)
+        const filters = arReportFilters(req.query, params);
         if (billing_collector_id) {
             params.push(parseInt(billing_collector_id));
             filters.push(`c.billing_collector_id = $${params.length}`);
         }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`t.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`t.customer_code <= $${params.length}`);
-        }
-
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
             : '';
@@ -81,7 +67,15 @@ const getBillingPlanReport = async (req, res) => {
                 t.ref_no,
                 d.doc_name_thai,
                 d.sys_doc_type,
-                contact.customer_phone
+                contact.customer_phone,
+                d.doc_code,
+                t.branch_id,
+                EXISTS (
+                  SELECT 1 FROM ar_transaction_apply ta2
+                  JOIN ar_transaction bc2 ON bc2.id = ta2.transaction_id
+                  JOIN sa_module_document bd2 ON bd2.id = bc2.doc_id
+                  WHERE ta2.applied_to_id = t.id AND ta2.apply_type = 'bc_invoice'
+                    AND bc2.status = 'Posted' AND bc2.balance_amount_lc > 0 AND bd2.sys_doc_type = '70') AS has_bc
             FROM ar_transaction t
             JOIN sa_module_document d    ON d.id  = t.doc_id
             LEFT JOIN ar_customer  c    ON c.id  = t.customer_id
@@ -105,7 +99,7 @@ const getBillingPlanReport = async (req, res) => {
               AND t.balance_amount_lc > 0
               AND d.sys_doc_type   = ANY($3::text[])
               -- ไม่แสดงใบที่มีใบวางบิล (BC) ที่ยังไม่ได้รับชำระ
-              AND NOT EXISTS (
+              AND ($${params.length + 1}::boolean OR NOT EXISTS (
                   SELECT 1
                   FROM ar_transaction_apply ta
                   JOIN ar_transaction        bc  ON bc.id  = ta.transaction_id
@@ -115,7 +109,7 @@ const getBillingPlanReport = async (req, res) => {
                     AND bc.status             = 'Posted'
                     AND bc.balance_amount_lc  > 0
                     AND bcd.sys_doc_type      = '70'
-              )
+              ))
               ${extraFilters}
             ORDER BY
                 coll.collector_code    ASC NULLS LAST,
@@ -123,7 +117,7 @@ const getBillingPlanReport = async (req, res) => {
                 t.customer_code        ASC,
                 t.doc_date             ASC,
                 t.doc_no               ASC
-        `, params);
+        `, [...params, includeBilled]);
 
         // จัดกลุ่มตาม billing_collector_id
         const collMap = new Map();
@@ -160,6 +154,9 @@ const getBillingPlanReport = async (req, res) => {
                     ref_no:                row.ref_no                || '',
                     doc_name_thai:         row.doc_name_thai         || '',
                     sys_doc_type:          row.sys_doc_type,
+                    doc_code:              row.doc_code || '',
+                    has_bc:                row.has_bc === true,
+                    branch_id:             row.branch_id,
                 });
             }
         }

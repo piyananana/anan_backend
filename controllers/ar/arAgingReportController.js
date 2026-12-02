@@ -1,6 +1,7 @@
 // controllers/ar/arAgingReportController.js
 const { today } = require('../../utils/dateUtil');
-const { arDocSalespersonSql, ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { arReportFilters } = require('../../utils/arReportFilter');
 // รายงานลูกหนี้คงค้างตามอายุ (AR Aging Report)
 
 const getAgingReport = async (req, res) => {
@@ -18,38 +19,8 @@ const getAgingReport = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         const params = [asOf];
-        const filters = [];
-
-        // สาขา
-        if (branch_id) {
-            params.push(parseInt(branch_id));
-            filters.push(`t.branch_id = $${params.length}`);
-        }
-
-        // กลุ่มลูกค้า
-        if (customer_group_id) {
-            params.push(parseInt(customer_group_id));
-            filters.push(`c.customer_group_id = $${params.length}`);
-        }
-
-        // พนักงานขาย
-        if (salesperson_id) {
-            params.push(parseInt(salesperson_id));
-            // พนักงานขายของเอกสาร (ไม่ใช่ของลูกค้า) — ใบรับชำระ/ลดหนี้นับตามใบขายที่ตัด
-            filters.push(arDocSalespersonSql('t', `$${params.length}`));
-        }
-
-        // รหัสลูกค้า ตั้งแต่
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`t.customer_code >= $${params.length}`);
-        }
-
-        // รหัสลูกค้า ถึง
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`t.customer_code <= $${params.length}`);
-        }
+        // ตัวกรองลูกค้ามาตรฐาน: ช่วงรหัส กลุ่ม (หลายกลุ่ม) พนักงานขายของเอกสาร หลายสาขา สกุลเงิน (2026-12-01)
+        const filters = arReportFilters(req.query, params);
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
@@ -62,6 +33,8 @@ const getAgingReport = async (req, res) => {
                 t.customer_id,
                 t.customer_code,
                 t.customer_name_th,
+                c.customer_name_en,
+                c.credit_limit,
                 c.customer_group_id,
                 cg.group_code          AS customer_group_code,
                 cg.group_name_thai     AS customer_group_name,
@@ -79,6 +52,7 @@ const getAgingReport = async (req, res) => {
                 t.expected_payment_date,
                 t.currency_code,
                 t.balance_amount_lc,
+                t.total_amount_lc,
                 -- ข้อมูลสาขา
                 t.branch_id,
                 b.branch_code,
@@ -109,6 +83,8 @@ const getAgingReport = async (req, res) => {
                     customer_id:           cid,
                     customer_code:         row.customer_code,
                     customer_name_th:      row.customer_name_th,
+                    customer_name_en:      row.customer_name_en,
+                    credit_limit:          Number(row.credit_limit || 0),
                     customer_group_id:     row.customer_group_id,
                     customer_group_code:   row.customer_group_code,
                     customer_group_name:   row.customer_group_name,
@@ -128,6 +104,7 @@ const getAgingReport = async (req, res) => {
                 due_date:               row.due_date,
                 expected_payment_date:  row.expected_payment_date,
                 currency_code:          row.currency_code,
+                total_amount_lc:        Number(row.total_amount_lc || 0),
                 balance_amount_lc:      Number(row.balance_amount_lc),
                 days_overdue:           Number(row.days_overdue),
                 branch_code:            row.branch_code,

@@ -98,6 +98,7 @@ router.put('/ar_transaction/:id/reverse', arTransactionController.reverseTransac
 router.delete('/ar_transaction/:id', arTransactionController.deleteTransaction);
 
 // Router สำหรับรายงานลูกหนี้คงค้างตามอายุ
+router.get('/ar_report/pending_drafts', require('../utils/arReportFilter').getPendingDrafts); // รายงาน AR แบบใหม่ 2026-12-01
 router.get('/ar_aging_report',             arAgingReportController.getAgingReport);
 router.get('/ar_transaction_report',       arTransactionReportController.getTransactionReport);
 router.get('/ar_movement_report',      arMovementReportController.getMovementReport);

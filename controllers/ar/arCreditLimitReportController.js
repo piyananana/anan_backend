@@ -1,4 +1,5 @@
 const { ensureSalespersonTable } = require('../../utils/docSalesperson');
+const { arReportFilters } = require('../../utils/arReportFilter');
 // controllers/ar/arCreditLimitReportController.js
 // รายงานวงเงินคงเหลือลูกหนี้
 
@@ -19,31 +20,14 @@ const getCreditLimitReport = async (req, res) => {
         const params  = [];
         const filters = [];
 
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
+        // ตัวกรองลูกค้ามาตรฐาน (ระดับลูกค้า): กลุ่ม ช่วงรหัส สกุลเงินของลูกค้า (2026-12-01) — พนักงานขายคงเงื่อนไขเดิม
+        filters.push(...arReportFilters({ ...req.query, salesperson_id: undefined }, params, { t: null, branch: null }));
         if (salesperson_id) {
             params.push(parseInt(salesperson_id));
             // ลูกค้าที่มีพนักงานขายคนนี้ (คนหลักหรือคนร่วม) — รายงานวงเงินเป็นระดับลูกค้า ไม่มีเอกสารให้ผูก
             filters.push(`(c.salesperson_id = $${params.length} OR EXISTS (SELECT 1 FROM ar_customer_salesperson xs
                 WHERE xs.customer_id = c.id AND xs.salesperson_id = $${params.length}))`);
         }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`c.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`c.customer_code <= $${params.length}`);
-        }
-
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')
             : '';
@@ -113,13 +97,19 @@ const getCreditLimitReport = async (req, res) => {
                     WHERE t.status = 'Posted'
                       AND d.sys_doc_type IN ('10','30','35')
                       AND t.balance_amount_lc > 0.005
-                ), 0) AS outstanding
+                ), 0) AS outstanding,
+                -- เอกสารร่างที่รออนุมัติวงเงิน (credit_status = Pending) — ยังไม่อยู่ในหนี้คงค้าง (2026-12-01)
+                COALESCE(SUM(t.total_amount_lc) FILTER (
+                    WHERE t.status = 'Draft' AND t.credit_status = 'Pending'
+                ), 0) AS pending_approval,
+                COUNT(t.id) FILTER (WHERE t.status = 'Draft' AND t.credit_status = 'Pending') AS pending_count,
+                c.customer_group_id, c.currency_code
             FROM ar_customer c
             LEFT JOIN ar_transaction t     ON t.customer_id = c.id
             LEFT JOIN sa_module_document d ON d.id = t.doc_id
             WHERE c.is_active = true
               ${extraFilters}
-            GROUP BY c.id, c.customer_code, c.customer_name_th, c.customer_name_en, c.credit_limit
+            GROUP BY c.id, c.customer_code, c.customer_name_th, c.customer_name_en, c.credit_limit, c.customer_group_id, c.currency_code
             ${havingClause}
             ORDER BY ${orderExpr}
         `, params);
@@ -149,6 +139,8 @@ const getCreditLimitReport = async (req, res) => {
                 outstanding:      outstanding,
                 remaining:        remaining,
                 credit_status:    status,
+                pending_approval: Number(r.pending_approval || 0),
+                pending_count:    Number(r.pending_count || 0),
             };
         });
 

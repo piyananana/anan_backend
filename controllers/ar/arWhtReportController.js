@@ -9,6 +9,8 @@
  *   search             – รหัส/ชื่อลูกค้า เลขผู้เสียภาษี หรือเลขที่หนังสือรับรอง (ไม่บังคับ)
  */
 const { ensureArWhtTable } = require('./arTransactionController');
+const { arReportFilters, andJoin, ints } = require('../../utils/arReportFilter');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 
 const fetchWhtReport = async (req, res) => {
   const { date_from, date_to, search } = req.query;
@@ -20,11 +22,24 @@ const fetchWhtReport = async (req, res) => {
     await ensureArWhtTable(req.dbPool);
     await req.dbPool.query(`ALTER TABLE cd_wht_type ADD COLUMN IF NOT EXISTS wht_name_en VARCHAR(200)`);
     const hasCm = (await req.dbPool.query(`SELECT to_regclass('public.cm_transaction_wht') IS NOT NULL AS ok`)).rows[0].ok;
+    await ensureArDocSalesperson(req.dbPool);
     const params = [date_from, date_to];
     let searchSql = '';
     if (search && search.trim()) {
       params.push(`%${search.trim().toUpperCase()}%`);
-      searchSql = `WHERE UPPER(CONCAT_WS(' ', x.customer_code, x.customer_name_th, x.customer_name_en, x.tax_id, x.certificate_no, x.doc_no)) LIKE $3`;
+      searchSql = `WHERE UPPER(CONCAT_WS(' ', x.customer_code, x.customer_name_th, x.customer_name_en, x.tax_id, x.certificate_no, x.doc_no)) LIKE $${params.length}`;
+    }
+    // ตัวกรองลูกค้ามาตรฐาน (2026-12-01): ใช้กับใบเสร็จ AR ทั้งหมด; รายรับ CM รวมเมื่อ include_cm != false
+    // และไม่ได้กรองกลุ่ม/พนักงานขาย/สกุลเงิน (ข้อมูลของ AR) — ช่วงรหัสและสาขาใช้กับ CM ด้วย
+    const q = req.query;
+    const arWhere = andJoin(arReportFilters(q, params));
+    const withCm = hasCm && q.include_cm !== 'false' && !q.customer_group_id && !q.salesperson_id && !(q.currency_codes || q.currency_code);
+    const cmFilters = [];
+    if (withCm) {
+      if (q.customer_code_from) { params.push(q.customer_code_from); cmFilters.push(`t.party_code >= $${params.length}`); }
+      if (q.customer_code_to) { params.push(q.customer_code_to); cmFilters.push(`t.party_code <= $${params.length}`); }
+      const br = ints(q.branch_ids ?? q.branch_id);
+      if (br.length) { params.push(br); cmFilters.push(`t.branch_id = ANY($${params.length}::int[])`); }
     }
 
     const sql = `
@@ -55,7 +70,8 @@ const fetchWhtReport = async (req, res) => {
         WHERE t.doc_date BETWEEN $1::date AND $2::date
           AND t.status = 'Posted'
           AND w.wht_amount_lc > 0
-        ${hasCm ? `
+          ${arWhere}
+        ${withCm ? `
         UNION ALL
         -- รายรับ CM (10): ผู้จ่ายจาก snapshot ที่หัวเอกสาร — ไม่มีเลขที่หนังสือรับรองแยก
         SELECT
@@ -67,7 +83,8 @@ const fetchWhtReport = async (req, res) => {
         LEFT JOIN cd_wht_type wt ON wt.id = w.wht_type_id
         WHERE t.doc_date BETWEEN $1::date AND $2::date
           AND t.status = 'Posted'
-          AND w.wht_amount_lc > 0` : ''}
+          AND w.wht_amount_lc > 0
+          ${andJoin(cmFilters)}` : ''}
       ) x
       ${searchSql}
       ORDER BY x.doc_date ASC, x.doc_no ASC, x.id ASC

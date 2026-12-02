@@ -1,6 +1,7 @@
 // controllers/ar/arMovementReportController.js
 const { today } = require('../../utils/dateUtil');
-const { arDocSalespersonSql, ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
+const { arReportFilters } = require('../../utils/arReportFilter');
 // รายงานการเคลื่อนไหวลูกหนี้ (AR Movement Report)
 
 const DR_TYPES  = ['10', '30', '35'];
@@ -35,31 +36,8 @@ const getMovementReport = async (req, res) => {
             [...DR_TYPES, ...CR_TYPES],  // $5
             ADV_TYPES,                   // $6
         ];
-        const filters = [];
-
-        if (customer_group_id) {
-            const groupIds = String(customer_group_id)
-                .split(',')
-                .map(s => parseInt(s.trim()))
-                .filter(n => !isNaN(n));
-            if (groupIds.length > 0) {
-                params.push(groupIds);
-                filters.push(`c.customer_group_id = ANY($${params.length})`);
-            }
-        }
-        if (salesperson_id) {
-            params.push(parseInt(salesperson_id));
-            // พนักงานขายของเอกสาร (ไม่ใช่ของลูกค้า) — ใบรับชำระ/ลดหนี้นับตามใบขายที่ตัด
-            filters.push(arDocSalespersonSql('t', `$${params.length}`));
-        }
-        if (customer_code_from) {
-            params.push(customer_code_from);
-            filters.push(`t.customer_code >= $${params.length}`);
-        }
-        if (customer_code_to) {
-            params.push(customer_code_to);
-            filters.push(`t.customer_code <= $${params.length}`);
-        }
+        // ตัวกรองลูกค้ามาตรฐาน: ช่วงรหัส กลุ่ม พนักงานขายของเอกสาร หลายสาขา สกุลเงิน (2026-12-01)
+        const filters = arReportFilters(req.query, params);
 
         const extraFilters = filters.length > 0
             ? 'AND ' + filters.join('\n              AND ')

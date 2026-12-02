@@ -1,6 +1,6 @@
 // controllers/ar/arResetController.js — ล้างข้อมูลหลัก/การตั้งค่าของ AR (เครื่องมือผู้พัฒนาระบบ)
 // ธุรกรรมล้างที่หน้าจอ "ล้างธุรกรรมทุกโมดูล" (saSystemResetController) — ต้องไม่มีธุรกรรมค้างก่อนจึงจะล้างที่นี่ได้
-const { transactionTotal, rejectIfTransactions } = require('../../utils/resetGuard');
+const { transactionTotal, rejectIfTransactions, clearRefs } = require('../../utils/resetGuard');
 
 async function _checkDeveloper(req) {
     const userId = req.headers['userid'];
@@ -52,7 +52,8 @@ const getCounts = async (req, res) => {
         let customerRunning = null;
         try {
             const r = await req.dbPool.query(
-                `SELECT is_auto_numbering, next_running_number FROM ar_customer_running ORDER BY id LIMIT 1`
+                `SELECT is_auto_numbering, next_running_number, format_prefix, format_separator, running_length
+                   FROM ar_customer_running ORDER BY id LIMIT 1`
             );
             customerRunning = r.rows[0] || null;
         } catch (_) {}
@@ -70,7 +71,23 @@ const getCounts = async (req, res) => {
             yearEndConfigured = r.rows.length > 0;
         } catch (_) {}
 
+        // ตัวเลขผลกระทบ (ส่วนที่ 3): ลูกค้าใช้งาน/อ้างอิงกลุ่ม/อ้างอิงผู้วางบิล, ข้อมูลย่อย, ลูกค้าเริ่มต้นขายเงินสดของ IM
+        const one = async (sql) => { try { return Number((await req.dbPool.query(sql)).rows[0]?.n) || 0; } catch (_) { return 0; } };
+        const [activeCustomers, withGroup, withCollector, childRows, imDefaultCustomer] = await Promise.all([
+            one(`SELECT COUNT(*) AS n FROM ar_customer WHERE is_active`),
+            one(`SELECT COUNT(*) AS n FROM ar_customer WHERE customer_group_id IS NOT NULL`),
+            one(`SELECT COUNT(*) AS n FROM ar_customer WHERE billing_collector_id IS NOT NULL OR collection_collector_id IS NOT NULL`),
+            one(`SELECT (SELECT COUNT(*) FROM ar_customer_address) + (SELECT COUNT(*) FROM ar_customer_contact)
+                      + (SELECT COUNT(*) FROM ar_customer_bank_account) + (SELECT COUNT(*) FROM ar_customer_billing_condition)
+                      + (SELECT COUNT(*) FROM ar_customer_payment_condition) + (SELECT COUNT(*) FROM ar_customer_salesperson) AS n`),
+            one(`SELECT COUNT(*) AS n FROM im_gl_account_setup WHERE default_customer_id IS NOT NULL`),
+        ]);
         res.json({
+            ar_customer_active:     activeCustomers,
+            ar_customer_with_group: withGroup,
+            ar_customer_with_collector: withCollector,
+            ar_customer_child_rows: childRows,
+            im_default_customer:    imDefaultCustomer,
             transactions_total:     transactionsTotal,
             ar_customer:            customerCount,
             ar_customer_group:      customerGroupCount,
@@ -125,6 +142,8 @@ const resetMasterData = async (req, res) => {
         // ลบก่อนกลุ่มลูกค้า/ผู้วางบิล เพื่อให้ FK customer_group_id, billing/collection_collector_id ว่างก่อน
         if (resetCustomers) {
             await runStep('ar_customer', async () => {
+                // ล้างช่องที่อ้างอิงลูกค้า (เช่น ลูกค้าเริ่มต้นขายเงินสดในตั้งค่า GL ของ IM) ก่อนลบ ไม่เช่นนั้นติด FK
+                Object.assign(deleted, await clearRefs(client, 'ar_customer'));
                 const r = await client.query(`DELETE FROM ar_customer RETURNING id`);
                 deleted.ar_customer = r.rowCount;
             });
@@ -141,6 +160,8 @@ const resetMasterData = async (req, res) => {
         // ผู้วางบิล/รับชำระ
         if (resetCollectors) {
             await runStep('ar_collector', async () => {
+                // ล้างช่องผู้วางบิล/รับชำระของลูกค้าให้ว่างก่อนลบ (แบบเดียวกับกลุ่มลูกค้า)
+                Object.assign(deleted, await clearRefs(client, 'ar_collector'));
                 const r = await client.query(`DELETE FROM ar_collector RETURNING id`);
                 deleted.ar_collector = r.rowCount;
             });
