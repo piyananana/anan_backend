@@ -1,6 +1,8 @@
 // controllers/im/imTransactionReportController.js
 const { today } = require('../../utils/dateUtil');
 const { parseStatuses, IM_LINE_QTY, IM_LINE_VALUE } = require('./imEffectiveTxSql');
+const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
+// ตัวกรองเพิ่ม (2026-12-02): warehouse_ids (ต้นทางหรือปลายทาง), branch_ids (สาขาของเอกสาร), party (รหัส/ชื่อผู้ขาย/ลูกค้า)
 // รายงานธุรกรรมสินค้าคงคลัง — มิเรอร์รูปแบบ arTransactionReportController.js แต่ปรับให้เป็นรายการเอกสารเรียงตาม
 // วันที่ (ไม่จัดกลุ่มตาม entity เหมือน AR ที่จัดกลุ่มตามลูกค้า) เพราะ IM ไม่มีฟีลด์ที่ทุก sys_doc_type มีร่วมกัน
 // แบบ customer_id ของ AR (AJS/ISS/TRF ไม่มีผู้ขาย/ลูกค้า) — ยืนยันรูปแบบนี้กับผู้ใช้แล้วก่อนสร้าง
@@ -8,6 +10,7 @@ const { parseStatuses, IM_LINE_QTY, IM_LINE_VALUE } = require('./imEffectiveTxSq
 
 const getTransactionReport = async (req, res) => {
     const { date_from, date_to, sys_doc_types, statuses, sort } = req.query;
+    const q = req.query;
 
     const dateFrom = date_from || today();
     const dateTo   = date_to   || today();
@@ -24,9 +27,17 @@ const getTransactionReport = async (req, res) => {
             const types = String(sys_doc_types).split(',').map(s => s.trim()).filter(Boolean);
             if (types.length > 0) {
                 params.push(types);
-                sdtFilter = `AND d.sys_doc_type = ANY($${params.length}::text[])`;
+                sdtFilter = `AND d.sys_doc_type = ANY(${params.length}::text[])`;
             }
         }
+        const extra = [...imDocBranchFilter(q, params, 't')];
+        const wh = ints(q.warehouse_ids);
+        if (wh.length) { params.push(wh); extra.push(`(t.warehouse_id = ANY(${params.length}::int[]) OR t.to_warehouse_id = ANY(${params.length}::int[]))`); }
+        if (String(q.party || '').trim()) {
+            params.push('%' + String(q.party).trim().toLowerCase() + '%');
+            extra.push(`LOWER(CONCAT_WS(' ', t.vendor_code, t.vendor_name_th, t.customer_code, t.customer_name_th)) LIKE ${params.length}`);
+        }
+        if (extra.length) sdtFilter += ' AND ' + extra.join(' AND ');
 
         const headerRes = await client.query(`
             SELECT
@@ -35,7 +46,7 @@ const getTransactionReport = async (req, res) => {
                 t.ref_no, t.ref_doc_no,
                 t.vendor_code, t.vendor_name_th,
                 t.customer_code, t.customer_name_th,
-                t.total_qty, t.total_value_lc, t.void_date, t.void_reason,
+                t.total_qty, t.total_value_lc, t.void_date, t.void_reason, t.branch_id,
                 w.warehouse_code, w.warehouse_name_th,
                 tw.warehouse_code  AS to_warehouse_code, tw.warehouse_name_th AS to_warehouse_name_th,
                 d.doc_code, d.doc_name_thai, d.doc_name_eng, d.sys_doc_type

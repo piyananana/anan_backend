@@ -157,4 +157,4 @@ async function previewFrom(db, docId, { branchId = null, start = 1, date = null 
     return { source: cfg.source, current: cfg.next_running_number, start: s, first_free: free, first_doc_no: buildDocNo(cfg, d, free), skipped: free - s };
 }
 
-module.exports = { generateDocNo, previewDocNo, previewFrom, useNextFree, buildDocNo, isDocNoUsed, resolveConfig, docTables };
+module.exports = { generateDocNo, previewDocNo, previewFrom, useNextFree, buildDocNo, isDocNoUsed, resolveConfig, docTables, dateSuffix };

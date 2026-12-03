@@ -23,6 +23,16 @@ const ensureImAccountingSettingTable = async (client) => {
             updated_by                VARCHAR(100)
         )
     `);
+    // เกณฑ์เตือนผลต่างการตรวจนับสูง (IM ส่วนที่ 2 ข้อ 16, 2026-12-03) — มูลค่า (บาท) หรือ % ของยอดระบบ
+    await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS count_variance_value NUMERIC(18,2) NOT NULL DEFAULT 1000`).catch(() => {});
+    await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS count_variance_pct   NUMERIC(9,2)  NOT NULL DEFAULT 20`).catch(() => {});
+};
+
+// เกณฑ์เตือนผลต่างการตรวจนับ — ไม่มีแถว = ค่าเริ่มต้น 1,000 บาท / 20%
+const fetchCountThresholds = async (client) => {
+    await ensureImAccountingSettingTable(client);
+    const r = (await client.query(`SELECT count_variance_value, count_variance_pct FROM im_accounting_setting ORDER BY id LIMIT 1`)).rows[0];
+    return { value: r ? Number(r.count_variance_value) : 1000, pct: r ? Number(r.count_variance_pct) : 20 };
 };
 
 // ใช้จาก imTransactionController.js เพื่อตัดสินว่าจะ Post GL ต่อธุรกรรมหรือไม่ — ไม่มีแถวเลย = PERPETUAL (ของเดิม)
@@ -72,6 +82,7 @@ const upsertSetting = async (req, res) => {
     const {
         inventory_accounting_mode, mode_effective_period_id,
         inventory_account_id, cogs_account_id, purchases_account_id, closing_gl_doc_id,
+        count_variance_value, count_variance_pct,
     } = req.body;
     const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
@@ -107,6 +118,15 @@ const upsertSetting = async (req, res) => {
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id
             `, [inventory_accounting_mode, mode_effective_period_id || null,
                 inventory_account_id || null, cogs_account_id || null, purchases_account_id || null, closing_gl_doc_id || null, userName]);
+        }
+
+        // เกณฑ์เตือนผลต่างการตรวจนับ — ส่งมาเฉพาะหน้าที่แก้ค่านี้
+        if (count_variance_value !== undefined || count_variance_pct !== undefined) {
+            const v = Number(count_variance_value), p = Number(count_variance_pct);
+            await client.query(`
+                UPDATE im_accounting_setting SET
+                    count_variance_value = COALESCE($1, count_variance_value), count_variance_pct = COALESCE($2, count_variance_pct)
+                WHERE id = $3`, [Number.isFinite(v) && v >= 0 ? v : null, Number.isFinite(p) && p >= 0 ? p : null, result.rows[0].id]);
         }
 
         if (isSwitchingMode) {
@@ -194,4 +214,4 @@ const getSummary = async (req, res) => {
     } finally { client.release(); }
 };
 
-module.exports = { ensureImAccountingSettingTable, fetchMode, fetchSettingRow, getSetting, upsertSetting, getSummary };
+module.exports = { ensureImAccountingSettingTable, fetchMode, fetchCountThresholds, fetchSettingRow, getSetting, upsertSetting, getSummary };

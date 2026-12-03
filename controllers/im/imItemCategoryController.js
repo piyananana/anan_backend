@@ -289,16 +289,21 @@ const generateNextCodeForCategory = async (client, categoryId) => {
     );
     if (result.rows.length === 0 || !result.rows[0].is_auto_number) return null;
     const c = result.rows[0];
-    const code = formatCategoryCode(c);
-    await client.query(
-        `UPDATE im_item_category SET running_next_number = running_next_number + 1 WHERE id = $1`,
-        [categoryId]
-    );
+    // ข้ามรหัสที่มีสินค้าใช้แล้ว (2026-12-03 — เดิมออกรหัสซ้ำได้ ทำให้บันทึก/นำเข้าสินค้าไม่ผ่าน)
+    let n = Number(c.running_next_number) || 1;
+    let code = formatCategoryCode({ ...c, running_next_number: n });
+    for (let k = 0; k < 10000; k++) {
+        const used = (await client.query(`SELECT 1 FROM im_item WHERE UPPER(item_code) = UPPER($1) LIMIT 1`, [code])).rows.length > 0;
+        if (!used) break;
+        n++;
+        code = formatCategoryCode({ ...c, running_next_number: n });
+    }
+    await client.query(`UPDATE im_item_category SET running_next_number = $2 WHERE id = $1`, [categoryId, n + 1]);
     return code;
 };
 
 module.exports = {
     ensureImItemCategoryTable,
     fetchRows, fetchActiveRows, fetchRow, addRow, updateRow, deleteRow,
-    generateNextCodeForCategory, CATEGORY_TYPES,
+    generateNextCodeForCategory, formatCategoryCode, CATEGORY_TYPES,
 };

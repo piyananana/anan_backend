@@ -29,6 +29,7 @@ const imGrBillingReportController = require('../controllers/im/imGrBillingReport
 const imDlnBillingReportController = require('../controllers/im/imDlnBillingReportController');
 const imResetController        = require('../controllers/im/imResetController');
 const imTransactionReportController = require('../controllers/im/imTransactionReportController');
+const imReportController = require('../controllers/im/imReportController');
 const imItemTransactionReportController = require('../controllers/im/imItemTransactionReportController');
 const imStockMovementReportController = require('../controllers/im/imStockMovementReportController');
 const imStockBalanceByItemReportController = require('../controllers/im/imStockBalanceByItemReportController');
@@ -110,12 +111,20 @@ router.get('/im_transaction/returnable_docs', imTransactionController.fetchRetur
 router.get('/im_transaction/ref_dims', imTransactionController.fetchRefDims); // มิติของใบสั่งซื้อ/ใบสั่งขาย/ใบสั่งผลิตที่อ้างอิง
 router.get('/im_transaction/gr_billing_report', imGrBillingReportController.getGrBillingReport);
 router.get('/im_transaction/dln_billing_report', imDlnBillingReportController.getDlnBillingReport);
+router.get('/im_report/items', imReportController.getItems);
+router.get('/im_report/pending_drafts', imReportController.getPendingDrafts);
 router.get('/im_transaction_report', imTransactionReportController.getTransactionReport);
 router.get('/im_item_transaction_report', imItemTransactionReportController.getItemTransactionReport);
 router.get('/im_stock_movement_report', imStockMovementReportController.getStockMovementReport);
 router.get('/im_stock_balance_by_item_report', imStockBalanceByItemReportController.getStockBalanceByItemReport);
 router.get('/im_stock_aging_report', imStockAgingReportController.getStockAgingReport);
 router.get('/im_consignment_settlement/pending', imConsignmentSettlementController.fetchPending);
+router.get('/im_consignment_settlement/vendors', imConsignmentSettlementController.fetchVendors);
+router.get('/im_consignment_settlement/stock', imConsignmentSettlementController.fetchStock);
+router.get('/im_consignment_settlement/returns', imConsignmentSettlementController.fetchReturns);
+router.get('/im_consignment_settlement/return_doc_types', imConsignmentSettlementController.fetchReturnDocTypes);
+router.post('/im_consignment_settlement/preview', imConsignmentSettlementController.previewSettlement);
+router.post('/im_consignment_settlement/return', imConsignmentSettlementController.createReturn);
 router.get('/im_consignment_settlement/ap_doc_types', imConsignmentSettlementController.fetchApDocTypes);
 router.post('/im_consignment_settlement', imConsignmentSettlementController.postSettlement);
 router.get('/im_consignment_settlement', imConsignmentSettlementController.fetchSettled);
@@ -157,6 +166,8 @@ router.get('/im_accounting_setting',  imAccountingSettingController.getSetting);
 router.put('/im_accounting_setting',  rejectHeaderAccounts, imAccountingSettingController.upsertSetting);
 
 // im_period_closing (ปิดงวดสต็อกสินค้าสำหรับโหมด PERIODIC — คำนวณ+โพสต์ COGS ครั้งเดียวต่องวด)
+router.get('/im_period_closing/periods', imPeriodClosingController.fetchPeriods);
+router.post('/im_period_closing/:periodId/undo', imPeriodClosingController.undoClose);
 router.get('/im_period_closing/:periodId/preview', imPeriodClosingController.calculatePreview);
 router.post('/im_period_closing/:periodId/confirm', imPeriodClosingController.confirmClose);
 
@@ -166,10 +177,12 @@ router.get('/im_opening_balance/import/template/download', imOpeningBalanceImpor
 router.post('/im_opening_balance/import/validate',         imOpeningBalanceImportController.validateFile);
 router.post('/im_opening_balance/import/confirm',          imOpeningBalanceImportController.confirmImport);
 router.get('/im_opening_balance/batches',                  imOpeningBalanceImportController.fetchBatches);
+router.get('/im_opening_balance/batch/:id',                imOpeningBalanceImportController.fetchBatch);
 router.put('/im_opening_balance/batch/:id/reverse',        imOpeningBalanceImportController.reverseBatch);
 
 // im_stock_count_running (เลขที่ใบตรวจนับอัตโนมัติ)
 router.get('/im_stock_count_running/preview_code', imStockCountRunningController.previewCode);
+router.get('/im_stock_count_running/summary',      imStockCountRunningController.getSummary);
 router.get('/im_stock_count_running',              imStockCountRunningController.fetchConfig);
 router.post('/im_stock_count_running',             imStockCountRunningController.saveConfig);
 
@@ -180,7 +193,7 @@ router.get('/im_stock_count/my_pending',        imStockCountController.fetchMyPe
 router.get('/im_stock_count',                   imStockCountController.fetchRows);
 router.get('/im_stock_count/:id',               imStockCountController.fetchRow);
 router.get('/im_stock_count/:id/lines',         imStockCountController.fetchLinesForRecording);
-router.get('/im_stock_count/:id/check',         imStockCountController.checkResults);
+router.get('/im_stock_count/:id/summary',       imStockCountController.fetchSummary);
 router.post('/im_stock_count',                  imStockCountController.addRow);
 router.put('/im_stock_count/:id',               imStockCountController.updateHeader);
 router.put('/im_stock_count/:id/resync',        imStockCountController.resyncLines);
@@ -188,6 +201,9 @@ router.put('/im_stock_count/:id/post',          imStockCountController.postCount
 router.put('/im_stock_count/:id/void',          imStockCountController.voidCount);
 router.put('/im_stock_count/:id/print_count',   imStockCountController.incrementPrintCount);
 router.put('/im_stock_count/:id/counts',        imStockCountController.updateCounts);
+router.post('/im_stock_count/:id/lines',        imStockCountController.addLine);
+router.delete('/im_stock_count/:id/lines/:lineId', imStockCountController.deleteLine);
+router.put('/im_stock_count/:id/recount',       imStockCountController.recountLines);
 router.put('/im_stock_count/:id/submit',        imStockCountController.submitCount);
 router.put('/im_stock_count/:id/approve',       imStockCountController.approveCount);
 router.put('/im_stock_count/:id/reject',        imStockCountController.rejectCount);

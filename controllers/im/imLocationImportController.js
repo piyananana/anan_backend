@@ -33,8 +33,19 @@ const TEMPLATE_SHEETS = [
 ];
 
 // GET /im_location/import/template
-const getTemplate = (req, res) => {
-  res.json({ sheets: withEnSheets('im_location', TEMPLATE_SHEETS) });
+// + รหัสอ้างอิง (คลังพร้อมจำนวนตำแหน่งที่มีแล้ว + ตำแหน่งหลัก, หมวดสินค้า) และตำแหน่งที่มีอยู่แล้ว (ผังหลังนำเข้า)
+const getTemplate = async (req, res) => {
+  const q = (sql) => (req.dbPool ? req.dbPool.query(sql).then(r => r.rows).catch(() => []) : Promise.resolve([]));
+  const [whs, cats, locs] = await Promise.all([
+    q(`SELECT w.id, w.warehouse_code AS code, w.warehouse_name_th AS name_th, w.warehouse_name_en AS name_en,
+              (SELECT COUNT(*)::int FROM im_location l WHERE l.warehouse_id = w.id) AS location_count,
+              (SELECT l.location_code FROM im_location l WHERE l.warehouse_id = w.id AND l.is_default AND l.location_type = 'BIN' LIMIT 1) AS default_location
+         FROM im_warehouse w WHERE w.is_active = true ORDER BY 2`),
+    q(`SELECT category_code AS code, category_name_th AS name_th, category_name_en AS name_en FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY' ORDER BY 1`),
+    q(`SELECT l.id, l.warehouse_id, w.warehouse_code, l.parent_id, l.location_code, l.location_name, l.location_name_en, l.location_type, l.is_default, l.sort_order
+         FROM im_location l JOIN im_warehouse w ON w.id = l.warehouse_id ORDER BY w.warehouse_code, l.sort_order NULLS LAST, l.location_code`),
+  ]);
+  res.json({ sheets: withEnSheets('im_location', TEMPLATE_SHEETS), refs: { warehouses: whs, categories: cats }, locations: locs });
 };
 
 // GET /im_location/import/template/download
@@ -127,18 +138,19 @@ const validateFile = [
       const [warehousesR, categoriesR, existingLocR] = await Promise.all([
         req.dbPool.query(`SELECT id, warehouse_code FROM im_warehouse WHERE is_active = true`),
         req.dbPool.query(`SELECT id, category_code FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY'`),
-        req.dbPool.query(`SELECT id, warehouse_id, location_code, location_type, level FROM im_location`),
+        req.dbPool.query(`SELECT id, warehouse_id, location_code, location_type, level, is_default, location_name, location_name_en FROM im_location`),
       ]);
       const warehouseMap = buildCodeMap(warehousesR.rows, 'warehouse_code');
       const categoryMap  = buildCodeMap(categoriesR.rows, 'category_code');
       const existingMap = {}; // `${warehouseId}|${CODE}` -> { id, type, level }
       for (const l of existingLocR.rows) {
         existingMap[`${l.warehouse_id}|${String(l.location_code).toUpperCase()}`] =
-          { id: l.id, type: l.location_type, level: l.level };
+          { id: l.id, type: l.location_type, level: l.level, is_default: l.is_default, code: l.location_code, name: l.location_name, name_en: l.location_name_en };
       }
 
       const errors = [];
       const rowsData = [];
+      const existing = []; // รหัสที่มีอยู่แล้วในคลัง — ข้าม (IM ส่วนที่ 3 ข้อ 2) ใช้เป็นตำแหน่งแม่ได้
       const batchMap = {}; // `${WAREHOUSE_CODE}|${CODE}` -> rowData (only rows w/o basic errors)
       const defaultByWarehouse = {}; // WAREHOUSE_CODE -> แถวที่ระบุเป็นตำแหน่งหลัก (คลังละ 1)
 
@@ -212,8 +224,12 @@ const validateFile = [
         const batchKey = (warehouseCode && locationCode) ? `${warehouseCode}|${locationCode}` : null;
         if (batchKey && batchMap[batchKey]) {
           rowErrors.push({ column: 'location_code', message: `รหัสตำแหน่ง "${locationCode}" ซ้ำกับแถวก่อนหน้าในคลังเดียวกัน` });
-        } else if (warehouse && existingMap[`${warehouse.id}|${locationCode}`]) {
-          rowErrors.push({ column: 'location_code', message: `รหัสตำแหน่ง "${locationCode}" มีอยู่แล้วในคลังนี้` });
+        } else if (warehouse && existingMap[`${warehouse.id}|${locationCode}`] && rowErrors.length === 0) {
+          const x = existingMap[`${warehouse.id}|${locationCode}`];
+          existing.push({ row: rowNum, warehouse_code: warehouseCode, location_code: locationCode, location_type: x.type,
+                          name_in_file: locationName || null, name: x.name, name_en: x.name_en });
+          if (batchKey) batchMap[batchKey] = { __existing: true };
+          continue;
         }
 
         if (rowErrors.length > 0) {
@@ -256,7 +272,8 @@ const validateFile = [
           }
 
           const parentKey = `${r.warehouse_code}|${r.parent_code}`;
-          const existingParent = existingMap[parentKey];
+          // แก้ 2026-12-03: existingMap ใช้รหัสคลัง (id) — เดิมค้นด้วยรหัสคลัง (code) จึงไม่เคยเจอตำแหน่งแม่ที่มีอยู่แล้ว
+          const existingParent = existingMap[`${r.warehouse_id}|${r.parent_code}`];
           if (existingParent) {
             if (existingParent.type !== 'GROUP') {
               r.__hierarchyError = `ตำแหน่งแม่ "${r.parent_code}" ไม่ใช่ชนิด GROUP`;
@@ -302,11 +319,20 @@ const validateFile = [
         .filter(r => r.level > 0)
         .map(({ __rowNum, __hierarchyError, ...rest }) => rest);
 
+      // ไฟล์จะเปลี่ยนตำแหน่งหลักของคลัง (แทนตำแหน่งหลักเดิม)
+      const defaultChanges = [];
+      for (const r of validatedRows.filter(x => x.is_default)) {
+        const old = existingLocR.rows.find(l => l.warehouse_id === r.warehouse_id && l.is_default && l.location_type === 'BIN');
+        defaultChanges.push({ warehouse_code: r.warehouse_code, old_code: old ? old.location_code : null, new_code: r.location_code });
+      }
+
       res.json({
         totalRows: validatedRows.length + errors.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
+        default_changes: defaultChanges,
         data: validatedRows,
       });
     } catch (err) {

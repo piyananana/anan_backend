@@ -16,6 +16,7 @@ const DOC_TYPE_TARGET = {
     '11': { target_module: 'AP',   target_doc_code: '10', auto: true },  // รับสินค้า+ตั้งหนี้อัตโนมัติ -> AP ตั้งหนี้
     '12': { target_module: 'AP',   target_doc_code: '10', auto: true },  // รับสินค้า รอตั้งหนี้ -> AP ตั้งหนี้ตอน Post AP/GL
     '13': { target_module: 'NONE', target_doc_code: null, auto: false }, // รับฝากขาย -> ตั้งหนี้ผ่าน Consignment Settlement
+    '16': { target_module: 'NONE', target_doc_code: null, auto: false }, // คืนสินค้าฝากขาย -> ลดเจ้าหนี้ฝากขาย ไม่มีเอกสาร AP
     // ซื้อเงินสด -> AP ตั้งหนี้ + AP จ่ายชำระ ('80') ตัดใบตั้งหนี้นั้นทันที (receipt_doc_code = sys_doc_type ของใบจ่าย)
     '14': { target_module: 'AP',   target_doc_code: '10', auto: true, receipt_doc_code: '80' },
     '15': { target_module: 'AP',   target_doc_code: '30', auto: true },  // คืนสินค้า (RTS)      -> AP ลดหนี้

@@ -1,5 +1,7 @@
 // controllers/im/imGrBillingReportController.js
 const { today } = require('../../utils/dateUtil');
+const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
+// ตัวกรองเพิ่ม (2026-12-02): vendor_ids / warehouse_ids (หลายรายการ), branch_ids (สาขาของเอกสาร)
 // รายงานตรวจสอบ GR รอ/ผ่านการโพสต์ AP-GL (sys_doc_type='12') — ยอดสินค้าที่ยังไม่มี GL รองรับ (สถานะ Received)
 // และส่วนต่างราคาระหว่างต้นทุนที่ตีมูลค่าสต็อก (unit_cost) กับต้นทุนที่โพสต์ AP/GL จริง (billed_unit_cost, สถานะ Posted)
 
@@ -19,8 +21,11 @@ const getGrBillingReport = async (req, res) => {
         const params = [asOf];
         const filters = [];
 
-        if (warehouse_id) { params.push(parseInt(warehouse_id)); filters.push(`t.warehouse_id = $${params.length}`); }
-        if (vendor_id)    { params.push(parseInt(vendor_id));    filters.push(`t.vendor_id = $${params.length}`); }
+        const whs = ints(req.query.warehouse_ids ?? warehouse_id);
+        if (whs.length) { params.push(whs); filters.push(`t.warehouse_id = ANY($${params.length}::int[])`); }
+        filters.push(...imDocBranchFilter(req.query, params, 't'));
+        const parties = ints(req.query.vendor_ids ?? vendor_id);
+        if (parties.length) { params.push(parties); filters.push(`t.vendor_id = ANY($${params.length}::int[])`); }
         if (date_from)    { params.push(date_from);              filters.push(`t.doc_date >= $${params.length}`); }
         if (date_to)      { params.push(date_to);                filters.push(`t.doc_date <= $${params.length}`); }
         if (status === 'Received' || status === 'Posted') {

@@ -137,17 +137,27 @@ const findPriceLineOverlap = (lines) => {
 
 // GET /im_item/import/template
 const getTemplate = async (req, res) => {
-  // การตั้งค่ารหัสอัตโนมัติ — หน้าจอใช้แสดงคำเตือนว่ารหัสสินค้าใหม่มาจากไหน
-  let autoNumbering = false, autoGroupCodes = [];
+  // การตั้งค่ารหัสอัตโนมัติ + รหัสอ้างอิงที่ใช้ได้ (IM ส่วนที่ 3, 2026-12-03 — บัญชีเฉพาะบัญชีลงรายการ)
+  let autoNumbering = false, autoGroupCodes = [], running = null;
+  const refs = {};
   if (req.dbPool) {
-    const [runningR, groupsR] = await Promise.all([
-      req.dbPool.query(`SELECT is_auto_numbering FROM im_item_running LIMIT 1`).catch(() => ({ rows: [] })),
-      req.dbPool.query(`SELECT category_code AS code FROM im_item_category WHERE is_active = true AND is_auto_number = true AND category_type = 'CATEGORY' ORDER BY category_code`).catch(() => ({ rows: [] })),
+    const q = (sql) => req.dbPool.query(sql).then(r => r.rows).catch(() => []);
+    const [runningR, groupsR, cats, uoms, whs, vats, pls, accs] = await Promise.all([
+      q(`SELECT * FROM im_item_running LIMIT 1`),
+      q(`SELECT category_code AS code FROM im_item_category WHERE is_active = true AND is_auto_number = true AND category_type = 'CATEGORY' ORDER BY category_code`),
+      q(`SELECT category_code AS code, category_name_th AS name_th, category_name_en AS name_en FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY' ORDER BY 1`),
+      q(`SELECT uom_code AS code, uom_name_th AS name_th, uom_name_en AS name_en FROM im_uom WHERE is_active = true ORDER BY 1`),
+      q(`SELECT warehouse_code AS code, warehouse_name_th AS name_th, warehouse_name_en AS name_en FROM im_warehouse WHERE is_active = true ORDER BY 1`),
+      q(`SELECT DISTINCT vat_code AS code, vat_name_th AS name_th, vat_name_en AS name_en FROM cd_vat_rate WHERE is_active = true ORDER BY 1`),
+      q(`SELECT price_list_code AS code, price_list_name AS name_th, price_list_name_en AS name_en FROM im_price_list WHERE is_active = true ORDER BY 1`),
+      q(`SELECT account_code AS code, account_name_thai AS name_th, account_name_eng AS name_en FROM gl_account WHERE is_active = true AND is_normal_account = true ORDER BY 1`),
     ]);
-    autoNumbering = !!runningR.rows[0]?.is_auto_numbering;
-    autoGroupCodes = groupsR.rows.map(r => r.code);
+    running = runningR[0] || null;
+    autoNumbering = !!running?.is_auto_numbering;
+    autoGroupCodes = groupsR.map(r => r.code);
+    Object.assign(refs, { categories: cats, uoms, warehouses: whs, vat_codes: vats, price_lists: pls, accounts: accs });
   }
-  res.json({ sheets: withEnSheets('im_item', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes });
+  res.json({ sheets: withEnSheets('im_item', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes, running, refs });
 };
 
 // GET /im_item/import/template/download
@@ -223,6 +233,43 @@ const { excelDate: parseDateCell } = require('../../utils/dateUtil');
 // ---------------------------------------------------------------------------
 // POST /im_item/import/validate  (multipart file)
 // ---------------------------------------------------------------------------
+// รหัสที่จะได้จริงของรายการที่ออกรหัสอัตโนมัติ (ตัวอย่างบนหน้าจอ — ตอนนำเข้าออกรหัสจริงตามลำดับเดียวกัน)
+//   หมวดที่ออกรหัสเอง > รหัสอัตโนมัติของระบบ ข้ามรหัสที่มีอยู่แล้วและรหัสที่ไฟล์ใช้
+const planCodes = async (db, rows) => {
+  const need = rows.filter(r => !r.item_code);
+  for (const r of rows) r.planned_code = r.item_code || null;
+  if (!need.length) return;
+  const used = new Set((await db.query(`SELECT UPPER(item_code) AS c FROM im_item`)).rows.map(x => x.c));
+  for (const r of rows) if (r.item_code) used.add(String(r.item_code).toUpperCase());
+  const glob = (await db.query(`SELECT * FROM im_item_running ORDER BY id LIMIT 1`).catch(() => ({ rows: [] }))).rows[0];
+  const cats = new Map((await db.query(`SELECT * FROM im_item_category WHERE is_auto_number = true`).catch(() => ({ rows: [] }))).rows.map(c => [c.id, c]));
+  const { formatCategoryCode } = require('./imItemCategoryController');
+  const { formatItemCode } = require('./imItemRunningController');
+  const nextNum = new Map();
+  for (const r of need) {
+    const cat = r.category_id ? cats.get(r.category_id) : null;
+    let code = null;
+    if (cat) {
+      let n = nextNum.get('c' + cat.id) ?? (Number(cat.running_next_number) || 1);
+      for (let k = 0; k < 10000; k++, n++) {
+        const c = formatCategoryCode({ ...cat, running_next_number: n });
+        if (!used.has(c.toUpperCase())) { code = c; break; }
+      }
+      nextNum.set('c' + cat.id, n + 1);
+      r.planned_source = 'CATEGORY';
+    } else if (glob && glob.is_auto_numbering) {
+      let n = nextNum.get('g') ?? (Number(glob.next_running_number) || 1);
+      for (let k = 0; k < 10000; k++, n++) {
+        const c = formatItemCode(glob, n);
+        if (!used.has(c.toUpperCase())) { code = c; break; }
+      }
+      nextNum.set('g', n + 1);
+      r.planned_source = 'AUTO';
+    }
+    if (code) { used.add(code.toUpperCase()); r.planned_code = code; }
+  }
+};
+
 const validateFile = [
   upload.single('file'),
   async (req, res) => {
@@ -255,7 +302,7 @@ const validateFile = [
         req.dbPool.query(`SELECT id, uom_code FROM im_uom WHERE is_active = true`),
         req.dbPool.query(`SELECT id, warehouse_code FROM im_warehouse WHERE is_active = true`),
         req.dbPool.query(`SELECT id, warehouse_id, location_code FROM im_location WHERE is_active = true`),
-        req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true`),
+        req.dbPool.query(`SELECT id, account_code, is_normal_account FROM gl_account WHERE is_active = true`),
         req.dbPool.query(`SELECT is_auto_numbering FROM im_item_running LIMIT 1`),
         req.dbPool.query(`SELECT DISTINCT vat_code FROM cd_vat_rate WHERE is_active = true`),
         req.dbPool.query(`SELECT id, price_list_code FROM im_price_list WHERE is_active = true`),
@@ -284,11 +331,13 @@ const validateFile = [
         if (n) fileNewCodes.push(n);
       }
       const [existNewR, existOldR] = await Promise.all([
-        req.dbPool.query(`SELECT UPPER(item_code) AS c FROM im_item WHERE UPPER(item_code) = ANY($1::text[])`, [fileNewCodes]),
-        req.dbPool.query(`SELECT UPPER(old_item_code) AS c FROM im_item WHERE UPPER(old_item_code) = ANY($1::text[])`, [fileOldCodes]),
+        req.dbPool.query(`SELECT UPPER(item_code) AS c, item_code, item_name_th, item_name_en FROM im_item WHERE UPPER(item_code) = ANY($1::text[])`, [fileNewCodes]),
+        req.dbPool.query(`SELECT UPPER(old_item_code) AS c, item_code, item_name_th, item_name_en FROM im_item WHERE UPPER(old_item_code) = ANY($1::text[])`, [fileOldCodes]),
       ]);
-      const existingNewCodes = new Set(existNewR.rows.map(r => r.c));
-      const existingOldCodes = new Set(existOldR.rows.map(r => r.c));
+      // รหัสที่มีอยู่แล้ว = ข้าม (แท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด (IM ส่วนที่ 3 ข้อ 2, 2026-12-03 — แบบเดียวกับ AR/AP)
+      const existingNewCodes = new Map(existNewR.rows.map(r => [r.c, r]));
+      const existingOldCodes = new Map(existOldR.rows.map(r => [r.c, r]));
+      const existing = [];
       const newCodeRows = new Map(); // รหัสสินค้าใหม่ (ตัวพิมพ์ใหญ่) -> แถวแรกที่ใช้ — กันรหัสซ้ำกันเองในไฟล์
       const order  = [];
 
@@ -327,8 +376,10 @@ const validateFile = [
         }
 
         // รหัสสินค้าเก่าซ้ำกับที่มีอยู่ในระบบ
+        let existsAs = null;
         if (existingOldCodes.has(oldCode.toUpperCase())) {
-          rowErrors.push({ column: 'old_item_code', message: `รหัสสินค้าเก่า "${oldCode}" มีอยู่แล้วในระบบ` });
+          const x = existingOldCodes.get(oldCode.toUpperCase());
+          existsAs = { by: 'old_item_code', item_code: x.item_code, item_name_th: x.item_name_th, item_name_en: x.item_name_en };
         }
 
         // ไม่ระบุรหัสสินค้า และไม่มีรหัสอัตโนมัติ (ทั้งกลุ่ม/หมวดและระบบ) → ใช้รหัสสินค้าเก่าเป็นรหัสสินค้าใหม่
@@ -347,10 +398,9 @@ const validateFile = [
         }
         if (itemCode) {
           const upper = itemCode.toUpperCase();
-          if (existingNewCodes.has(upper)) {
-            rowErrors.push({ column: itemCodeFromOld ? 'old_item_code' : 'item_code', message: itemCodeFromOld
-              ? `รหัสสินค้าเก่า "${upper}" ซ้ำกับรหัสสินค้าที่มีอยู่แล้วในระบบ (ใช้เป็นรหัสสินค้าใหม่ไม่ได้)`
-              : `รหัสสินค้า "${upper}" มีอยู่แล้วในระบบ` });
+          if (existingNewCodes.has(upper) && !existsAs) {
+            const x = existingNewCodes.get(upper);
+            existsAs = { by: 'item_code', item_code: x.item_code, item_name_th: x.item_name_th, item_name_en: x.item_name_en };
           }
           if (newCodeRows.has(upper)) {
             rowErrors.push({ column: itemCodeFromOld ? 'old_item_code' : 'item_code', message: `รหัสสินค้า "${upper}" ซ้ำกับแถว ${newCodeRows.get(upper)} ในไฟล์` });
@@ -430,6 +480,7 @@ const validateFile = [
         const item = {
           __rowNum: rowNum,
           __rowErrors: rowErrors,
+          __existing: existsAs,
           item_code:              itemCode ? itemCode.toUpperCase() : null,
           category_code:          categoryCode || null,
           category_id:            resolvedCategory?.id || null,
@@ -521,6 +572,7 @@ const validateFile = [
 
         item.uom_conversions.push({
           uom_id:               uom.id,
+          uom_code:             uomCode,
           conversion_factor:    conversionFactor,
           barcode:               get('barcode') || null,
           is_purchase_default:   parseBool(get('is_purchase_default')),
@@ -602,6 +654,8 @@ const validateFile = [
           const acc = accountMap[code];
           if (!acc) {
             item.__rowErrors.push({ column: `${glAccountDef.name}: ${key}`, message: `ไม่พบรหัสบัญชี "${code}"` });
+          } else if (!acc.is_normal_account) {
+            item.__rowErrors.push({ column: `${glAccountDef.name}: ${key}`, message: `บัญชี "${code}" เป็นบัญชีหัว ลงรายการไม่ได้ — ใช้บัญชีย่อย` });
           } else {
             item[targetCodeField] = code;
             item[targetIdField]   = acc.id;
@@ -715,20 +769,27 @@ const validateFile = [
             });
           }
         }
+        if (item.__existing) {
+          existing.push({ row: item.__rowNum, old_item_code: item.old_item_code, item_code: item.item_code, item_name_th: item.item_name_th, ...{ exists: item.__existing } });
+          continue;
+        }
         if (item.__rowErrors.length > 0) {
           errors.push({ row: item.__rowNum, itemCode: item.old_item_code || item.item_code || '(อัตโนมัติ)', errors: item.__rowErrors });
         } else {
           delete item.__rowNum;
           delete item.__rowErrors;
+          delete item.__existing;
           validatedRows.push(item);
         }
       }
+      await planCodes(req.dbPool, validatedRows);
 
       res.json({
         totalRows: validatedRows.length + errors.length,
         validRows: validatedRows.length,
         errorRows: errors.length,
         errors,
+        existing,
         data: validatedRows,
       });
     } catch (err) {
@@ -762,6 +823,12 @@ const confirmImport = async (req, res) => {
       const savepointName = `sp_row_${idx}`;
       await client.query(`SAVEPOINT ${savepointName}`);
       try {
+        // รหัสเก่ามีอยู่แล้ว (มีผู้นำเข้าระหว่างตรวจกับยืนยัน) = ข้าม
+        if (r.old_item_code && (await client.query(`SELECT 1 FROM im_item WHERE UPPER(old_item_code) = UPPER($1) LIMIT 1`, [r.old_item_code])).rows.length) {
+          skipped++;
+          await client.query(`RELEASE SAVEPOINT ${savepointName}`);
+          continue;
+        }
         // resolve รหัสสินค้า: ถ้าว่าง → ลองหมวดหมู่ → ลอง global
         const codeWasProvided = !!r.item_code;
         let finalCode = codeWasProvided ? r.item_code : null;

@@ -72,6 +72,7 @@ const searchItems = async (req, res) => {
 // GET /im_price_change_report — รายงานหลัก
 // query: price_group_ids, price_list_ids, category_ids, item_code_from, item_code_to, date_from, date_to,
 //        change_statuses (Draft,Pending,Approved — คอมม่าคั่น), active_status (ACTIVE|INACTIVE|ALL)
+const { imItemFilters, strs } = require('../../utils/imReportFilter');
 const fetchReport = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
@@ -92,12 +93,10 @@ const fetchReport = async (req, res) => {
             const ids = String(price_list_ids).split(',').map((s) => parseInt(s, 10)).filter((n) => !isNaN(n));
             if (ids.length > 0) { params.push(ids); where += ` AND pl.id = ANY($${params.length}::int[])`; }
         }
-        if (category_ids) {
-            const ids = String(category_ids).split(',').map((s) => parseInt(s, 10)).filter((n) => !isNaN(n));
-            if (ids.length > 0) { params.push(ids); where += ` AND i.category_id = ANY($${params.length}::int[])`; }
-        }
-        if (item_code_from) { params.push(item_code_from); where += ` AND i.item_code >= $${params.length}`; }
-        if (item_code_to) { params.push(item_code_to); where += ` AND i.item_code <= $${params.length}`; }
+        // ตัวกรองสินค้ามาตรฐาน IM (กลุ่มรวมกลุ่มย่อย ประเภท วิธีคิดต้นทุน) — 2026-12-02
+        for (const w of imItemFilters({ ...req.query, category_ids }, params, 'i')) where += ` AND ${w}`;
+        const ctypes = strs(req.query.change_types);
+        if (ctypes.length) { params.push(ctypes); where += ` AND h.change_type = ANY(${params.length}::text[])`; }
         if (date_from) { params.push(date_from); where += ` AND h.effective_from >= $${params.length}`; }
         if (date_to) { params.push(date_to); where += ` AND h.effective_from <= $${params.length}`; }
         if (change_statuses) {

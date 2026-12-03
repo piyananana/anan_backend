@@ -216,4 +216,4 @@ const getSummary = async (req, res) => {
     } finally { client.release(); }
 };
 
-module.exports = { ensureImItemRunningTable, fetchConfig, saveConfig, previewCode, generateNextCode, getSummary };
+module.exports = { ensureImItemRunningTable, fetchConfig, saveConfig, previewCode, generateNextCode, getSummary, formatItemCode };

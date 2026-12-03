@@ -226,8 +226,10 @@ const TEMPLATES = {
   },
   im_opening_balance: {
     'sheet:opening_balance': 'Opening stock balance',
-    old_item_code: 'Old item code (from the old system — used for the initial balance only)',
-    location_code: 'Location code (optional)',
+    item_code: 'Item code (enter the item code or the old item code)',
+    old_item_code: 'Old item code (from the old system — used when the item code is blank)',
+    location_code: "Location code (blank = the warehouse's main location)",
+    'opening_balance.qty': "Quantity (item's base unit, decimals within the unit's setting; serial items = 1)",
     lot_no: 'Lot no. (required if the item is lot tracked)',
     serial_no: 'Serial no. (required if costing is SPECIFIC)',
     qty: "Quantity (item's base unit, decimals within the unit's setting)",

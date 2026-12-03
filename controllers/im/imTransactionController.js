@@ -19,6 +19,7 @@ const { resolveItemModes } = require('../../utils/imAccountingMode');
 const { fetchMoGlSetup } = require('../mo/moGlAccountSetupController');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
+const { imClosedPeriodName, imClosedMessage, assertImNotClosed } = require('../../utils/imClosingLock');
 const { branchCodeSql } = require('../../utils/taxBranch');
 const { IM_CHECK_TYPES, ensureCreditSchema, imDocAmount, assertCreditForPost, loadCreditApprovals } = require('../../utils/creditCheck');
 const { resolveArAccountId } = require('../../utils/arAccount');
@@ -335,6 +336,15 @@ const ensureImTransactionTable = async (client) => {
     // เอกสารรับฝากขาย sys_doc_type='13') กันไม่ให้ถูกดึงมา settle ซ้ำ และกันไม่ให้ Void เอกสารขายทับ (ดู
     // imConsignmentSettlementController.js)
     await client.query(`ALTER TABLE im_stock_layer_consumption ADD COLUMN IF NOT EXISTS settlement_ap_transaction_id INTEGER`).catch(() => {});
+    // ประวัติสำหรับรายงานอายุสินค้า ณ วันที่ (user 2026-12-02): ยกเลิกเอกสารแล้วเก็บการตัดชั้นต้นทุน/ชั้นที่เอกสารสร้างไว้พร้อมวันที่ยกเลิก
+    // แทนการลบ — reversed_date / voided_date; origin_date = วันที่รับเข้าเดิมของชั้นที่สร้างจากการโอนคลัง (อายุไม่เริ่มนับใหม่)
+    await client.query(`ALTER TABLE im_stock_layer_consumption ADD COLUMN IF NOT EXISTS reversed_date DATE`).catch(() => {});
+    await client.query(`ALTER TABLE im_stock_layer ADD COLUMN IF NOT EXISTS voided_date DATE`).catch(() => {});
+    await client.query(`ALTER TABLE im_stock_layer ADD COLUMN IF NOT EXISTS origin_date DATE`).catch(() => {});
+    // ฝากขาย (IM ส่วน 4, 2026-12-03): ชั้นต้นทุนจำใบรับฝากขาย ('13') ต้นทาง — ชั้นที่ปลายทางของการโอนคลังรับค่าต่อจากชั้นต้นทาง
+    // ทำให้ของที่โอนไปขายที่คลังอื่นยังขึ้นให้ตั้งหนี้ผู้ฝากขาย และใบคืนสินค้าฝากขาย ('16') ตัดเฉพาะชั้นของใบรับที่อ้างอิง
+    // ชั้นเก่าก่อนมีคอลัมน์: ว่าง = ใช้ source_doc_id (ชั้นที่ใบรับฝากขายสร้างเอง)
+    await client.query(`ALTER TABLE im_stock_layer ADD COLUMN IF NOT EXISTS consign_receipt_id INTEGER`).catch(() => {});
 
     // ถอยเป็นร่าง: เก็บเลขที่รายการบัญชี / ใบตั้งหนี้ AP / AR ที่ลบไป เพื่อใช้เลขเดิมตอนโพสต์ใหม่
     // ยกเลิก: ลงรายการกลับวันที่ยกเลิก (ดู sql/im_transaction_reverse_to_draft.sql)
@@ -456,7 +466,7 @@ const COGS_COUNTER_TYPES = ['30', '31', '32', '33', '35', '40', '45', '60'];
 
 // ประเภทเอกสารที่ลงบัญชีทุกบรรทัดไม่ว่าโหมดใด (บรรทัด Periodic ใช้บัญชีซื้อแทนบัญชีสต็อก) — ประเภทอื่น (ขาย คืน เบิก
 // ปรับยอด) ลงเฉพาะบรรทัด Perpetual เพราะต้นทุนของสต็อก Periodic คำนวณตอนปิดงวด
-const ALWAYS_POST_TYPES = ['10', '13', '90', '95'];
+const ALWAYS_POST_TYPES = ['10', '13', '16', '90', '95'];
 // ประเภทเอกสารฝั่งขายที่ใส่สินค้าบริการ/ไม่นับสต็อกได้ (user decision 2026-11-08)
 const NON_STOCK_DOC_TYPES = ['30', '31', '32', '33', '35', '40', '45'];
 
@@ -585,7 +595,7 @@ const needsImGl = (sysDocType, details) => details.some(d => lineNeedsImGl(sysDo
 // เพื่อรับประกันว่า qty_on_hand หลัง Post จะเท่ากับ countedQty เป๊ะ ไม่ผูกกับ system_qty ที่ผู้ใช้เห็นตอนเพิ่มบรรทัด (อาจ stale)
 const applyStockMovement = async (client, {
     item, warehouseId, locationId, lotNo, serialNo, countedQty, enteredUnitCost,
-    docDate, docCode, headerId, docNo, detailId, updatedBy, isFree, outbound = false,
+    docDate, docCode, headerId, docNo, detailId, updatedBy, isFree, outbound = false, consignReceiptId = null,
 }) => {
     const costingMethod = item.costing_method;
 
@@ -602,6 +612,10 @@ const applyStockMovement = async (client, {
         // (เดิม: serial ถูกขายไปแล้วโดยเอกสารอื่น → ข้ามไปเงียบ ๆ ไม่ตัดสต็อกไม่มีต้นทุนขาย)
         if (outbound && (!existingLayer || Number(existingLayer.warehouse_id) !== Number(warehouseId))) {
             throw new Error(`ยอดคงเหลือของ ${item.item_code} ไม่พอ — Serial ${serialNo} ไม่มีในคลังนี้`);
+        }
+        // คืนสินค้าฝากขาย ('16'): serial ต้องมาจากใบรับฝากขายที่อ้างอิง
+        if (consignReceiptId && existingLayer && Number(existingLayer.consign_receipt_id ?? existingLayer.source_doc_id) !== Number(consignReceiptId)) {
+            throw new Error(`${item.item_code} Serial ${serialNo} ไม่ได้มาจากใบรับฝากขายที่อ้างอิง`);
         }
 
         if (isCounted && !existingLayer) {
@@ -681,8 +695,9 @@ const applyStockMovement = async (client, {
                 SELECT * FROM im_stock_layer
                 WHERE item_id=$1 AND warehouse_id=$2 AND COALESCE(location_id,0)=COALESCE($3::int,0)
                   AND COALESCE(lot_no,'')=COALESCE($4,'') AND remaining_qty > 0
+                  AND ($5::int IS NULL OR COALESCE(consign_receipt_id, source_doc_id) = $5::int)
                 ORDER BY layer_date ASC, id ASC FOR UPDATE
-            `, [item.id, warehouseId, locationId || null, lotNo || null]);
+            `, [item.id, warehouseId, locationId || null, lotNo || null, consignReceiptId || null]);
             let consumedValue = 0;
             for (const layer of layersRes.rows) {
                 if (remainingToConsume <= 0) break;
@@ -694,7 +709,11 @@ const applyStockMovement = async (client, {
                 consumedValue += take * Number(layer.unit_cost);
                 remainingToConsume -= take;
             }
-            if (remainingToConsume > 0) throw new Error(`สต็อก FIFO ของ ${item.item_code} ไม่พอสำหรับปรับลด (ขาด ${remainingToConsume})`);
+            if (remainingToConsume > 0) {
+                throw new Error(consignReceiptId
+                    ? `สินค้าฝากขาย ${item.item_code} ของใบรับที่อ้างอิงคงเหลือไม่พอ (ขาด ${remainingToConsume})`
+                    : `สต็อก FIFO ของ ${item.item_code} ไม่พอสำหรับปรับลด (ขาด ${remainingToConsume})`);
+            }
             const actualUnitCost = Math.abs(varianceQty) === 0 ? 0 : consumedValue / Math.abs(varianceQty);
             await recomputeBalanceFromLayers(client, { itemId: item.id, warehouseId, locationId, lotNo, updatedBy });
             return { actualUnitCost, balanceQtyBefore, balanceAvgCostBefore, varianceQty };
@@ -729,11 +748,53 @@ const applyTransferMovement = async (client, {
         dstCountedQty = destBalanceBefore + transferQty;
     }
 
-    const dstResult = await applyStockMovement(client, {
-        item, warehouseId: toWarehouseId, locationId: toLocationId, lotNo, serialNo,
-        countedQty: dstCountedQty, enteredUnitCost: srcResult.actualUnitCost,
-        docDate, docCode, headerId, docNo, detailId, updatedBy,
-    });
+    let dstResult;
+    if (item.costing_method === 'FIFO' && transferQty > 0 && detailId) {
+        // FIFO (IM ส่วน 4, 2026-12-03): ปลายทางสร้าง 1 ชั้นต่อชั้นต้นทางที่ถูกตัด ด้วยต้นทุนเดิม วันที่รับเดิม และใบรับฝากขายเดิม
+        // (เดิมรวมเป็นชั้นเดียวต้นทุนเฉลี่ย — ของฝากขายที่โอนไปจึงไม่รู้ว่ามาจากใบรับไหน และต้นทุน FIFO เพี้ยน)
+        const bal = (await client.query(`SELECT qty_on_hand, avg_unit_cost FROM im_stock_balance WHERE ${STOCK_BALANCE_KEY}`,
+            [item.id, toWarehouseId, toLocationId || null, lotNo || null])).rows[0];
+        const cons = (await client.query(`
+            SELECT c.qty, l.unit_cost, COALESCE(l.origin_date, l.layer_date) AS od,
+                   COALESCE(l.consign_receipt_id, CASE WHEN md.sys_doc_type = '13' THEN l.source_doc_id END) AS crid
+              FROM im_stock_layer_consumption c
+              JOIN im_stock_layer l ON l.id = c.layer_id
+              LEFT JOIN im_transaction st ON st.id = l.source_doc_id
+              LEFT JOIN sa_module_document md ON md.id = st.doc_id
+             WHERE c.header_id = $1 AND c.detail_id = $2 AND c.reversed_date IS NULL ORDER BY c.id`, [headerId, detailId])).rows;
+        for (const c of cons) {
+            await client.query(`
+                INSERT INTO im_stock_layer
+                (item_id, warehouse_id, location_id, lot_no, layer_date, received_qty, remaining_qty, unit_cost,
+                 source_doc_type, source_doc_id, source_doc_no, created_by, origin_date, consign_receipt_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13)`,
+                [item.id, toWarehouseId, toLocationId || null, lotNo || null, docDate, c.qty, c.unit_cost,
+                 docCode, headerId, docNo, updatedBy || null, c.od, c.crid || null]);
+        }
+        await recomputeBalanceFromLayers(client, { itemId: item.id, warehouseId: toWarehouseId, locationId: toLocationId, lotNo, updatedBy });
+        dstResult = { actualUnitCost: srcResult.actualUnitCost, varianceQty: transferQty,
+            balanceQtyBefore: bal ? Number(bal.qty_on_hand) : 0, balanceAvgCostBefore: bal ? Number(bal.avg_unit_cost) : 0 };
+    } else {
+        dstResult = await applyStockMovement(client, {
+            item, warehouseId: toWarehouseId, locationId: toLocationId, lotNo, serialNo,
+            countedQty: dstCountedQty, enteredUnitCost: srcResult.actualUnitCost,
+            docDate, docCode, headerId, docNo, detailId, updatedBy,
+        });
+    }
+    // FIFO/SPECIFIC: ชั้นที่ปลายทางเก็บวันที่รับเข้าเดิม (ชั้นต้นทางที่ถูกตัดที่เก่าสุด) — อายุสินค้าไม่เริ่มนับใหม่ตอนโอน
+    if (['FIFO', 'SPECIFIC'].includes(item.costing_method) && detailId) {
+        await client.query(`
+            UPDATE im_stock_layer dl SET origin_date = src.d, consign_receipt_id = src.crid
+              FROM (SELECT MIN(COALESCE(l.origin_date, l.layer_date)) AS d,
+                           MIN(COALESCE(l.consign_receipt_id, CASE WHEN md.sys_doc_type = '13' THEN l.source_doc_id END)) AS crid
+                      FROM im_stock_layer_consumption c
+                      JOIN im_stock_layer l ON l.id = c.layer_id
+                      LEFT JOIN im_transaction st ON st.id = l.source_doc_id
+                      LEFT JOIN sa_module_document md ON md.id = st.doc_id
+                     WHERE c.header_id = $1 AND c.detail_id = $2 AND c.reversed_date IS NULL) src
+             WHERE dl.source_doc_id = $1 AND dl.item_id = $3 AND dl.warehouse_id = $4 AND src.d IS NOT NULL AND dl.voided_date IS NULL
+               AND dl.origin_date IS NULL`, [headerId, detailId, item.id, toWarehouseId]);
+    }
 
     return { srcResult, dstResult, transferQty };
 };
@@ -756,7 +817,9 @@ const reverseBalanceDelta = async (client, { itemId, itemCode, warehouseId, loca
 };
 
 // ย้อนกลับผลของ applyStockMovement ทั้งหมดของเอกสารนี้ (ใช้ตอนถอยเป็นร่าง / ยกเลิก)
-const reverseStockMovement = async (client, headerId) => {
+// voidDate (ยกเลิกแบบลงรายการกลับ): FIFO/SPECIFIC ไม่ลบประวัติ — ชั้นที่เอกสารสร้างเหลือ 0 พร้อม voided_date และการตัดชั้น
+// ถูกทำเครื่องหมาย reversed_date (รายงานอายุสินค้า ณ วันที่ก่อนวันยกเลิกยังเห็นยอดเดิม) — ถอยเป็นร่างยังลบทิ้งเหมือนเดิม
+const reverseStockMovement = async (client, headerId, { voidDate = null } = {}) => {
     const detailsRes = await client.query(`
         SELECT dt.*, i.costing_method, i.item_code
         FROM im_transaction_detail dt
@@ -788,16 +851,17 @@ const reverseStockMovement = async (client, headerId) => {
         // เพราะ source_doc_id/header_id+detail_id ระบุเอกสารนี้ชัดเจนอยู่แล้ว ใช้ได้ทั้ง single-warehouse และ TRF
         const createdLayers = await client.query(`
             SELECT l.* FROM im_stock_layer l
-            WHERE l.source_doc_id = $1 AND l.item_id = $2 AND l.source_doc_type <> 'OPBAL'
+            WHERE l.source_doc_id = $1 AND l.item_id = $2 AND l.source_doc_type <> 'OPBAL' AND l.voided_date IS NULL
         `, [headerId, d.item_id]);
         for (const layer of createdLayers.rows) {
             if (Number(layer.remaining_qty) !== Number(layer.received_qty)) {
                 throw new Error(`ไม่สามารถยกเลิกได้ เนื่องจากมีการเบิกจ่ายจาก stock (item ${d.item_code}) ไปแล้วหลังจากเอกสารนี้`);
             }
-            await client.query(`DELETE FROM im_stock_layer WHERE id = $1`, [layer.id]);
+            if (voidDate) await client.query(`UPDATE im_stock_layer SET remaining_qty = 0, voided_date = $2 WHERE id = $1`, [layer.id, voidDate]);
+            else await client.query(`DELETE FROM im_stock_layer WHERE id = $1`, [layer.id]);
         }
         const consumptions = await client.query(`
-            SELECT * FROM im_stock_layer_consumption WHERE header_id = $1 AND detail_id = $2
+            SELECT * FROM im_stock_layer_consumption WHERE header_id = $1 AND detail_id = $2 AND reversed_date IS NULL
         `, [headerId, d.id]);
         // ถ้าการตัด layer นี้ถูกรวมเข้า Consignment Settlement (ตั้งหนี้ AP ให้ผู้ฝากขายแล้ว) ห้าม Void ทับ เพราะจะทำให้
         // ยอดขายที่ตั้งหนี้ไปแล้วไม่มีร่องรอยการตัดสต็อกรองรับอีกต่อไป (ดู imConsignmentSettlementController.js)
@@ -808,7 +872,11 @@ const reverseStockMovement = async (client, headerId) => {
         for (const c of consumptions.rows) {
             await client.query(`UPDATE im_stock_layer SET remaining_qty = remaining_qty + $1 WHERE id = $2`, [c.qty, c.layer_id]);
         }
-        await client.query(`DELETE FROM im_stock_layer_consumption WHERE header_id = $1 AND detail_id = $2`, [headerId, d.id]);
+        if (voidDate) {
+            await client.query(`UPDATE im_stock_layer_consumption SET reversed_date = $3 WHERE header_id = $1 AND detail_id = $2 AND reversed_date IS NULL`, [headerId, d.id, voidDate]);
+        } else {
+            await client.query(`DELETE FROM im_stock_layer_consumption WHERE header_id = $1 AND detail_id = $2`, [headerId, d.id]);
+        }
 
         await recomputeBalanceFromLayers(client, { itemId: d.item_id, warehouseId, locationId: d.location_id, lotNo: d.lot_no });
         if (isTransfer) {
@@ -851,6 +919,11 @@ const resolveCounterAccount = (sysDocType, setup) => {
                 throw new Error(`ยังไม่ได้ตั้งค่าบัญชีเจ้าหนี้ฝากขาย (consignment_payable_account_id) ใน im_gl_account_setup สำหรับประเภทเอกสารนี้`);
             }
             return { accountId: Number(setup.consignment_payable_account_id), label: 'รับฝากขาย (เจ้าหนี้ฝากขาย)' };
+        case '16': // คืนสินค้าฝากขาย — Dr เจ้าหนี้ฝากขาย / Cr สินค้า (ทิศทางจากเครื่องหมายของ qty) ไม่สร้างเอกสาร AP
+            if (!setup.consignment_payable_account_id) {
+                throw new Error(`ยังไม่ได้ตั้งค่าบัญชีเจ้าหนี้ฝากขาย (consignment_payable_account_id) ใน im_gl_account_setup สำหรับประเภทเอกสารนี้`);
+            }
+            return { accountId: Number(setup.consignment_payable_account_id), label: 'คืนสินค้าฝากขาย (เจ้าหนี้ฝากขาย)' };
         case '30': // DLN — ส่งสินค้า (ธรรมดา/พร้อมตั้งหนี้/รอตั้งหนี้): รับรู้เป็นต้นทุนขาย ใช้บัญชีเดียวกับ ISS
         case '31':
         case '32':
@@ -907,7 +980,7 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
                 debit_lc: amt > 0 ? round2(amt) : 0, credit_lc: amt < 0 ? round2(-amt) : 0, debit_fc: 0, credit_fc: 0,
             });
         }
-    } else if (sysDocType === '10' || sysDocType === '13') {
+    } else if (sysDocType === '10' || sysDocType === '13' || sysDocType === '16') {
         // GRN — รับสินค้า (ไม่มีเลขที่อ้างอิง) / '13' รับฝากขาย: Dr คลัง (Perpetual) หรือ Dr ซื้อสินค้า (Periodic) /
         // Cr พักรอใบกำกับ (GR/IR) หรือ Cr เจ้าหนี้ฝากขาย แล้วแต่ sys_doc_type (ดู resolveCounterAccount) ทั้งสองโหมด
         // Post ที่นี่เสมอ (ต่างจาก AJS/ISS/TRF ที่ถูกระงับใน Periodic) เพราะเป็นการรับของจริงที่ต้องขยับทันที
@@ -2154,6 +2227,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
         [header.doc_date]
     );
     if (periodOk.rows.length === 0) throw new Error(`งวดบัญชี/งวด IM ของวันที่ ${ymd(header.doc_date)} ยังไม่เปิด โพสต์ไม่ได้`);
+    await assertImNotClosed(client, ymd(header.doc_date)); // งวดที่ปิดงวดสต็อกแล้ว (2026-12-03)
 
     const detailsRes = await client.query(`SELECT * FROM im_transaction_detail WHERE header_id = $1 ORDER BY line_no`, [headerId]);
     const updatedDetails = [];
@@ -2214,6 +2288,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
                 countedQty, enteredUnitCost: d.unit_cost, docDate: header.doc_date, docCode: header.doc_code,
                 headerId, docNo, detailId: d.id, updatedBy, isFree: d.is_free,
                 outbound: sysDocType !== '80' && Number(d.counted_qty) < Number(d.system_qty) - 0.00005,
+                consignReceiptId: sysDocType === '16' ? header.ref_im_transaction_id : null,
             });
         // '15'/'35' (คืนสินค้าผู้ขาย/รับคืนจากลูกค้า) ที่อ้างอิงบรรทัดต้นฉบับ — ตรวจคงเหลือที่คืนได้ *หลัง* ทราบ
         // จำนวนจริงที่เคลื่อนไหว (varianceQty) เพื่อเลี่ยงคำนวณ balance-before ซ้ำ ยัง throw ก่อน COMMIT ได้ทันเวลา
@@ -2268,6 +2343,10 @@ const postDetailLines = async (client, headerId, header, docNo) => {
     // โหมดบัญชีสินค้าของแต่ละบรรทัด (สินค้า → หมวดสินค้า → คลัง → ค่าเริ่มต้น) — บันทึกไว้ที่บรรทัดเพื่อให้ Post AP/GL
     // ภายหลัง ('12') ปิดงวด และการตรวจย้อนหลังใช้โหมดเดียวกับตอนนี้ แม้ภายหลังจะเปลี่ยนโหมดที่ master
     await applyLineModes(client, sysDocType, header, updatedDetails);
+    // ใบรับฝากขาย: ชั้นต้นทุนที่สร้างจำใบรับนี้ไว้ (ส่งต่อให้ชั้นปลายทางเมื่อโอนคลัง)
+    if (sysDocType === '13') {
+        await client.query(`UPDATE im_stock_layer SET consign_receipt_id = $1 WHERE source_doc_id = $1 AND voided_date IS NULL`, [headerId]);
+    }
 
     // '12' (รับสินค้า รอตั้งหนี้): Post IM อย่างเดียว — อัปเดต subledger ตามปกติ แต่ไม่แตะ GL/AP เลย จนกว่าจะ Post
     // AP/GL แยกต่างหากทีหลัง (postApBillingForGrn) เมื่อได้ใบกำกับจริงจากผู้ขาย — สถานะจึงเป็น 'Received' ไม่ใช่ 'Posted'
@@ -3017,7 +3096,7 @@ const insertAndPostAdjustment = async (client, {
         throw new Error('กรุณาระบุคลังปลายทาง (to_warehouse_id) สำหรับเอกสารประเภทโอนสินค้า');
     }
     if (CP.isCashPurchase(resolvedSysDocType) && !vendorId) vendorId = await CP.defaultCashVendor(client, resolvedDocId);
-    if (['10', '11', '12', '13', '14', '15', '20', '25'].includes(resolvedSysDocType) && !vendorId) {
+    if (['10', '11', '12', '13', '14', '15', '16', '20', '25'].includes(resolvedSysDocType) && !vendorId) {
         throw new Error('กรุณาระบุผู้ขาย สำหรับเอกสารประเภทนี้');
     }
     if (resolvedSysDocType === '11' && !refNo) {
@@ -3053,6 +3132,16 @@ const insertAndPostAdjustment = async (client, {
         if (resolvedSysDocType === '35' && Number(refRow.customer_id) !== Number(customerId)) {
             throw new Error('ลูกค้าของเอกสารรับคืนสินค้าต้องตรงกับลูกค้าของเอกสารต้นฉบับ');
         }
+    }
+
+    // '16' (คืนสินค้าฝากขาย, 2026-12-03) — ต้องอ้างอิงใบรับฝากขาย ('13') ที่โพสต์แล้วของผู้ฝากขายรายเดียวกัน
+    if (resolvedSysDocType === '16') {
+        if (!refImTransactionId) throw new Error('กรุณาระบุใบรับฝากขายที่จะคืน');
+        const ref = (await client.query(`
+            SELECT t.vendor_id, t.status, d.sys_doc_type FROM im_transaction t
+              JOIN sa_module_document d ON d.id = t.doc_id WHERE t.id = $1`, [refImTransactionId])).rows[0];
+        if (!ref || ref.sys_doc_type !== '13' || ref.status !== 'Posted') throw new Error('เอกสารที่อ้างอิงต้องเป็นใบรับฝากขายที่โพสต์แล้ว');
+        if (Number(ref.vendor_id) !== Number(vendorId)) throw new Error('ผู้ฝากขายของใบคืนต้องตรงกับใบรับฝากขาย');
     }
 
     let vendorCode = null, vendorNameTh = null;
@@ -3186,6 +3275,7 @@ const insertAndPostAdjustment = async (client, {
             dim1_id: dim1Id, dim2_id: dim2Id, dim3_id: dim3Id, dim4_id: dim4Id, dim5_id: dim5Id,
             branch_id: branchId, created_by: createdBy, updated_by: createdBy,
             gl_doc_no: glDocNo || null, ref_mo_id: refMoId || null, price_includes_vat: priceIncludesVat === true,
+            ref_im_transaction_id: refImTransactionId || null,
         };
         await postDetailLines(client, newHeaderId, headerForPost, finalDocNo);
     }
@@ -3406,6 +3496,9 @@ const updateTransaction = async (req, res) => {
             if (!header.vendor_id) header.vendor_id = await CP.defaultCashVendor(client, existing.rows[0].doc_id);
             if (CP.taxKindOf(header) === 'FULL' && !header.ref_no) throw Object.assign(new Error('กรุณาระบุเลขที่ใบกำกับภาษีของผู้ขาย (ใบกำกับภาษีเต็มรูป)'), { status: 400 });
             CP.normalizeCashPurchaseLines(header, details);
+        }
+        if (existing.rows[0].sys_doc_type === '16') {
+            throw Object.assign(new Error('ใบคืนสินค้าฝากขายแก้ไขไม่ได้ — ถอย/ยกเลิกแล้วสร้างใหม่ที่หน้าตั้งหนี้สินค้าฝากขาย'), { status: 400 });
         }
         if (['10', '11', '12', '13', '14', '15', '20', '25'].includes(existing.rows[0].sys_doc_type) && !header.vendor_id) {
             throw new Error('กรุณาระบุผู้ขาย สำหรับเอกสารประเภทนี้');
@@ -3779,7 +3872,7 @@ const postBillingForDln = async (req, res) => {
 const IM_POSTED_STATUSES = ['Posted', 'Received', 'Delivered'];
 
 const imBlockInfoSql = (hasStockCount) => `
-    SELECT t.id, t.doc_no, t.status, t.gl_entry_id, t.linked_ap_transaction_id, t.linked_ar_transaction_id,
+    SELECT t.id, t.doc_no, t.status, t.gl_entry_id, t.doc_date::text AS doc_date_txt, t.linked_ap_transaction_id, t.linked_ar_transaction_id,
            (to_jsonb(t)->>'linked_ar_receipt_id')::int AS linked_ar_receipt_id,
            (to_jsonb(t)->>'linked_ap_payment_id')::int AS linked_ap_payment_id,
            d.sys_doc_type, p.gl_status, p.im_status, gp.gl_status AS gl_entry_period_status,
@@ -3789,7 +3882,7 @@ const imBlockInfoSql = (hasStockCount) => `
            (SELECT string_agg(DISTINCT r.doc_no, ', ') FROM im_transaction r
              WHERE r.ref_im_transaction_id = t.id AND r.status IN ('Posted', 'Received', 'Delivered')) AS returned_by,
            (SELECT string_agg(DISTINCT i.item_code, ', ') FROM im_stock_layer l JOIN im_item i ON i.id = l.item_id
-             WHERE l.source_doc_id = t.id AND l.source_doc_type <> 'OPBAL'
+             WHERE l.source_doc_id = t.id AND l.source_doc_type <> 'OPBAL' AND l.voided_date IS NULL
                AND l.remaining_qty <> l.received_qty) AS stock_used,
            (SELECT string_agg(DISTINCT i.item_code, ', ') FROM im_stock_layer_consumption c
               JOIN im_stock_layer l ON l.id = c.layer_id JOIN im_item i ON i.id = l.item_id
@@ -3821,6 +3914,7 @@ const IM_BLOCK_MESSAGES = {
     STOCK_COUNT:         'เอกสารนี้สร้างจากใบตรวจนับสต็อก กรุณาทำจากหน้าจอตรวจนับสต็อก',
     MO_CLOSED:           'ใบสั่งผลิตที่อ้างอิงปิดแล้ว',
     PERIOD_CLOSED:       'งวดบัญชีของเอกสารนี้ปิดแล้ว ถอยไม่ได้',
+    IM_CLOSED:           'งวดของเอกสารนี้โพสต์ปิดงวดสต็อกแล้ว — ถอยการปิดงวดสต็อกก่อน',
     RETURNED:            'มีเอกสารคืนสินค้าอ้างอิงเอกสารนี้อยู่',
     CONSIGNMENT_SETTLED: 'สินค้าฝากขายในเอกสารนี้ตั้งหนี้กับผู้ฝากขายแล้ว',
     STOCK_USED:          'สินค้าที่รับเข้าจากเอกสารนี้ถูกเบิกจ่ายไปแล้ว',
@@ -3884,7 +3978,8 @@ const computeImBlocks = async (db, id, opts = {}) => {
         const periodOpen = r.gl_status === 'OPEN' && r.im_status === 'OPEN'
             && (!r.gl_entry_period_status || r.gl_entry_period_status === 'OPEN')
             && (!apLive || apLive.periodOpen) && (!arLive || arLive.periodOpen) && (!rcLive || rcLive.periodOpen);
-        reverse = sourceBlock() || (!periodOpen ? { code: 'PERIOD_CLOSED' } : dependentBlock());
+        const imClosed = periodOpen ? await imClosedPeriodName(db, r.doc_date_txt) : null;
+        reverse = sourceBlock() || (!periodOpen ? { code: 'PERIOD_CLOSED' } : imClosed ? { code: 'IM_CLOSED', ref: imClosed } : dependentBlock());
     }
     const voidB = !posted ? { code: 'NOT_POSTED' } : (sourceBlock() || dependentBlock());
     const pack = (b) => b ? { code: b.code, ref: b.ref || null, message: imBlockMessage(b) } : null;
@@ -4011,6 +4106,7 @@ const voidImDocument = async (client, id, { reason, userId, userName, ignoreStoc
          WHERE $1::date BETWEEN period_start_date AND period_end_date
            AND gl_status = 'OPEN' AND im_status = 'OPEN' LIMIT 1`, [voidDate])).rows[0];
     if (!per) return { message: `ไม่พบงวดบัญชี (GL/IM) ที่เปิดอยู่ สำหรับวันที่ยกเลิก ${voidDate}`, code: 'PERIOD_CLOSED' };
+    { const n = await imClosedPeriodName(client, voidDate); if (n) return { message: imClosedMessage(n), code: 'IM_CLOSED', ref: n }; }
 
     // ใบตั้งหนี้ที่สร้างให้: ยกเลิกผ่าน AP/AR (รายการกลับวันที่ยกเลิก + ภาษี + ประวัติของเอกสารนั้น)
     const billArgs = { voidReason: `[ยกเลิก ${tx.doc_no}] ${reason}`, userId, userName, fromIm: true };
@@ -4031,7 +4127,7 @@ const voidImDocument = async (client, id, { reason, userId, userName, ignoreStoc
         if (r.error) return { message: r.error, code: r.code };
     }
 
-    await reverseStockMovement(client, tx.id);
+    await reverseStockMovement(client, tx.id, { voidDate });
 
     let reversingGlId = null;
     if (tx.gl_entry_id) {
@@ -4267,7 +4363,7 @@ module.exports = {
     fetchRows, fetchRow, fetchSystemQty, fetchReturnableDocs, fetchReturnableLines,
     createTransaction, createMoReceipt, updateTransaction, postTransaction, postBillingForGrn, postBillingForDln, voidTransaction, reverseToDraft, deleteTransaction,
     computeImBlocks, voidImDocument, removeSystemImDocument, reasonOf, userIdOf,
-    insertAndPostAdjustment, STOCK_BALANCE_KEY,
-    upsertStockBalance, recomputeBalanceFromLayers,
+    insertAndPostAdjustment, STOCK_BALANCE_KEY, insertImVtLine,
+    upsertStockBalance, recomputeBalanceFromLayers, resolveInventoryAccount,
     generateDocNo,
 };

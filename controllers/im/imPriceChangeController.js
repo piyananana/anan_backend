@@ -17,6 +17,8 @@ const { addDays } = require('../../utils/dateUtil');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { reasonOf, userIdOf, sendErr, blk } = require('../../utils/docAction');
 const DA = require('../../utils/docApproval');
+const { resolveFactor } = require('../../utils/uom');
+const { ymd } = require('../../utils/dateUtil');
 const KIND = 'IM_PRICE';
 
 const CHANGE_TYPES = ['REVISE', 'PROMOTION'];
@@ -120,6 +122,93 @@ const DETAIL_SELECT = `
     ORDER BY i.item_code, d.min_qty
 `;
 
+// ── IM ส่วน 4 (user-approved 2026-12-03): ต้นทุน/กำไร, ราคาเดิม ณ วันที่มีผล, ราคาเดิมเปลี่ยนไปแล้ว ──
+const num = (v) => (v == null ? null : Number(v));
+const r4 = (n) => Math.round(Number(n) * 10000) / 10000;
+
+// แถวราคา STANDARD ที่มีผล ณ วันที่ (ต่อ สินค้า × หน่วย × ขั้นต่ำ) — ราคาเดิมของใบเปลี่ยนราคา
+const currentSources = async (client, priceListId, itemIds, asOf) => {
+    if (!itemIds.length) return {};
+    const r = await client.query(`
+        SELECT DISTINCT ON (d.item_id, COALESCE(d.uom_id, i.base_uom_id), d.min_qty)
+               d.id, d.item_id, COALESCE(d.uom_id, i.base_uom_id) AS uom_id, d.min_qty, d.unit_price_fc
+          FROM im_price_list_detail d JOIN im_item i ON i.id = d.item_id
+         WHERE d.price_list_id = $1 AND d.price_type = 'STANDARD' AND d.item_id = ANY($2::int[])
+           AND (d.effective_from IS NULL OR d.effective_from <= $3::date)
+           AND (d.effective_to   IS NULL OR d.effective_to   >= $3::date)
+         ORDER BY d.item_id, COALESCE(d.uom_id, i.base_uom_id), d.min_qty, d.effective_from DESC NULLS LAST, d.id DESC`,
+        [priceListId, itemIds, asOf]);
+    return Object.fromEntries(r.rows.map(x => [`${x.item_id}|${x.uom_id}|${Number(x.min_qty)}`, x]));
+};
+const srcKey = (l) => `${l.item_id}|${l.uom_id}|${Number(l.min_qty || 0)}`;
+
+// ต้นทุนต่อหน่วยหลัก (สกุลเงินหลัก): มาตรฐาน = ต้นทุนมาตรฐาน, FIFO/Specific = ชั้นล่าสุด (ไม่มี = เฉลี่ยคงเหลือ), ถัวเฉลี่ย = เฉลี่ยคงเหลือ
+const itemCosts = async (client, itemIds) => {
+    if (!itemIds.length) return {};
+    const r = await client.query(`
+        SELECT i.id, i.costing_method, i.standard_cost, v.rate AS vat_rate,
+               (SELECT SUM(b.qty_on_hand * b.avg_unit_cost) / NULLIF(SUM(b.qty_on_hand), 0)
+                  FROM im_stock_balance b WHERE b.item_id = i.id AND b.qty_on_hand > 0) AS avg_cost,
+               (SELECT l.unit_cost FROM im_stock_layer l WHERE l.item_id = i.id AND (to_jsonb(l)->>'voided_date') IS NULL
+                 ORDER BY l.layer_date DESC, l.id DESC LIMIT 1) AS last_layer
+          FROM im_item i LEFT JOIN cd_vat_rate v ON v.vat_code = i.default_vat_type
+         WHERE i.id = ANY($1::int[])`, [itemIds]);
+    return Object.fromEntries(r.rows.map(x => {
+        const cost = x.costing_method === 'STANDARD' ? num(x.standard_cost)
+            : ['FIFO', 'SPECIFIC'].includes(x.costing_method) ? (num(x.last_layer) ?? num(x.avg_cost)) : num(x.avg_cost);
+        return [x.id, { cost, vatRate: Number(x.vat_rate) || 0 }];
+    }));
+};
+
+// เติม unit_cost_fc / margin_pct / below_cost (ต่อหน่วยของบรรทัด สกุลเงินของตารางราคา; ตารางราคารวม VAT ถอด VAT ก่อนเทียบ)
+// และ (ร่าง/รออนุมัติ) stale = ราคาเดิมไม่ใช่แถวที่ดึงไว้แล้ว (มีใบอื่นอนุมัติก่อน) พร้อมราคาเดิมปัจจุบัน
+const enrichLines = async (client, { priceListId, asOf, checkStale }, lines, priceField = 'new_unit_price_fc') => {
+    if (!lines.length) return lines;
+    const pl = (await client.query(`
+        SELECT pl.price_includes_vat, COALESCE(c.base_rate, 1) AS rate, COALESCE(c.base_currency_flag, true) AS is_base
+          FROM im_price_list pl LEFT JOIN cd_currency c ON c.id = pl.currency_id WHERE pl.id = $1`, [priceListId])).rows[0] || {};
+    const rate = pl.is_base ? 1 : (Number(pl.rate) || 1);
+    const ids = [...new Set(lines.map(l => Number(l.item_id)))];
+    const costs = await itemCosts(client, ids);
+    const cur = checkStale ? await currentSources(client, priceListId, ids, asOf) : {};
+    const factors = {};
+    for (const l of lines) {
+        const k = `${l.item_id}|${l.uom_id}`;
+        if (!(k in factors)) {
+            try { factors[k] = (await resolveFactor(client, l.item_id, l.uom_id)).factor; } catch { factors[k] = null; }
+        }
+        const c = costs[l.item_id] || {};
+        const f = factors[k];
+        l.unit_cost_fc = c.cost == null || f == null ? null : r4(c.cost * f / rate);
+        const price = Number(l[priceField]) || 0;
+        const net = pl.price_includes_vat && c.vatRate ? price / (1 + c.vatRate / 100) : price;
+        l.margin_pct = l.unit_cost_fc == null || net <= 0 ? null : Math.round((net - l.unit_cost_fc) / net * 1000) / 10;
+        l.below_cost = l.unit_cost_fc != null && price > 0 && net < l.unit_cost_fc;
+        l.vat_rate_in_price = pl.price_includes_vat ? (c.vatRate || 0) : 0; // หน้าจอคำนวณกำไรใหม่เมื่อแก้ราคา
+        if (checkStale) {
+            const s = cur[srcKey(l)];
+            l.current_source_detail_id = s?.id ?? null;
+            l.current_old_price_fc = s ? Number(s.unit_price_fc) : null;
+            l.stale = (s?.id ?? null) !== (l.source_detail_id ?? null)
+                || (s != null && l.old_unit_price_fc != null && Math.abs(Number(s.unit_price_fc) - Number(l.old_unit_price_fc)) > 0.00005);
+        }
+    }
+    return lines;
+};
+
+// ใบนี้: บรรทัดที่เลือกซึ่งราคาเดิมเปลี่ยนไปแล้ว — ห้ามส่ง/อนุมัติ ต้องถอยเป็นร่างแล้วดึงข้อมูลใหม่ (ข้อ 13)
+const assertNotStale = async (client, header) => {
+    const lines = (await client.query(`
+        SELECT d.*, i.item_code FROM im_price_change_detail d JOIN im_item i ON i.id = d.item_id
+         WHERE d.header_id = $1 AND d.is_selected = true`, [header.id])).rows;
+    await enrichLines(client, { priceListId: header.price_list_id, asOf: ymd(header.effective_from), checkStale: true }, lines);
+    const bad = lines.filter(l => l.stale);
+    if (bad.length) {
+        const codes = [...new Set(bad.map(l => l.item_code))];
+        throw DA.httpErr(409, `ราคาเดิมเปลี่ยนไปแล้วตั้งแต่ดึงข้อมูล (มีใบอื่นอนุมัติก่อน): ${codes.slice(0, 10).join(', ')}${codes.length > 10 ? ` +${codes.length - 10}` : ''} — ${header.status === 'Draft' ? 'ดึงข้อมูลใหม่' : 'ถอยเป็นร่างแล้วดึงข้อมูลใหม่'}ก่อน`);
+    }
+};
+
 // GET /im_price_change?status=&price_list_id=
 const fetchRows = async (req, res) => {
     const client = await req.dbPool.connect();
@@ -149,8 +238,10 @@ const fetchRow = async (req, res) => {
         const header = await client.query(`${HEADER_SELECT} WHERE h.id = $1`, [id]);
         if (header.rows.length === 0) return res.status(404).json({ message: 'ไม่พบธุรกรรมเปลี่ยนแปลงราคา' });
         const details = await client.query(DETAIL_SELECT, [id]);
+        const h = header.rows[0];
+        await enrichLines(client, { priceListId: h.price_list_id, asOf: ymd(h.effective_from), checkStale: ['Draft', 'Pending'].includes(h.status) }, details.rows);
         res.status(200).json({
-            ...header.rows[0], details: details.rows,
+            ...h, details: details.rows,
             approvals: await DA.loadApprovals(client, KIND, Number(id)),
             ...(await computeChangeBlocks(client, id)),
             reverse_history: await getReverseHistory(client, 'im_price_change_header', id),
@@ -169,13 +260,19 @@ const previewLines = async (req, res) => {
     try {
         await ensureImPriceChangeTable(client);
         const { price_list_id, category_ids, item_code_from, item_code_to } = req.query;
+        const asOf = req.query.as_of || ymd(new Date());
         if (!price_list_id) return res.status(400).json({ message: 'กรุณาระบุตารางราคาเป้าหมาย' });
 
         let itemFilter = 'WHERE i.is_active = true';
         const params = [price_list_id];
         if (category_ids) {
             const ids = String(category_ids).split(',').map((s) => parseInt(s, 10)).filter((n) => !isNaN(n));
-            if (ids.length > 0) { params.push(ids); itemFilter += ` AND i.category_id = ANY($${params.length}::int[])`; }
+            // รวมหมวดย่อย (แก้ 2026-12-03)
+            if (ids.length > 0) {
+                params.push(ids);
+                itemFilter += ` AND i.category_id IN (WITH RECURSIVE cx AS (SELECT id FROM im_item_category WHERE id = ANY($${params.length}::int[])
+                    UNION SELECT x.id FROM im_item_category x JOIN cx ON x.parent_id = cx.id) SELECT id FROM cx)`;
+            }
         }
         if (item_code_from) { params.push(item_code_from); itemFilter += ` AND i.item_code >= $${params.length}`; }
         if (item_code_to)   { params.push(item_code_to);   itemFilter += ` AND i.item_code <= $${params.length}`; }
@@ -188,13 +285,15 @@ const previewLines = async (req, res) => {
                    u.uom_code, u.uom_name_th, u.uom_name_en
             FROM im_item i
             LEFT JOIN im_item_category c ON c.id = i.category_id
+            -- ราคาเดิม ณ วันที่มีผลของใบ (แก้ 2026-12-03 — เดิมใช้ราคา ณ วันนี้)
             LEFT JOIN im_price_list_detail d ON d.item_id = i.id AND d.price_list_id = $1 AND d.price_type = 'STANDARD'
-                AND (d.effective_from IS NULL OR d.effective_from <= CURRENT_DATE)
-                AND (d.effective_to   IS NULL OR d.effective_to   >= CURRENT_DATE)
+                AND (d.effective_from IS NULL OR d.effective_from <= $${params.length + 1}::date)
+                AND (d.effective_to   IS NULL OR d.effective_to   >= $${params.length + 1}::date)
             LEFT JOIN im_uom u ON u.id = COALESCE(d.uom_id, i.base_uom_id)
             ${itemFilter}
             ORDER BY i.item_code, d.min_qty
-        `, params);
+        `, [...params, asOf]);
+        await enrichLines(client, { priceListId: price_list_id, asOf, checkStale: false }, result.rows, 'old_unit_price_fc');
         res.status(200).json(result.rows);
     } catch (error) {
         console.error('Error generating im_price_change preview lines:', error);
@@ -394,6 +493,7 @@ const submitChange = approvalAction('submitting', async (client, header, { menuI
     if (header.status !== 'Draft') throw DA.httpErr(400, 'ส่งขออนุมัติได้เฉพาะธุรกรรมที่เป็นสถานะ Draft เท่านั้น');
     const selectedRes = await client.query(`SELECT COUNT(*) AS c FROM im_price_change_detail WHERE header_id = $1 AND is_selected = true`, [header.id]);
     if (Number(selectedRes.rows[0].c) === 0) throw DA.httpErr(400, 'กรุณาเลือกรายการที่จะปรับราคาอย่างน้อย 1 รายการ');
+    await assertNotStale(client, header);
     const q = await DA.buildQueue(client, { kind: KIND, recordId: header.id, menuId, docCode: header.doc_code });
     await client.query(`
         UPDATE im_price_change_header SET status = 'Pending', approval_mode = $1, submitted_at = NOW(), submitted_by = $2,
@@ -551,7 +651,7 @@ const deleteChange = (req, res) => changeAction(req, res, 'delete_block', 'ก�
 // PROMOTION: insert แถว PROMOTION ใหม่คู่ขนาน ไม่แก้ไขแถว STANDARD เดิมเลย
 const applyApproval = async (client, header, userName) => {
     const detailsRes = await client.query(
-        `SELECT * FROM im_price_change_detail WHERE header_id = $1 AND is_selected = true`,
+        `SELECT d.*, i.item_code FROM im_price_change_detail d JOIN im_item i ON i.id = d.item_id WHERE d.header_id = $1 AND d.is_selected = true`,
         [header.id]
     );
     const targetPriceType = header.change_type === 'PROMOTION' ? 'PROMOTION' : 'STANDARD';
@@ -561,7 +661,7 @@ const applyApproval = async (client, header, userName) => {
             const srcRes = await client.query(`SELECT effective_from FROM im_price_list_detail WHERE id = $1`, [line.source_detail_id]);
             const srcFrom = srcRes.rows[0]?.effective_from || null;
             if (srcFrom && new Date(header.effective_from) <= new Date(srcFrom)) {
-                throw DA.httpErr(400, `สินค้ารหัส item_id=${line.item_id}: วันที่มีผลใหม่ต้องมากกว่าวันที่เริ่มราคาเดิม`);
+                throw DA.httpErr(400, `สินค้า ${line.item_code}: วันที่มีผลใหม่ต้องมากกว่าวันที่เริ่มราคาเดิม`);
             }
             // เก็บวันสิ้นสุดเดิมไว้คืนค่าเมื่อถอย/ยกเลิกใบนี้
             await client.query(`
@@ -579,7 +679,7 @@ const applyApproval = async (client, header, userName) => {
             excludeDetailId: null,
         });
         if (hasOverlap) {
-            throw DA.httpErr(409, `สินค้ารหัส item_id=${line.item_id}: ช่วงวันที่มีผลคาบเกี่ยวกับราคา ${targetPriceType === 'PROMOTION' ? 'โปรโมชั่น' : 'ปกติ'} ที่มีอยู่แล้ว`);
+            throw DA.httpErr(409, `สินค้า ${line.item_code}: ช่วงวันที่มีผลคาบเกี่ยวกับราคา${targetPriceType === 'PROMOTION' ? 'โปรโมชั่น' : 'ปกติ'}ที่มีอยู่แล้ว (เช่น ราคาที่ตั้งล่วงหน้าไว้)`);
         }
 
         await client.query(
@@ -602,6 +702,7 @@ const applyApproval = async (client, header, userName) => {
 // PUT /im_price_change/:id/approve { remarks } — Pending: อนุมัติลำดับของผู้ใช้นี้ ครบแล้วจึงเขียนราคาจริง (applyApproval)
 const approveChange = approvalAction('approving', async (client, header, { userId, userName, remarks }) => {
     if (header.status !== 'Pending') throw DA.httpErr(400, 'อนุมัติได้เฉพาะธุรกรรมที่เป็นสถานะ Pending เท่านั้น');
+    await assertNotStale(client, header);
     const done = await DA.approveStep(client, { kind: KIND, recordId: header.id, userId, mode: header.approval_mode, remarks });
     if (done) await applyApproval(client, header, userName);
 });

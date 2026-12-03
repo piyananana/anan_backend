@@ -1,6 +1,8 @@
 // controllers/im/imDlnBillingReportController.js
 const { netUnitPriceSql, ensureImPriceColumns } = require('../../utils/vatCalc');
 const { today } = require('../../utils/dateUtil');
+const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
+// ตัวกรองเพิ่ม (2026-12-02): customer_ids / warehouse_ids (หลายรายการ), branch_ids (สาขาของเอกสาร)
 // รายงานตรวจสอบ DLN รอ/ผ่านการโพสต์ AR-GL (sys_doc_type='32') — ต้นทุนขาย (COGS) Post ไปแล้วตั้งแต่ตอน Post IM
 // (สถานะ Delivered) เสมอ ต่างจาก GRN '12' ที่ยังไม่มี GL ใดๆ เลย — ช่องว่างที่รายงานนี้เฝ้าดูคือรายได้/ลูกหนี้ที่ยังไม่
 // รับรู้ (ต้นทุนตัดไปแล้วแต่รายได้ยังไม่ตั้ง ผิดหลัก matching ชั่วคราวจนกว่าจะ Post AR/GL) ไม่ใช่ variance ราคาแบบ GRN —
@@ -23,8 +25,11 @@ const getDlnBillingReport = async (req, res) => {
         const params = [asOf];
         const filters = [];
 
-        if (warehouse_id) { params.push(parseInt(warehouse_id)); filters.push(`t.warehouse_id = $${params.length}`); }
-        if (customer_id)  { params.push(parseInt(customer_id));  filters.push(`t.customer_id = $${params.length}`); }
+        const whs = ints(req.query.warehouse_ids ?? warehouse_id);
+        if (whs.length) { params.push(whs); filters.push(`t.warehouse_id = ANY($${params.length}::int[])`); }
+        filters.push(...imDocBranchFilter(req.query, params, 't'));
+        const parties = ints(req.query.customer_ids ?? customer_id);
+        if (parties.length) { params.push(parties); filters.push(`t.customer_id = ANY($${params.length}::int[])`); }
         if (date_from)    { params.push(date_from);              filters.push(`t.doc_date >= $${params.length}`); }
         if (date_to)      { params.push(date_to);                filters.push(`t.doc_date <= $${params.length}`); }
         if (status === 'Delivered' || status === 'Posted') {
