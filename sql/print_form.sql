@@ -57,3 +57,15 @@ CREATE TABLE IF NOT EXISTS im_print_log (
     printed_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_im_print_log_doc ON im_print_log (doc_module, record_id);
+
+-- IM ส่วนที่ 5 (2026-12-03): เหตุผลพิมพ์ซ้ำ + ฟอร์มเริ่มต้นต่อประเภทเอกสาร
+ALTER TABLE im_print_log ADD COLUMN IF NOT EXISTS reason TEXT;              -- เหตุผลพิมพ์ซ้ำ (บังคับเมื่อพิมพ์ครั้งที่ 2 ขึ้นไป)
+CREATE INDEX IF NOT EXISTS idx_im_print_log_form ON im_print_log (form_id);
+
+-- ฟอร์มเริ่มต้นของประเภทเอกสาร (sa_module_document.id) — 1 ฟอร์มต่อประเภทเอกสาร
+-- ไม่มีแถว = ใช้ฟอร์มที่ติ๊กเริ่มต้นของแหล่งข้อมูล (im_print_form.is_default) แล้วจึงฟอร์มแรก
+CREATE TABLE IF NOT EXISTS im_print_form_doc_default (
+    doc_id           INTEGER      PRIMARY KEY,
+    form_id          INTEGER      NOT NULL REFERENCES im_print_form(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_im_print_form_doc_default_form ON im_print_form_doc_default (form_id);

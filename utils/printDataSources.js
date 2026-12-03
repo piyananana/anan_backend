@@ -383,11 +383,64 @@ const loadCashSalePayments = async (db, imIds) => {
 // อัตรา VAT ที่พิมพ์หัวเอกสาร — อัตราสูงสุดของรายการที่มี VAT (ปกติทุกรายการอัตราเดียวกัน)
 const headerVatRate = (lines) => lines.reduce((m, l) => Math.max(m, l.vat_amount ? num(l.vat_rate) : 0), 0);
 
+// เงื่อนไขค้นหาเอกสารร่วม (ช่วงเลขที่/วันที่/keys) — p = พารามิเตอร์ SQL (เพิ่มต่อท้าย)
+const docCond = (p, alias, module, { docNoFrom, docNoTo, dateFrom, dateTo, keys }) => {
+  let c = '';
+  if (keys) {
+    p.push(keys.filter(k => k.startsWith(module + ':')).map(k => Number(k.split(':')[1])).filter(Boolean));
+    c += ` AND ${alias}.id = ANY($${p.length}::int[])`;
+  }
+  if (docNoFrom) { p.push(docNoFrom); c += ` AND ${alias}.doc_no >= $${p.length}`; }
+  if (docNoTo) { p.push(docNoTo); c += ` AND ${alias}.doc_no <= $${p.length}`; }
+  if (dateFrom) { p.push(dateFrom); c += ` AND ${alias}.doc_date >= $${p.length}::date`; }
+  if (dateTo) { p.push(dateTo); c += ` AND ${alias}.doc_date <= $${p.length}::date`; }
+  return c;
+};
+// limit = จำนวนแถวสูงสุด (controller ขอเกิน 1 แถวเพื่อรู้ว่าถูกตัด) — keys ระบุ = ไม่จำกัด
+const limitSql = (keys, limit) => (keys ? '' : ` LIMIT ${Number(limit) || 2001}`);
+// สกุลเงินว่าง = สกุลเงินหลัก; is_base_currency ให้หน้าจอแสดงรหัสเฉพาะสกุลเงินต่างประเทศ
+const withCurrency = async (db, rows) => {
+  const base = await loadBaseCurrency(db);
+  return rows.map(r => ({ ...r, currency_code: s(r.currency_code) || base, is_base_currency: (s(r.currency_code) || base) === base }));
+};
+
+// รายการเอกสารขาย (IM + AR) — imStatuses = สถานะ IM ที่พิมพ์ได้ (AR = Posted เสมอ)
+// ชื่อลูกค้าอังกฤษจาก ar_customer (ไม่มี = ชื่อไทย) ให้หน้าจอแสดงตามภาษาที่เลือก
+const salesListDocs = async (db, opts, imStatuses) => {
+  await ensureImPriceColumns(db);
+  const p = [opts.docIds, imStatuses];
+  const sql = `
+    SELECT * FROM (
+      SELECT 'IM:' || t.id AS key, 'IM' AS module, t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status,
+             t.customer_code, COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), t.customer_name_th) AS customer_name,
+             COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), NULLIF(c.customer_name_en, ''), t.customer_name_th) AS customer_name_en,
+             (SELECT COALESCE(SUM(ROUND(ABS(x.qty) * ${netUnitPriceSql('x.unit_price', 'x', 't')}, 2)
+                      + CASE WHEN COALESCE(x.vat_type, 'NOVAT') = 'NOVAT' THEN 0
+                             ELSE ROUND(ROUND(ABS(x.qty) * ${netUnitPriceSql('x.unit_price', 'x', 't')}, 2) * COALESCE(x.vat_rate, 0) / 100, 2) END), 0)
+                FROM im_transaction_detail x WHERE x.header_id = t.id)::float AS total_amount,
+             t.currency_code
+        FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+        LEFT JOIN ar_customer c ON c.id = t.customer_id
+       WHERE t.doc_id = ANY($1::int[]) AND t.status = ANY($2::text[]) ${docCond(p, 't', 'IM', opts)}
+      UNION ALL
+      SELECT 'AR:' || t.id, 'AR', t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')}, t.status,
+             t.customer_code, COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), t.customer_name_th),
+             COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), NULLIF(c.customer_name_en, ''), t.customer_name_th),
+             t.total_amount_fc::float, t.currency_code
+        FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+        LEFT JOIN ar_customer c ON c.id = t.customer_id
+       WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${docCond(p, 't', 'AR', opts)}
+    ) z ORDER BY z.doc_date, z.doc_no${limitSql(opts.keys, opts.limit)}`;
+  return withCurrency(db, (await db.query(sql, p)).rows);
+};
+
 // ── ใบส่งสินค้า/ใบกำกับภาษี: IM 30/31/32 + AR ใบแจ้งหนี้ 10 ───────────────────────
 const SALES_INVOICE = {
   key: 'SALES_INVOICE',
   name_th: 'ใบส่งสินค้า/ใบกำกับภาษี',
   name_en: 'Delivery Note / Tax Invoice',
+  party: 'customer',
+  menu: 'ImPrintSalesInvoiceScreen',
   // module = รหัสใน key, sys_module ตาม sa_module_document
   docTypes: [
     { module: 'IM', sys_module: '31', sys_doc_types: ['30', '31', '32', '33'] },
@@ -520,47 +573,8 @@ const SALES_INVOICE = {
     f('free_label_en', 'ของแถม (อังกฤษ)', 'Free item (EN)', 'line', 'text', 'L'),
   ],
 
-  // เอกสารที่พิมพ์ได้ (โพสต์แล้วเท่านั้น) — docIds = ประเภทเอกสารที่ผู้ใช้มีสิทธิ์และเลือกไว้
-  // keys = จำกัดเฉพาะเอกสารที่ระบุ (ใช้ตรวจก่อนพิมพ์)
-  listDocs: async (db, { docIds, docNoFrom, docNoTo, dateFrom, dateTo, keys }) => {
-    await ensureImPriceColumns(db);
-    const p = [docIds];
-    const cond = (alias, module) => {
-      let c = '';
-      if (keys) {
-        p.push(keys.filter(k => k.startsWith(module + ':')).map(k => Number(k.split(':')[1])).filter(Boolean));
-        c += ` AND ${alias}.id = ANY($${p.length}::int[])`;
-      }
-      if (docNoFrom) { p.push(docNoFrom); c += ` AND ${alias}.doc_no >= $${p.length}`; }
-      if (docNoTo) { p.push(docNoTo); c += ` AND ${alias}.doc_no <= $${p.length}`; }
-      if (dateFrom) { p.push(dateFrom); c += ` AND ${alias}.doc_date >= $${p.length}::date`; }
-      if (dateTo) { p.push(dateTo); c += ` AND ${alias}.doc_date <= $${p.length}::date`; }
-      return c;
-    };
-    const c1 = cond('t', 'IM');
-    const sql = `
-      SELECT * FROM (
-        SELECT 'IM:' || t.id AS key, 'IM' AS module, t.id, d.doc_code, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date,
-               t.customer_code, t.customer_name_th AS customer_name,
-               (SELECT COALESCE(SUM(ROUND(ABS(x.qty) * ${netUnitPriceSql('x.unit_price', 'x', 't')}, 2)
-                        + CASE WHEN COALESCE(x.vat_type, 'NOVAT') = 'NOVAT' THEN 0
-                               ELSE ROUND(ROUND(ABS(x.qty) * ${netUnitPriceSql('x.unit_price', 'x', 't')}, 2) * COALESCE(x.vat_rate, 0) / 100, 2) END), 0)
-                  FROM im_transaction_detail x WHERE x.header_id = t.id)::float AS total_amount,
-               t.currency_code
-          FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
-         WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${c1}
-        UNION ALL
-        SELECT 'AR:' || t.id, 'AR', t.id, d.doc_code, t.doc_no, ${ymdSql('t.doc_date')},
-               t.customer_code, t.customer_name_th, t.total_amount_fc::float, t.currency_code
-          FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
-         WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${cond('t', 'AR')}
-      ) z ORDER BY z.doc_date, z.doc_no${keys ? '' : ' LIMIT 2000'}`;
-    // currency_code ว่าง = สกุลเงินหลัก; is_base_currency ให้หน้าจอแสดงรหัสเฉพาะสกุลเงินต่างประเทศ
-    const base = await loadBaseCurrency(db);
-    return (await db.query(sql, p)).rows.map(r => ({
-      ...r, currency_code: s(r.currency_code) || base, is_base_currency: (s(r.currency_code) || base) === base,
-    }));
-  },
+  // เอกสารที่พิมพ์ได้: โพสต์แล้ว + '32' ส่งสินค้าแล้วรอตั้งหนี้ (Delivered) — ดู salesListDocs
+  listDocs: (db, opts) => salesListDocs(db, opts, ['Posted', 'Delivered']),
 
   // ข้อมูลพิมพ์ต่อเอกสาร: Map(key → { header, lines })
   loadDocs: async (db, keys) => {
@@ -871,6 +885,8 @@ const PAYMENT_VOUCHER = {
   key: 'PAYMENT_VOUCHER',
   name_th: 'ใบสำคัญจ่าย',
   name_en: 'Payment Voucher',
+  party: 'vendor',
+  menu: 'ImPrintPaymentVoucherScreen',
   docTypes: [{ module: 'IM', sys_module: '31', sys_doc_types: ['14'] }],
   fields: [
     ...COMPANY_FIELDS,
@@ -962,25 +978,18 @@ const PAYMENT_VOUCHER = {
     f('line_total', 'จำนวนเงินรวมภาษี', 'Amount incl. VAT', 'line', 'money', 'L'),
   ],
 
-  listDocs: async (db, { docIds, docNoFrom, docNoTo, dateFrom, dateTo, keys }) => {
-    const p = [docIds];
-    let c = '';
-    if (keys) { p.push(keys.filter(k => k.startsWith('IM:')).map(k => Number(k.split(':')[1])).filter(Boolean)); c += ` AND t.id = ANY($${p.length}::int[])`; }
-    if (docNoFrom) { p.push(docNoFrom); c += ` AND t.doc_no >= $${p.length}`; }
-    if (docNoTo) { p.push(docNoTo); c += ` AND t.doc_no <= $${p.length}`; }
-    if (dateFrom) { p.push(dateFrom); c += ` AND t.doc_date >= $${p.length}::date`; }
-    if (dateTo) { p.push(dateTo); c += ` AND t.doc_date <= $${p.length}::date`; }
-    const base = await loadBaseCurrency(db);
-    return (await db.query(`
-        SELECT 'IM:' || t.id AS key, 'IM' AS module, t.id, d.doc_code, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date,
+  listDocs: async (db, opts) => {
+    const p = [opts.docIds];
+    return withCurrency(db, (await db.query(`
+        SELECT 'IM:' || t.id AS key, 'IM' AS module, t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status,
                t.vendor_code AS customer_code, COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), t.vendor_name_th) AS customer_name,
+               COALESCE(NULLIF(to_jsonb(t)->>'bill_to_name', ''), NULLIF(v.vendor_name_en, ''), t.vendor_name_th) AS customer_name_en,
                COALESCE(b.total_amount_fc, 0)::float AS total_amount, t.currency_code
           FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
           LEFT JOIN ap_transaction b ON b.id = t.linked_ap_transaction_id
-         WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${c}
-         ORDER BY t.doc_date, t.doc_no${keys ? '' : ' LIMIT 2000'}`, p)).rows.map(r => ({
-      ...r, currency_code: s(r.currency_code) || base, is_base_currency: (s(r.currency_code) || base) === base,
-    }));
+          LEFT JOIN ap_vendor v ON v.id = t.vendor_id
+         WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${docCond(p, 't', 'IM', opts)}
+         ORDER BY t.doc_date, t.doc_no${limitSql(opts.keys, opts.limit)}`, p)).rows);
   },
 
   loadDocs: async (db, keys) => {
@@ -1098,6 +1107,13 @@ const PAYMENT_VOUCHER = {
   },
 };
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER };
+// แหล่งข้อมูลเอกสาร IM อื่น (ใบรับ / ใบคืน-ลดหนี้ผู้ขาย / ใบลดหนี้-เพิ่มหนี้ลูกค้า / ใบเบิก-โอน-ปรับยอด) — utils/printSourcesIm.js
+const IM_SOURCES = require('./printSourcesIm')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, calcLineAmounts, ensureImPriceColumns, thaiAddress, englishAmountText,
+  loadBranches, companyTaxFields, taxBranchTh, taxBranchEn, userDisplayName, loadCurrencies, loadBaseCurrency, currencyFields,
+  amountWords, totalsFields, headerVatRate, docCond, limitSql, withCurrency, salesListDocs, SALES_INVOICE,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };

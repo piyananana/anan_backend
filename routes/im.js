@@ -272,6 +272,7 @@ router.delete('/im_reset_master',     imResetController.resetMasterData);
 
 // imPrintFormController — แบบฟอร์มพิมพ์ (ออกแบบ + พิมพ์ + ประวัติการพิมพ์)
 router.get('/print_form_source',                 imPrintFormController.fetchSources);
+router.get('/print_form_source/for_doc',          imPrintFormController.fetchForDoc);
 router.get('/print_form_source/:key/doc_types',  imPrintFormController.fetchDocTypes);
 router.get('/print_form_source/:key/docs',       imPrintFormController.fetchDocs);
 router.post('/print_form_source/:key/data',      imPrintFormController.fetchPrintData);
