@@ -12,6 +12,8 @@ const poBulkCloseController = require('../controllers/po/poBulkCloseController')
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี GRN อ้างอิงแล้ว) receivable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
 router.get('/po_transaction/receivable_lines', poTransactionController.fetchReceivableLines);
 router.get('/po_transaction/closable_list',    poBulkCloseController.fetchClosableList);
+router.get('/po_transaction/close_log',        poBulkCloseController.fetchCloseLog);
+router.post('/po_transaction/bulk_close',      poBulkCloseController.bulkClose);
 router.get('/po_transaction/my_pending',       poTransactionController.fetchMyPending);
 router.get('/po_transaction',                  poTransactionController.fetchRows);
 router.get('/po_transaction/:id',              poTransactionController.fetchRow);

@@ -480,26 +480,65 @@ const fetchMyPending = async (req, res) => {
     }
 };
 
-// --- 4. Close (Approved/PartiallyReceived -> Closed — no more receiving expected, does not require 100% received) ---
+// --- 4. Close (Approved/PartiallyReceived/FullyReceived -> Closed — ไม่ต้องรับครบ) ---
+// ปรับ 2026-12-04 (project_po_redesign ข้อ 9-11):
+//   - ใบที่ยังค้างรับต้องใส่เหตุผล (ใบรับครบไม่ต้อง) — บันทึกใน sa_document_reverse_log (to_status 'Closed') ทุกครั้ง
+//   - ใบที่มีใบรับสินค้าร่าง/รออนุมัติอ้างอิงอยู่ ปิดไม่ได้ (ปิดแล้วใบรับร่างนั้นจะโพสต์ไม่ได้) — โพสต์หรือลบใบรับก่อน
+//   closePoInTx ใช้ร่วมกับการปิดหลายใบ (poBulkCloseController.bulkClose) — คืน { ok, code, message, ... }
+const draftGrDocsOf = async (client, id) => (await client.query(`
+    SELECT string_agg(DISTINCT imt.doc_no, ', ') AS docs
+      FROM im_transaction_detail imd
+      JOIN im_transaction imt ON imt.id = imd.header_id
+      JOIN po_transaction_detail pod ON pod.id = imd.ref_po_detail_id
+     WHERE pod.header_id = $1 AND imt.status NOT IN ('Posted', 'Received', 'Delivered', 'Void', 'Deleted')`, [id])).rows[0].docs;
+
+const outstandingOf = async (client, id) => (await client.query(`
+    SELECT COALESCE(SUM(GREATEST(pod.qty_ordered - ${poReceivedSql('pod')}, 0) * pod.conversion_factor), 0)::float8 AS base_qty,
+           COALESCE(SUM(ROUND(GREATEST(pod.qty_ordered - ${poReceivedSql('pod')}, 0) * ${netUnitPriceSql('pod.unit_price_fc', 'pod', 't')}, 2)), 0)::float8 AS value_fc
+      FROM po_transaction_detail pod JOIN po_transaction t ON t.id = pod.header_id
+     WHERE pod.header_id = $1`, [id])).rows[0];
+
+const closePoInTx = async (client, id, { reason, userName, userId }) => {
+    const t = (await client.query(`SELECT id, doc_no, status FROM po_transaction WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+    if (!t) return { ok: false, code: 'NOT_FOUND', message: 'ไม่พบใบสั่งซื้อ' };
+    const base = { id: t.id, doc_no: t.doc_no };
+    if (!['Approved', 'PartiallyReceived', 'FullyReceived'].includes(t.status)) {
+        return { ...base, ok: false, code: 'STATUS', message: `ปิดได้เฉพาะใบสั่งซื้อที่อนุมัติแล้ว/รับบางส่วน/รับครบ (สถานะปัจจุบัน ${t.status})` };
+    }
+    const drafts = await draftGrDocsOf(client, id);
+    if (drafts) {
+        return { ...base, ok: false, code: 'DRAFT_GR', ref: drafts, message: `มีใบรับสินค้าร่างอ้างอิงอยู่ (${drafts}) โพสต์หรือลบใบรับก่อนจึงปิดได้` };
+    }
+    const out = await outstandingOf(client, id);
+    const hasOutstanding = Number(out.base_qty) > 0.0000001;
+    const why = String(reason || '').trim();
+    if (hasOutstanding && !why) {
+        return { ...base, ok: false, code: 'REASON_REQUIRED', message: 'ใบสั่งซื้อยังค้างรับ ต้องระบุเหตุผลการปิด', outstanding_value_fc: out.value_fc };
+    }
+    await client.query(`UPDATE po_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
+    await logReverse(client, {
+        sysModule: '51', tableName: 'po_transaction', recordId: Number(id), docNo: t.doc_no,
+        fromStatus: t.status, toStatus: 'Closed', reason: why || (hasOutstanding ? '-' : 'รับครบ / Fully received'), userId,
+    });
+    return { ...base, ok: true, from_status: t.status, outstanding_value_fc: out.value_fc, reason: why || null };
+};
+
 const closeTransaction = async (req, res) => {
     const { id } = req.params;
-    const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
-        const existing = await client.query(`SELECT status FROM po_transaction WHERE id=$1 FOR UPDATE`, [id]);
-        if (existing.rows.length === 0) throw new Error('Not found');
-        if (!['Approved', 'PartiallyReceived', 'FullyReceived'].includes(existing.rows[0].status)) {
-            throw new Error('ปิดได้เฉพาะเอกสารสถานะ Approved, PartiallyReceived หรือ FullyReceived เท่านั้น');
+        const r = await closePoInTx(client, id, { reason: reasonOf(req), userName: req.headers.username || null, userId: userIdOf(req) });
+        if (!r.ok) {
+            await client.query('ROLLBACK');
+            return sendErr(res, r.code === 'NOT_FOUND' ? 404 : 400, r.message, { code: r.code, ref: r.ref });
         }
-        await client.query(`UPDATE po_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
         await client.query('COMMIT');
-        const full = await fetchRowById(req.dbPool, id);
-        res.status(200).json(full);
+        res.status(200).json(await fetchRowById(req.dbPool, id));
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error closing po_transaction:', error);
-        res.status(error.message === 'Not found' ? 404 : 500).json({ message: error.message || 'Internal server error' });
+        sendErr(res, 500, error.message || 'Internal server error');
     } finally { client.release(); }
 };
 
@@ -718,6 +757,6 @@ module.exports = {
     ensurePoTransactionTable,
     fetchRows, fetchRow, fetchRowById, fetchReceivableLines,
     createTransaction, updateTransaction, submitTransaction, approveTransaction, rejectTransaction, fetchMyPending,
-    closeTransaction, voidTransaction, deleteTransaction, reverseTransaction,
+    closeTransaction, closePoInTx, voidTransaction, deleteTransaction, reverseTransaction,
     validatePoReceivableQty, refreshPoStatus,
 };

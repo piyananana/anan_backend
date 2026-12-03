@@ -1,59 +1,99 @@
 // controllers/po/poPendingReceiptReportController.js — รายงานจัดซื้อสินค้าค้างรับ (บรรทัด PO ที่ยังรับสินค้าไม่ครบ)
-// อ่านอย่างเดียว — จำนวนคงเหลือที่ยังไม่รับ (qty_outstanding) คำนวณจาก qty_ordered ลบยอดที่รับจริงจาก im_transaction
-// ที่อ้างอิงกลับมา (ref_po_detail_id) สถานะ Posted/Received — มิเรอร์ refreshPoStatus/fetchReceivableLines ใน
-// poTransactionController.js ทุกประการ เฉพาะบรรทัดที่มี qty_outstanding > 0 เท่านั้นที่ถือว่า "ค้างรับ"
+// อ่านอย่างเดียว — ค้างรับ = จำนวนสั่ง − จำนวนที่รับแล้ว (ใบรับ Posted/Received ที่อ้างอิงบรรทัด ลงวันที่ไม่เกิน ณ วันที่)
+// เป็นหน่วยของบรรทัดใบสั่งซื้อ (สูตรเดียวกับ utils/imLineUom poReceivedSql แต่จำกัดวันที่)
+//
+// ปรับใหม่ 2026-12-04 (project_po_redesign ข้อ 7): มูลค่าค้างรับ (สกุลเงินเอกสาร + สกุลเงินหลักตามอัตราใบสั่งซื้อ),
+//   จำนวนวันเลยกำหนด ณ วันที่, ใบรับสินค้าร่างที่อ้างอิงบรรทัด, ตัวกรองผู้ขายมาตรฐาน AP (ช่วงรหัส/กลุ่ม/สกุลเงิน/สาขา),
+//   คลัง, สินค้า (ช่วงรหัส/หมวดรวมหมวดย่อย), เฉพาะเลยกำหนด
+// query: as_of, po_date_from/to, due_date_from/to, vendor_code_from/to, vendor_group_id, currency_codes, branch_ids,
+//        warehouse_ids, item_code_from/to, category_ids, overdue_only=1, vendor_ids, item_ids (เดิมยังใช้ได้)
 'use strict';
 
+const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
-const { poReceivedSql } = require('../../utils/imLineUom');
+const { apReportFilters } = require('../../utils/apReportFilter');
+const { imItemFilters, ints } = require('../../utils/imReportFilter');
+const { BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
+
+const receivedAsOfSql = (pod, dateParam) => `COALESCE((
+    SELECT SUM(CASE WHEN imd.uom_qty IS NOT NULL AND imd.uom_id IS NOT DISTINCT FROM ${pod}.uom_id THEN ABS(imd.uom_qty)
+                    ELSE ABS(imd.qty) / NULLIF(${pod}.conversion_factor, 0) END)
+      FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
+     WHERE imd.ref_po_detail_id = ${pod}.id AND imt.status IN ('Posted', 'Received') AND imt.doc_date <= ${dateParam}::date
+), 0)`;
 
 const fetchReport = async (req, res) => {
-    const { po_date_from, po_date_to, due_date_from, due_date_to, vendor_ids, item_ids, sort_due_date } = req.query;
-    const vendorIdList = (vendor_ids || '').split(',').map(s => parseInt(s, 10)).filter(n => !isNaN(n));
-    const itemIdList = (item_ids || '').split(',').map(s => parseInt(s, 10)).filter(n => !isNaN(n));
-    const sortAsc = sort_due_date !== 'desc';
+    const q = req.query;
+    const asOf = q.as_of || today();
 
     await ensurePoPriceColumns(req.dbPool);
     const client = await req.dbPool.connect();
     try {
+        const params = [asOf];
+        const where = [
+            `po.status IN ('Approved','PartiallyReceived','FullyReceived')`,
+            `po.doc_date <= $1::date`,
+        ];
+        const dateCond = (val, sql) => { if (val) { params.push(val); where.push(sql.replace('?', `$${params.length}`)); } };
+        dateCond(q.po_date_from, `po.doc_date >= ?::date`);
+        dateCond(q.po_date_to, `po.doc_date <= ?::date`);
+        dateCond(q.due_date_from, `po.due_date >= ?::date`);
+        dateCond(q.due_date_to, `po.due_date <= ?::date`);
+        const vids = ints(q.vendor_ids);
+        if (vids.length) { params.push(vids); where.push(`po.vendor_id = ANY($${params.length}::int[])`); }
+        where.push(...apReportFilters(q, params, { t: 'po', v: 'v', code: 'po.vendor_code', currency: 'po.currency_code', branch: 'po.branch_id' }));
+        const wh = ints(q.warehouse_ids);
+        if (wh.length) { params.push(wh); where.push(`po.warehouse_id = ANY($${params.length}::int[])`); }
+        where.push(...imItemFilters(q, params, 'ii'));
+        if (q.overdue_only === '1' || q.overdue_only === 'true') where.push(`po.due_date < $1::date`);
+
         const result = await client.query(`
             SELECT
-                po.id AS po_id, po.doc_no AS po_doc_no, po.doc_date AS po_doc_date, po.due_date,
-                po.exchange_rate,
-                pod.id AS po_detail_id, pod.item_id, pod.item_code, pod.item_name,
+                po.id AS po_id, po.doc_no AS po_doc_no, po.doc_date AS po_doc_date, po.due_date, po.status AS po_status,
+                COALESCE(po.currency_code, ${BASE_CURRENCY_CODE_SQL}) AS currency_code, po.exchange_rate,
+                po.branch_id, br.branch_code,
+                pod.id AS po_detail_id, pod.line_no, pod.item_id, pod.item_code, pod.item_name,
+                ii.item_name_en,
                 pod.qty_ordered, ${netUnitPriceSql('pod.unit_price_fc', 'pod', 'po')} AS unit_price_fc,
-                -- จำนวนตามหน่วยของบรรทัดใบสั่งซื้อ (สั่ง/รับแล้ว/ค้างรับ) + ชื่อหน่วย
-                ${poReceivedSql('pod')} AS qty_received,
+                ${receivedAsOfSql('pod', '$1')} AS qty_received,
                 uu.uom_code, uu.uom_name_th, uu.uom_name_en,
-                v.vendor_code, v.vendor_name_th, v.vendor_name_en,
-                w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en
+                po.vendor_id, COALESCE(v.vendor_code, po.vendor_code) AS vendor_code,
+                COALESCE(v.vendor_name_th, po.vendor_name_th) AS vendor_name_th, v.vendor_name_en,
+                po.warehouse_id, w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
+                CASE WHEN po.due_date IS NOT NULL AND po.due_date < $1::date THEN ($1::date - po.due_date) ELSE 0 END AS overdue_days,
+                (SELECT string_agg(DISTINCT imt.doc_no, ', ')
+                   FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
+                  WHERE imd.ref_po_detail_id = pod.id
+                    AND imt.status NOT IN ('Posted', 'Received', 'Delivered', 'Void', 'Deleted')) AS draft_gr_docs
             FROM po_transaction_detail pod
             JOIN po_transaction po ON po.id = pod.header_id
             LEFT JOIN im_item ii ON ii.id = pod.item_id
             LEFT JOIN im_uom uu ON uu.id = COALESCE(pod.uom_id, ii.base_uom_id)
             LEFT JOIN ap_vendor v  ON v.id = po.vendor_id
             LEFT JOIN im_warehouse w ON w.id = po.warehouse_id
-            WHERE po.status IN ('Approved','PartiallyReceived','FullyReceived')
-              AND ($1::date IS NULL OR po.doc_date >= $1::date)
-              AND ($2::date IS NULL OR po.doc_date <= $2::date)
-              AND ($3::date IS NULL OR po.due_date >= $3::date)
-              AND ($4::date IS NULL OR po.due_date <= $4::date)
-              AND ($5::int[] IS NULL OR po.vendor_id = ANY($5::int[]))
-              AND ($6::int[] IS NULL OR pod.item_id = ANY($6::int[]))
-        `, [
-            po_date_from || null, po_date_to || null, due_date_from || null, due_date_to || null,
-            vendorIdList.length > 0 ? vendorIdList : null, itemIdList.length > 0 ? itemIdList : null,
-        ]);
+            LEFT JOIN cd_branch br ON br.id = po.branch_id
+            WHERE ${where.join(' AND ')}
+        `, params);
 
-        const rows = result.rows
-            .map(r => ({ ...r, qty_outstanding: (Number(r.qty_ordered) || 0) - (Number(r.qty_received) || 0) }))
-            .filter(r => r.qty_outstanding > 0.0001);
-
+        const rows = [];
+        for (const r of result.rows) {
+            const out = (Number(r.qty_ordered) || 0) - (Number(r.qty_received) || 0);
+            if (out <= 0.0000001) continue;
+            const price = Number(r.unit_price_fc) || 0;
+            const fc = Math.round(out * price * 100) / 100;
+            rows.push({
+                ...r,
+                qty_outstanding: out,
+                outstanding_value_fc: fc,
+                outstanding_value_lc: Math.round(fc * (Number(r.exchange_rate) || 1) * 100) / 100,
+            });
+        }
+        const sortAsc = q.sort_due_date !== 'desc';
         rows.sort((a, b) => {
             const da = a.due_date ? new Date(a.due_date).getTime() : Infinity;
             const db = b.due_date ? new Date(b.due_date).getTime() : Infinity;
             if (da !== db) return sortAsc ? da - db : db - da;
-            return (a.po_doc_no || '').localeCompare(b.po_doc_no || '');
+            return (a.po_doc_no || '').localeCompare(b.po_doc_no || '') || a.line_no - b.line_no;
         });
 
         res.status(200).json(rows);
