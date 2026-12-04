@@ -6,6 +6,7 @@
 //   ช่องทางรับ/จ่ายเงินรวม = total − wht (20: เราหักไว้นำส่งแทนผู้รับ, 10: ผู้จ่ายหักเราไว้ = ภาษีถูกหัก ณ ที่จ่าย)
 // - คู่ค้า: เลือกจากผู้ขาย AP (10: ลูกค้า AR) แล้วระบบดึงชื่อ/เลขผู้เสียภาษี/สาขา/ประเภท/ที่อยู่จากข้อมูลหลักเสมอ
 //   (แก้ไขไม่ได้) หรือไม่เลือกแล้วพิมพ์เอง — เก็บเป็น snapshot ที่หัวเอกสาร (counterparty_name + party_*)
+const { ensureVtSchema, zeroRateCodes } = require('../../utils/vtSchema');
 const { calcLineAmounts } = require('../../utils/vatCalc');
 const { thaiAddress } = require('../../utils/thaiText');
 
@@ -209,8 +210,13 @@ const assertVoucherLinesPostable = (details) => {
 const insertCmVt = async (client, id, sys) => {
     if (!TAX_LINE_TYPES.includes(sys)) return;
     const h = (await client.query(`SELECT * FROM cm_transaction WHERE id = $1`, [id])).rows[0];
+    // ภาษีขาย (10): บรรทัดอัตรา 0% / ยกเว้นภาษีบันทึกด้วย (ภาษี 0) — ภ.พ.30 ต้องแยกยอดขายสองกลุ่มนี้ (2026-12-04)
+    await ensureVtSchema(client);
+    await client.query(`DELETE FROM vt_transaction WHERE module_code = 'CM' AND source_header_id = $1 AND created_by = 'system' AND vat_amount_lc = 0`, [id]); // กันซ้ำกับการย้อนสร้างครั้งแรก
+    const zeroCodes = sys === '10' ? await zeroRateCodes(client) : new Set();
     const lines = (await client.query(
-        `SELECT * FROM cm_transaction_detail WHERE header_id = $1 AND COALESCE(vat_amount_fc, 0) <> 0 ORDER BY line_no`, [id])).rows;
+        `SELECT * FROM cm_transaction_detail WHERE header_id = $1 ORDER BY line_no`, [id])).rows
+        .filter((d) => Number(d.vat_amount_fc || 0) !== 0 || (zeroCodes.has(d.vat_type) && Number(d.amount_lc || 0) !== 0));
     const createdBy = h.updated_by || h.created_by || null; // vt_transaction.created_by = ชื่อผู้ใช้
     const isInput = sys !== '10';
     const perLine = sys === '40'; // ผู้ขาย/ใบกำกับต่อบรรทัด
@@ -219,8 +225,8 @@ const insertCmVt = async (client, id, sys) => {
             INSERT INTO vt_transaction
             (module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, doc_date, vat_rate,
              base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc, currency_id, exchange_rate,
-             vendor_id, customer_id, entity_name, entity_tax_id, entity_branch_code, created_by, tax_invoice_no, tax_invoice_date)
-            VALUES ('CM',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, [
+             vendor_id, customer_id, entity_name, entity_tax_id, entity_branch_code, created_by, tax_invoice_no, tax_invoice_date, vat_code)
+            VALUES ('CM',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, [
             isInput ? 'INPUT_VAT' : 'OUTPUT_VAT', h.doc_id, id, d.id, h.doc_no, h.doc_date, d.vat_rate || 0,
             d.amount_lc, d.vat_amount_lc, d.amount_fc, d.vat_amount_fc, h.currency_id || null, h.exchange_rate || 1,
             perLine ? null : h.party_source === 'AP' ? h.party_id : null, perLine ? null : h.party_source === 'AR' ? h.party_id : null,
@@ -229,6 +235,7 @@ const insertCmVt = async (client, id, sys) => {
             (perLine ? d.seller_branch_code : h.party_branch_code) || '00000', createdBy,
             perLine ? d.tax_invoice_no : isInput ? h.tax_invoice_no : null,
             perLine ? (d.tax_invoice_no ? d.tax_invoice_date || h.doc_date : null) : isInput && h.tax_invoice_no ? h.tax_invoice_date : null,
+            d.vat_type || null,
         ]);
     }
 };
@@ -237,6 +244,7 @@ const deleteCmVt = (client, id) => client.query(`DELETE FROM vt_transaction WHER
 
 // ยกเลิก: เดือนเดียวกับเอกสาร = ไม่นับรายการเดิม, ข้ามเดือน = ลงรายการกลับในเดือนที่ยกเลิก (มิเรอร์ AP)
 const voidCmVt = async (client, id, docDate, voidDate, userName) => {
+    await ensureVtSchema(client);
     const ym = (d) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : String(d).slice(0, 7));
     if (ym(docDate) === String(voidDate).slice(0, 7)) {
         await client.query(`UPDATE vt_transaction SET is_voided = TRUE WHERE module_code = 'CM' AND source_header_id = $1`, [id]);
@@ -247,12 +255,12 @@ const voidCmVt = async (client, id, docDate, voidDate, userName) => {
         (module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, doc_date,
          tax_invoice_no, tax_invoice_date, vat_rate,
          base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc, currency_id, exchange_rate,
-         customer_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by)
+         customer_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by, vat_code)
         SELECT module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, $2::date,
                COALESCE(tax_invoice_no, doc_no), COALESCE(tax_invoice_date, doc_date), vat_rate,
                -base_amount_lc, -vat_amount_lc, -base_amount_fc, -vat_amount_fc, currency_id, exchange_rate,
                customer_id, vendor_id, entity_name, entity_tax_id, entity_branch_code,
-               $3
+               $3, vat_code
           FROM vt_transaction WHERE module_code = 'CM' AND source_header_id = $1 AND is_voided = FALSE`,
         [id, voidDate, userName]);
 };

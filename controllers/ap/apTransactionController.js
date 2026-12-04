@@ -1,5 +1,6 @@
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
+const { ensureVtSchema } = require('../../utils/vtSchema');
 const { branchCodeSql } = require('../../utils/taxBranch');
 const { today: todayYmd } = require('../../utils/dateUtil');
 const { resolveApAccountId, postedApAccountId, postedApAccountSql } = require('../../utils/apAccount');
@@ -2012,16 +2013,17 @@ const voidApDocument = async (client, id, { voidReason, userId, userName, fromIm
             await client.query(
                 `UPDATE vt_transaction SET is_voided=TRUE WHERE module_code='AP' AND source_header_id=$1`, [id]);
         } else {
+            await ensureVtSchema(client);
             await client.query(`
                 INSERT INTO vt_transaction
                 (module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, doc_date,
                  tax_invoice_no, tax_invoice_date, vat_rate,
                  base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc, currency_id, exchange_rate,
-                 customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by)
+                 customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by, vat_code)
                 SELECT module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, $2::date,
                        COALESCE(tax_invoice_no, doc_no), COALESCE(tax_invoice_date, doc_date), vat_rate,
                        -base_amount_lc, -vat_amount_lc, -base_amount_fc, -vat_amount_fc, currency_id, exchange_rate,
-                       customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, $3
+                       customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, $3, vat_code
                   FROM vt_transaction
                  WHERE module_code='AP' AND source_header_id=$1 AND is_voided = FALSE`,
                 [id, voidDate, userName]);

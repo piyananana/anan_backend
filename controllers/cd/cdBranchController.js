@@ -2,6 +2,7 @@
 // อย่าลืม แก้ไข module.exports ในไฟล์นี้เพื่อให้สามารถเข้าถึงฟังก์ชันได้
 
 const xlsx = require('xlsx'); // Import xlsx
+const { ensureVtSchema } = require('../../utils/vtSchema');
 
 // GET all rows with lock info
 const fetchRows = async (req, res) => {
@@ -14,6 +15,33 @@ const fetchRows = async (req, res) => {
     }
 };
 
+// สถานประกอบการตาม ภ.พ.20 (user 2026-12-04, project_vt_redesign) — tax_branch_no 5 หลัก (00000 = สำนักงานใหญ่) หรือ
+// vat_branch_id = รายงานภาษีของสาขานี้ไปรวมที่สาขาอื่น (สาขาที่ไม่ได้จดเป็นสถานประกอบการ เช่น คลัง) — ใช้อย่างใดอย่างหนึ่ง
+const checkTaxBranch = async (req, id) => {
+    const c = await req.dbPool.connect();
+    try { await ensureVtSchema(c); } finally { c.release(); }
+    const no = String(req.body.tax_branch_no ?? '').trim();
+    const taxNo = no === '' ? null : no.padStart(5, '0');
+    if (taxNo && !/^[0-9]{5}$/.test(taxNo)) throw Object.assign(new Error('เลขที่สาขาตาม ภ.พ.20 ต้องเป็นตัวเลข 5 หลัก'), { status: 400 });
+    let under = taxNo ? null : (Number(req.body.vat_branch_id) || null);
+    if (id && under === Number(id)) under = null;
+    if (under) {
+        const t = (await req.dbPool.query(`SELECT tax_branch_no FROM cd_branch WHERE id = $1`, [under])).rows[0];
+        if (!t || !t.tax_branch_no) throw Object.assign(new Error('สาขาที่ให้ภาษีไปรวมต้องมีเลขที่สาขาตาม ภ.พ.20'), { status: 400 });
+    }
+    if (taxNo) {
+        const dup = (await req.dbPool.query(`SELECT branch_code FROM cd_branch WHERE tax_branch_no = $1 AND id <> $2`, [taxNo, Number(id) || 0])).rows[0];
+        if (dup) throw Object.assign(new Error(`เลขที่สาขา ${taxNo} ใช้กับสาขา ${dup.branch_code} แล้ว`), { status: 400 });
+    }
+    return { taxNo, under };
+};
+const hasTaxFields = (req) => req.body.tax_branch_no !== undefined || req.body.vat_branch_id !== undefined;
+const saveTaxBranch = async (req, row, checked) => {
+    if (!checked) return row;
+    return (await req.dbPool.query(`UPDATE cd_branch SET tax_branch_no = $1, vat_branch_id = $2 WHERE id = $3 RETURNING *`,
+        [checked.taxNo, checked.under, row.id])).rows[0];
+};
+
 // POST new row
 const addRow = async (req, res) => {
     const { branch_code, branch_name_thai, branch_name_eng, is_active, address_no, address_building_village,
@@ -22,6 +50,7 @@ const addRow = async (req, res) => {
      } = req.body;
     const userId = req.headers.userid;
     try {
+        const checked = hasTaxFields(req) ? await checkTaxBranch(req, null) : null;
         const result = await req.dbPool.query(
             `INSERT INTO cd_branch (branch_code, branch_name_thai, branch_name_eng, is_active, address_no, address_building_village, 
                 address_soi, address_road, address_sub_district, address_district, address_province, address_country, 
@@ -33,8 +62,9 @@ const addRow = async (req, res) => {
         );
         const newRow = result.rows[0];
 
-        res.status(201).json(newRow);
+        res.status(201).json(await saveTaxBranch(req, newRow, checked));
     } catch (err) {
+        if (err.status) return res.status(err.status).json({ message: err.message, error: err.message });
         console.error('Error creating:', err);
         res.status(500).json({ error: 'Internal server error' });
     }
@@ -50,6 +80,8 @@ const updateRow = async (req, res) => {
     const userId = req.headers.userid;
 
     try {
+
+        const checked = hasTaxFields(req) ? await checkTaxBranch(req, id) : null;
         const result = await req.dbPool.query(
             `UPDATE cd_branch SET
                 branch_code = $1,
@@ -80,8 +112,9 @@ const updateRow = async (req, res) => {
             return res.status(404).json({ message: 'Not found.' });
         }
 
-        res.json(result.rows[0]);
+        res.json(await saveTaxBranch(req, result.rows[0], checked));
     } catch (err) {
+        if (err.status) return res.status(err.status).json({ message: err.message, error: err.message });
         console.error('Error updating:', err);
         res.status(500).json({ error: 'Internal server error' });
     }

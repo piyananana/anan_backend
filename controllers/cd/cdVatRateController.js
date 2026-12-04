@@ -1,4 +1,5 @@
 // controllers/cd/cdVatRateController.js
+const { ensureVtSchema } = require('../../utils/vtSchema');
 
 // GET all rows
 const fetchRows = async (req, res) => {
@@ -61,6 +62,15 @@ const fetchVatCodes = async (req, res) => {
     }
 };
 
+// "ยกเว้นภาษี" (อัตรา 0 ที่ไม่ใช่ 0%) — รายงานภาษีขาย/ภ.พ.30 แยกยอดขายยกเว้นจากยอดขาย 0% (2026-12-04, utils/vtSchema.js)
+const saveExempt = async (req, row) => {
+    if (req.body.is_exempt === undefined) return row;
+    const c = await req.dbPool.connect();
+    try { await ensureVtSchema(c); } finally { c.release(); }
+    const exempt = req.body.is_exempt === true && Number(row.rate) === 0;
+    return (await req.dbPool.query(`UPDATE cd_vat_rate SET is_exempt = $1 WHERE id = $2 RETURNING *`, [exempt, row.id])).rows[0];
+};
+
 // POST new row
 const addRow = async (req, res) => {
     const { vat_code, vat_name_th, vat_name_en, rate, effective_date, end_date, is_active, remark, gl_account_id } = req.body;
@@ -84,7 +94,7 @@ const addRow = async (req, res) => {
                 userName,
             ]
         );
-        res.status(201).json(result.rows[0]);
+        res.status(201).json(await saveExempt(req, result.rows[0]));
     } catch (error) {
         console.error('Error creating vat rate:', error);
         if (error.code === '23505') {
@@ -132,7 +142,7 @@ const updateRow = async (req, res) => {
         if (result.rows.length === 0) {
             return res.status(404).json({ message: 'Not found.' });
         }
-        res.status(200).json(result.rows[0]);
+        res.status(200).json(await saveExempt(req, result.rows[0]));
     } catch (error) {
         console.error('Error updating vat rate:', error);
         if (error.code === '23505') {

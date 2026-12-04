@@ -4,6 +4,7 @@ const { syncPartyBankItems, voidBankItems, deleteBankItems, bankItemsClearedSql,
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { branchCodeSql } = require('../../utils/taxBranch');
+const { ensureVtSchema, zeroRateCodes } = require('../../utils/vtSchema');
 const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons } = require('../../utils/docSalesperson');
 const { AR_CHECK_TYPES, ensureCreditSchema, arDocAmount, assertCreditForPost, loadCreditApprovals } = require('../../utils/creditCheck');
 const { resolveArAccountId, postedArAccountId, postedArAccountSql } = require('../../utils/arAccount');
@@ -179,9 +180,14 @@ const buildInvAdvanceGl = async (client, invAdvances, { customerId, currencyCode
 // --- Helper: Insert VAT records (เฉพาะรายการที่ไม่ใช่ VAT รอตัดบัญชี) ---
 const insertVtRecords = async (client, headerId, header, details, sysDocType) => {
     // is_deferred_vat = true → ข้าม เพราะจะบันทึกตอนรับชำระแทน
+    // บรรทัดอัตรา 0% / ยกเว้นภาษี (ภาษี 0) บันทึกด้วย — แบบ ภ.พ.30 ต้องแยกยอดขายสองกลุ่มนี้ (user 2026-12-04, project_vt_redesign)
+    await ensureVtSchema(client);
+    // ย้อนสร้างครั้งแรก (vtSchema) อาจสร้างบรรทัดอัตรา 0 ของเอกสารที่กำลังโพสต์นี้ไปแล้ว — ลบก่อนบันทึกใหม่ กันซ้ำ
+    await client.query(`DELETE FROM vt_transaction WHERE module_code = 'AR' AND source_header_id = $1 AND created_by = 'system' AND vat_amount_lc = 0`, [headerId]);
+    const zeroCodes = await zeroRateCodes(client);
     const vatDetails = details.filter(d =>
         d.vat_type && d.vat_type !== 'NOVAT' &&
-        Number(d.vat_amount_fc) !== 0 &&
+        (Number(d.vat_amount_fc) !== 0 || (zeroCodes.has(d.vat_type) && Number(d.subtotal_lc || 0) !== 0)) &&
         !d.is_deferred_vat
     );
     // Credit Note (sys_doc_type='50','55') → VAT เป็นลบ (ลดยอดภาษีขาย)
@@ -195,18 +201,18 @@ const insertVtRecords = async (client, headerId, header, details, sysDocType) =>
              base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc,
              currency_id, exchange_rate,
              customer_id, entity_name, entity_tax_id, entity_branch_code,
-             created_by)
+             created_by, vat_code)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                    COALESCE($17, (SELECT tax_id FROM ar_customer WHERE id = $15)), ${branchCodeSql('ar_customer', '$15')},$18)
+                    COALESCE($17, (SELECT tax_id FROM ar_customer WHERE id = $15)), ${branchCodeSql('ar_customer', '$15')},$18,$19)
         `, [
             'AR', 'OUTPUT_VAT', header.doc_id, headerId, d.id || null,
-            header.doc_no, header.doc_date, d.vat_rate ?? 7,
+            header.doc_no, header.doc_date, zeroCodes.has(d.vat_type) ? 0 : (d.vat_rate ?? 7),
             (d.subtotal_lc || 0) * vatSign, (d.vat_amount_lc || 0) * vatSign,
             (d.subtotal_fc || 0) * vatSign, (d.vat_amount_fc || 0) * vatSign,
             header.currency_id || null, header.exchange_rate || 1,
             header.customer_id, header.customer_name_th || '',
             header.customer_tax_id || null,
-            header.created_by || null
+            header.created_by || null, d.vat_type || null,
         ]);
     }
 };
@@ -1706,16 +1712,17 @@ const voidArDocument = async (client, id, { voidReason, userId, userName, fromIm
             await client.query(
                 `UPDATE vt_transaction SET is_voided=TRUE WHERE module_code='AR' AND source_header_id=$1`, [id]);
         } else {
+            await ensureVtSchema(client);
             await client.query(`
                 INSERT INTO vt_transaction
                 (module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, doc_date,
                  tax_invoice_no, tax_invoice_date, vat_rate,
                  base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc, currency_id, exchange_rate,
-                 customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by)
+                 customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, created_by, vat_code)
                 SELECT module_code, vat_type, doc_id, source_header_id, source_detail_id, doc_no, $2::date,
                        COALESCE(tax_invoice_no, doc_no), COALESCE(tax_invoice_date, doc_date), vat_rate,
                        -base_amount_lc, -vat_amount_lc, -base_amount_fc, -vat_amount_fc, currency_id, exchange_rate,
-                       customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, $3
+                       customer_id, supplier_id, vendor_id, entity_name, entity_tax_id, entity_branch_code, $3, vat_code
                   FROM vt_transaction
                  WHERE module_code='AR' AND source_header_id=$1 AND is_voided = FALSE`,
                 [id, voidDate, userName]);
@@ -2275,7 +2282,7 @@ module.exports = {
     updateTransaction,
     voidTransaction,
     voidArDocument,
-    buildInvAdvanceGl, insertDepositVtReversal, recalcInvoiceBalances,
+    buildInvAdvanceGl, insertDepositVtReversal, insertVtRecords, recalcInvoiceBalances,
     ensureArWhtTable, saveArWhts,
     getArVoidBlockById,
     getArLinkedState,
