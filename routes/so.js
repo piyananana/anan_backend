@@ -11,6 +11,8 @@ const soBulkCloseController = require('../controllers/so/soBulkCloseController')
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี DLN อ้างอิงแล้ว) deliverable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
 router.get('/so_transaction/deliverable_lines', soTransactionController.fetchDeliverableLines);
 router.get('/so_transaction/closable_list',     soBulkCloseController.fetchClosableList);
+router.get('/so_transaction/close_log',         soBulkCloseController.fetchCloseLog);
+router.post('/so_transaction/bulk_close',       soBulkCloseController.bulkClose);
 router.get('/so_transaction/my_pending',        soTransactionController.fetchMyPending);
 router.get('/so_transaction',                   soTransactionController.fetchRows);
 const soCredit = require('../controllers/sa/creditApprovalController').makeCreditHandlers('SO');
@@ -32,6 +34,7 @@ router.delete('/so_transaction/:id',            soTransactionController.deleteTr
 // Approved/Rejected->[PartiallyConverted/FullyConverted คำนวณอัตโนมัติจาก SO ที่อ้างอิง]->Closed, กิ่ง Void แยกได้
 // แต่บล็อกถ้ามี SO อ้างอิงแล้ว) convertible_lines/my_pending ต้องมาก่อน /:id ด้านล่าง
 router.get('/quote_transaction/convertible_lines', soQuoteTransactionController.fetchConvertibleLines);
+router.get('/quote_transaction/expired_list',     soBulkCloseController.fetchExpiredQuotes);
 router.get('/quote_transaction/my_pending',        soQuoteTransactionController.fetchMyPending);
 router.get('/quote_transaction',                   soQuoteTransactionController.fetchRows);
 router.get('/quote_transaction/:id',               soQuoteTransactionController.fetchRow);

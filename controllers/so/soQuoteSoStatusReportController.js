@@ -1,117 +1,174 @@
-// controllers/so/soQuoteSoStatusReportController.js — ติดตามสถานะใบเสนอราคา(Quote)/ใบสั่งขาย(SO) คู่กัน — อ่านอย่างเดียว
-// มิเรอร์ poPrPoStatusReportController.js ทุกประการ (PR->Quote, PO->SO, vendor->customer)
+// controllers/so/soQuoteSoStatusReportController.js — ติดตามใบเสนอราคา → ใบสั่งขาย → ส่งของ ระดับบรรทัด — อ่านอย่างเดียว
 //
-// สองฝั่งกรองอิสระจากกัน: เงื่อนไข Quote (สถานะ/วันที่) ใช้เลือกว่า Quote ใบไหนจะแสดง — เมื่อ Quote ใบหนึ่งตรง
-// เงื่อนไขแล้ว จะพา SO ที่แปลงมาจากมันมาแสดงด้วยเสมอไม่ว่า SO จะสถานะ/วันที่อะไรก็ตาม (ไม่ถูกกรองซ้ำด้วยเงื่อนไข
-// SO) — ส่วนเงื่อนไข SO ใช้เลือกเฉพาะ SO ที่ไม่มีใบเสนอราคาอ้างอิงเลย (สร้างตรงโดยไม่ผ่าน Quote) เท่านั้น
-//
-// show_quote/show_so (จาก switch "แสดงใบเสนอราคา"/"แสดงใบสั่งขาย" ที่ filter panel) ปิดทั้งฝั่งนั้นได้ทั้งหมด —
-// ดู poPrPoStatusReportController.js สำหรับคำอธิบายพฤติกรรมเต็มของแต่ละ combination
-//
-// จับคู่ที่ระดับหัวเอกสาร (distinct Quote header + SO header ที่มีอย่างน้อย 1 บรรทัดโยงกันผ่าน ref_quote_detail_id)
+// ปรับใหม่ 2026-12-04 (project_so_redesign ข้อ 4-6, มิเรอร์ poPrPoStatusReportController):
+//   หนึ่งแถวต่อบรรทัดใบเสนอราคา: เสนอ → สั่งแล้ว (บรรทัด SO ที่อ้างอิง ref_quote_detail_id ไม่นับ Void/Deleted) → ส่งแล้ว
+//   (เอกสาร IM Posted/Delivered ที่อ้างอิงบรรทัด SO นั้น) แปลงเป็นหน่วยของบรรทัดใบเสนอราคาผ่านหน่วยหลัก
+//   + ความคืบหน้า (not_ordered / expired / partial_order / waiting / partial_delivery / delivered / closed)
+//     expired = เลยวันใช้ได้ถึง (valid_until_date < ณ วันที่) และยังสั่งไม่ครบ ขณะใบยังเปิดอยู่
+//   + มูลค่าเสนอ/มูลค่าที่ออกใบสั่งขาย (สกุลเงินหลัก) สำหรับอัตราปิดการขาย + รอบเวลาใบเสนอราคา → ใบสั่งขายแรก
+//   + ผู้จัดทำ/ผู้อนุมัติ/พนักงานขายเป็นชื่อ
+//   include_so=1: บรรทัดใบสั่งขายที่ไม่มีใบเสนอราคาอ้างอิง (ตามช่วงวันที่) แสดงต่อท้าย
+// query: as_of, quote_date_from/to, quote_statuses (CSV), progress (CSV), salesperson_id, customer_code_from/to,
+//        customer_group_id, branch_ids, item_code_from/to, category_ids, warehouse_ids, include_so
 'use strict';
+const { ensureSalespersonTable } = require('../../utils/docSalesperson');
 
+const { today, ymd } = require('../../utils/dateUtil');
 const { ensureDocApprovalSchema } = require('../../utils/docApproval');
+const { arReportFilters } = require('../../utils/arReportFilter');
+const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
+
+const USER_NAME = (u) => `COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ${u}.first_name, ${u}.last_name)), ''), ${u}.user_name)`;
+const DELIVERED_BASE = (sod) => `COALESCE((
+    SELECT SUM(ABS(imd.qty)) FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
+     WHERE imd.ref_so_detail_id = ${sod}.id AND imt.status IN ('Posted', 'Delivered') AND imt.doc_date <= $1::date), 0)`;
+const SP_NAMES = (table, alias) => `(SELECT string_agg(sp.salesperson_code || ' ' || COALESCE(sp.salesperson_name_thai, ''), ', ' ORDER BY xs.is_primary DESC, xs.line_no)
+       FROM ${table} xs JOIN cd_salesperson sp ON sp.id = xs.salesperson_id WHERE xs.header_id = ${alias}.id)`;
+
+const EPS = 1e-6;
+const progressOf = (status, ordered, delivered, quoted, expired) => {
+    if (['Closed', 'Void', 'Deleted'].includes(status) && ordered < quoted - EPS) return 'closed';
+    if (ordered <= EPS) return expired ? 'expired' : 'not_ordered';
+    if (delivered >= ordered - EPS && ordered >= quoted - EPS) return 'delivered';
+    if (delivered > EPS) return 'partial_delivery';
+    if (ordered < quoted - EPS) return expired ? 'expired' : 'partial_order';
+    return 'waiting';
+};
 
 const fetchReport = async (req, res) => {
-    await ensureDocApprovalSchema(req.dbPool); // ผู้อนุมัติ/เวลาตัดสินมาจากตารางกลาง doc_approval
-    const { quote_date_from, quote_date_to, so_date_from, so_date_to, quote_statuses, so_statuses, show_quote, show_so } = req.query;
-    const quoteStatusList = (quote_statuses || '').split(',').map(s => s.trim()).filter(Boolean);
-    const soStatusList = (so_statuses || '').split(',').map(s => s.trim()).filter(Boolean);
-    const showQuote = show_quote !== 'false';
-    const showSo = show_so !== 'false';
+    await ensureDocApprovalSchema(req.dbPool);
+    const q = req.query;
+    const asOf = q.as_of || today();
+    const progress = strs(q.progress);
+    const { salesperson_id: spId, ...qNoSp } = q;
+    const dayNo = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+    const asOfNo = dayNo(ymd(asOf));
 
     const client = await req.dbPool.connect();
     try {
-        const result = await client.query(`
-            WITH quote_so_links AS (
-                SELECT DISTINCT qtd.header_id AS quote_id, sod.header_id AS so_id
-                FROM so_transaction_detail sod
-                JOIN quote_transaction_detail qtd ON qtd.id = sod.ref_quote_detail_id
-            ),
-            combined AS (
-                SELECT q.id AS quote_id, q.doc_no AS quote_doc_no, q.doc_date AS quote_doc_date,
-                       pu.user_name AS quote_prepared_by_name,
-                       (SELECT string_agg(a.approver_user_name, ', ' ORDER BY a.sequence_no)
-                        FROM doc_approval a
-                        WHERE a.doc_kind = 'QUOTE' AND a.record_id = q.id AND a.status IN ('Approved','Rejected')) AS quote_approver_name,
-                       (SELECT MAX(a.approved_at)
-                        FROM doc_approval a
-                        WHERE a.doc_kind = 'QUOTE' AND a.record_id = q.id AND a.status IN ('Approved','Rejected')) AS quote_decided_at,
-                       q.status AS quote_status, q.updated_at AS quote_updated_at,
-                       so.id AS so_id, so.doc_no AS so_doc_no, so.doc_date AS so_doc_date, so.approved_at AS so_approved_at,
-                       so.created_by AS so_created_by, so.approved_by AS so_approver_name, so.status AS so_status, so.updated_at AS so_updated_at
-                FROM quote_transaction q
-                LEFT JOIN sa_user pu ON pu.id = q.prepared_by
-                LEFT JOIN quote_so_links l ON l.quote_id = q.id AND $7::boolean = true
-                LEFT JOIN so_transaction so ON so.id = l.so_id
-                WHERE $8::boolean = true
-                  AND ($1::text[] IS NULL OR q.status = ANY($1::text[]))
-                  AND ($2::date IS NULL OR q.doc_date >= $2::date)
-                  AND ($3::date IS NULL OR q.doc_date <= $3::date)
+        await require('./soQuoteTransactionController').ensureQuoteTransactionTable(client);
+        await ensureSalespersonTable(client, 'quote_transaction_salesperson', 'quote_transaction', 'header_id');
+        await ensureSalespersonTable(client, 'so_transaction_salesperson', 'so_transaction', 'header_id');
+        const params = [asOf];
+        const where = [`qt.doc_date <= $1::date`, `qt.status NOT IN ('Deleted')`];
+        if (q.quote_date_from) { params.push(q.quote_date_from); where.push(`qt.doc_date >= $${params.length}::date`); }
+        if (q.quote_date_to) { params.push(q.quote_date_to); where.push(`qt.doc_date <= $${params.length}::date`); }
+        const st = strs(q.quote_statuses);
+        if (st.length) { params.push(st); where.push(`qt.status = ANY($${params.length}::text[])`); }
+        where.push(...arReportFilters(qNoSp, params, { t: 'qt', c: 'c', code: 'qt.customer_code', currency: 'qt.currency_code', branch: 'qt.branch_id' }));
+        if (spId) { params.push(parseInt(spId, 10)); where.push(`EXISTS (SELECT 1 FROM quote_transaction_salesperson xs WHERE xs.header_id = qt.id AND xs.salesperson_id = $${params.length})`); }
+        const wh = ints(q.warehouse_ids);
+        if (wh.length) { params.push(wh); where.push(`qt.warehouse_id = ANY($${params.length}::int[])`); }
+        where.push(...imItemFilters(q, params, 'ii'));
 
-                UNION ALL
+        const qRes = await client.query(`
+            SELECT qt.id AS quote_id, qt.doc_no AS quote_doc_no, qt.doc_date AS quote_doc_date, qt.status, qt.valid_until_date,
+                   ${USER_NAME('pu')} AS prepared_by_name,
+                   COALESCE(c.customer_code, qt.customer_code) AS customer_code,
+                   COALESCE(c.customer_name_th, qt.customer_name_th) AS customer_name_th, c.customer_name_en,
+                   ${SP_NAMES('quote_transaction_salesperson', 'qt')} AS salesperson_names,
+                   (SELECT string_agg(${USER_NAME('au')}, ', ' ORDER BY a.sequence_no)
+                      FROM doc_approval a LEFT JOIN sa_user au ON au.id = a.approver_user_id
+                     WHERE a.doc_kind = 'QUOTE' AND a.record_id = qt.id AND a.status = 'Approved') AS approver_names,
+                   (SELECT MAX(a.approved_at)::date FROM doc_approval a
+                     WHERE a.doc_kind = 'QUOTE' AND a.record_id = qt.id AND a.status = 'Approved') AS approved_date,
+                   qd.id AS quote_detail_id, qd.line_no, qd.item_id, qd.item_code, qd.item_name, ii.item_name_en,
+                   u.uom_code, qd.qty_quoted, COALESCE(qd.conversion_factor, 1) AS q_factor,
+                   COALESCE(qd.total_value_lc, 0) AS quote_value_lc,
+                   lk.ordered_base, lk.delivered_base, lk.ordered_value_lc, lk.so_docs, lk.first_so_date
+              FROM quote_transaction_detail qd
+              JOIN quote_transaction qt ON qt.id = qd.header_id
+              LEFT JOIN ar_customer c ON c.id = qt.customer_id
+              LEFT JOIN im_item ii ON ii.id = qd.item_id
+              LEFT JOIN im_uom u ON u.id = COALESCE(qd.uom_id, ii.base_uom_id)
+              LEFT JOIN sa_user pu ON pu.id = qt.prepared_by
+              LEFT JOIN LATERAL (
+                  SELECT COALESCE(SUM(sod.qty_ordered * sod.conversion_factor), 0) AS ordered_base,
+                         COALESCE(SUM(${DELIVERED_BASE('sod')}), 0) AS delivered_base,
+                         COALESCE(SUM(sod.total_value_lc), 0) AS ordered_value_lc,
+                         string_agg(DISTINCT so.doc_no, ', ') AS so_docs,
+                         MIN(so.doc_date) AS first_so_date
+                    FROM so_transaction_detail sod JOIN so_transaction so ON so.id = sod.header_id
+                   WHERE sod.ref_quote_detail_id = qd.id AND so.status NOT IN ('Void', 'Deleted') AND so.doc_date <= $1::date
+              ) lk ON TRUE
+             WHERE ${where.join(' AND ')}
+             ORDER BY qt.doc_date DESC, qt.id DESC, qd.line_no
+        `, params);
 
-                SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                       so.id, so.doc_no, so.doc_date, so.approved_at, so.created_by, so.approved_by, so.status, so.updated_at
-                FROM so_transaction so
-                WHERE $7::boolean = true
-                  AND ($8::boolean = false OR NOT EXISTS (
-                        SELECT 1 FROM so_transaction_detail sod
-                        WHERE sod.header_id = so.id AND sod.ref_quote_detail_id IS NOT NULL))
-                  AND ($4::text[] IS NULL OR so.status = ANY($4::text[]))
-                  AND ($5::date IS NULL OR so.doc_date >= $5::date)
-                  AND ($6::date IS NULL OR so.doc_date <= $6::date)
-            )
-            SELECT * FROM combined
-            ORDER BY COALESCE(quote_doc_date, so_doc_date) DESC NULLS LAST, quote_id, so_id
-        `, [
-            quoteStatusList.length > 0 ? quoteStatusList : null, quote_date_from || null, quote_date_to || null,
-            soStatusList.length > 0 ? soStatusList : null, so_date_from || null, so_date_to || null,
-            showSo, showQuote,
-        ]);
+        const rows = [];
+        for (const r of qRes.rows) {
+            const f = Number(r.q_factor) || 1;
+            const quoted = Number(r.qty_quoted) || 0;
+            const ordered = (Number(r.ordered_base) || 0) / f;
+            const delivered = (Number(r.delivered_base) || 0) / f;
+            const valid = ymd(r.valid_until_date);
+            const open = ['Approved', 'PartiallyConverted'].includes(r.status);
+            const expired = open && !!valid && dayNo(valid) < asOfNo;
+            const p = progressOf(r.status, ordered, delivered, quoted, expired);
+            if (progress.length && !progress.includes(p)) continue;
+            const approved = ymd(r.approved_date);
+            const firstSo = ymd(r.first_so_date);
+            const start = approved || ymd(r.quote_doc_date);
+            rows.push({
+                kind: 'QUOTE', quote_id: r.quote_id, quote_doc_no: r.quote_doc_no, quote_doc_date: ymd(r.quote_doc_date), status: r.status,
+                valid_until_date: valid, expired,
+                expires_in_days: open && valid && !expired && ordered < quoted - EPS ? dayNo(valid) - asOfNo : null,
+                prepared_by_name: r.prepared_by_name, approver_names: r.approver_names, approved_date: approved,
+                salesperson_names: r.salesperson_names,
+                customer_code: r.customer_code, customer_name_th: r.customer_name_th, customer_name_en: r.customer_name_en,
+                line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
+                uom_code: r.uom_code, qty_quoted: quoted, qty_ordered: ordered, qty_delivered: delivered,
+                quote_value_lc: Number(r.quote_value_lc) || 0, ordered_value_lc: Number(r.ordered_value_lc) || 0,
+                so_docs: r.so_docs, first_so_date: firstSo, progress: p,
+                cycle_days: firstSo && start ? Math.max(dayNo(firstSo) - dayNo(start), 0) : null,
+            });
+        }
 
-        const rows = result.rows;
-        const quoteIds = [...new Set(rows.map(r => r.quote_id).filter(Boolean))];
-        const soIds = [...new Set(rows.map(r => r.so_id).filter(Boolean))];
-
-        const quoteItemsByHeader = {};
-        if (quoteIds.length > 0) {
-            const quoteItemsRes = await client.query(`
-                SELECT header_id, item_code, item_name, qty_quoted, unit_price_fc
-                FROM quote_transaction_detail WHERE header_id = ANY($1::int[]) ORDER BY line_no
-            `, [quoteIds]);
-            for (const d of quoteItemsRes.rows) {
-                (quoteItemsByHeader[d.header_id] ??= []).push({
-                    item_code: d.item_code, item_name: d.item_name,
-                    qty: d.qty_quoted, price: d.unit_price_fc,
+        // บรรทัดใบสั่งขายที่ไม่มีใบเสนอราคาอ้างอิง
+        if (q.include_so === '1' || q.include_so === 'true') {
+            const pp = [asOf];
+            const pw = [`so.doc_date <= $1::date`, `so.status NOT IN ('Void', 'Deleted')`, `sod.ref_quote_detail_id IS NULL`];
+            const from = q.so_date_from || q.quote_date_from, to = q.so_date_to || q.quote_date_to;
+            if (from) { pp.push(from); pw.push(`so.doc_date >= $${pp.length}::date`); }
+            if (to) { pp.push(to); pw.push(`so.doc_date <= $${pp.length}::date`); }
+            pw.push(...arReportFilters(qNoSp, pp, { t: 'so', c: 'c', code: 'so.customer_code', currency: 'so.currency_code', branch: 'so.branch_id' }));
+            if (spId) { pp.push(parseInt(spId, 10)); pw.push(`EXISTS (SELECT 1 FROM so_transaction_salesperson xs WHERE xs.header_id = so.id AND xs.salesperson_id = $${pp.length})`); }
+            if (wh.length) { pp.push(wh); pw.push(`so.warehouse_id = ANY($${pp.length}::int[])`); }
+            pw.push(...imItemFilters(q, pp, 'ii'));
+            const soRes = await client.query(`
+                SELECT so.id AS so_id, so.doc_no, so.doc_date, so.status,
+                       COALESCE(c.customer_code, so.customer_code) AS customer_code,
+                       COALESCE(c.customer_name_th, so.customer_name_th) AS customer_name_th, c.customer_name_en,
+                       ${SP_NAMES('so_transaction_salesperson', 'so')} AS salesperson_names,
+                       sod.line_no, sod.item_id, sod.item_code, sod.item_name, ii.item_name_en, u.uom_code,
+                       sod.qty_ordered, sod.conversion_factor, sod.total_value_lc, ${DELIVERED_BASE('sod')} AS delivered_base
+                  FROM so_transaction_detail sod
+                  JOIN so_transaction so ON so.id = sod.header_id
+                  LEFT JOIN ar_customer c ON c.id = so.customer_id
+                  LEFT JOIN im_item ii ON ii.id = sod.item_id
+                  LEFT JOIN im_uom u ON u.id = COALESCE(sod.uom_id, ii.base_uom_id)
+                 WHERE ${pw.join(' AND ')}
+                 ORDER BY so.doc_date DESC, so.id DESC, sod.line_no
+            `, pp);
+            for (const r of soRes.rows) {
+                const ordered = Number(r.qty_ordered) || 0;
+                const delivered = (Number(r.delivered_base) || 0) / (Number(r.conversion_factor) || 1);
+                const p = progressOf(r.status, ordered, delivered, ordered, false);
+                if (progress.length && !progress.includes(p)) continue;
+                rows.push({
+                    kind: 'SO', so_id: r.so_id, quote_doc_no: null, so_docs: r.doc_no, first_so_date: ymd(r.doc_date), status: r.status,
+                    salesperson_names: r.salesperson_names,
+                    customer_code: r.customer_code, customer_name_th: r.customer_name_th, customer_name_en: r.customer_name_en,
+                    line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
+                    uom_code: r.uom_code, qty_quoted: null, qty_ordered: ordered, qty_delivered: delivered,
+                    quote_value_lc: 0, ordered_value_lc: Number(r.total_value_lc) || 0, progress: p, cycle_days: null, expired: false,
                 });
             }
         }
 
-        const soItemsByHeader = {};
-        if (soIds.length > 0) {
-            const soItemsRes = await client.query(`
-                SELECT header_id, item_code, item_name, qty_ordered, unit_price_fc
-                FROM so_transaction_detail WHERE header_id = ANY($1::int[]) ORDER BY line_no
-            `, [soIds]);
-            for (const d of soItemsRes.rows) {
-                (soItemsByHeader[d.header_id] ??= []).push({
-                    item_code: d.item_code, item_name: d.item_name,
-                    qty: d.qty_ordered, price: d.unit_price_fc,
-                });
-            }
-        }
-
-        const report = rows.map(r => ({
-            ...r,
-            quote_items: r.quote_id ? (quoteItemsByHeader[r.quote_id] || []) : [],
-            so_items: r.so_id ? (soItemsByHeader[r.so_id] || []) : [],
-        }));
-
-        res.status(200).json(report);
+        res.status(200).json(rows);
     } catch (error) {
-        console.error('Error fetching Quote/SO status report:', error);
+        console.error('Error fetching quote/SO status report:', error);
         res.status(500).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };

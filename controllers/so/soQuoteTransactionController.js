@@ -436,25 +436,49 @@ const rejectTransaction = approvalAction('rejecting', async (client, t, { userId
 });
 
 // --- 6. Close (Approved/PartiallyConverted/FullyConverted -> Closed) ---
+// ปรับ 2026-12-04 (project_so_redesign ข้อ 9): ใบที่ยังออกใบสั่งขายไม่ครบต้องใส่เหตุผล บันทึกในประวัติเอกสารทุกครั้ง
+//   closeQuoteInTx ใช้ร่วมกับการปิดหลายใบ (soBulkCloseController.bulkClose kind 'QUOTE')
+const closeQuoteInTx = async (client, id, { reason, userName, userId }) => {
+    const t = (await client.query(`SELECT id, doc_no, status FROM quote_transaction WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+    if (!t) return { ok: false, code: 'NOT_FOUND', message: 'ไม่พบใบเสนอราคา' };
+    const base = { id: t.id, doc_no: t.doc_no };
+    if (!['Approved', 'PartiallyConverted', 'FullyConverted'].includes(t.status)) {
+        return { ...base, ok: false, code: 'STATUS', message: `ปิดได้เฉพาะใบเสนอราคาที่อนุมัติแล้ว/สั่งบางส่วน/สั่งครบ (สถานะปัจจุบัน ${t.status})` };
+    }
+    const rem = Number((await client.query(`
+        SELECT COALESCE(SUM(GREATEST(qd.qty_quoted * qd.conversion_factor - COALESCE((
+                   SELECT SUM(sod.qty_ordered * sod.conversion_factor) FROM so_transaction_detail sod
+                     JOIN so_transaction so ON so.id = sod.header_id
+                    WHERE sod.ref_quote_detail_id = qd.id AND so.status NOT IN ('Void', 'Deleted')), 0), 0)), 0)::float8 AS rem
+          FROM quote_transaction_detail qd WHERE qd.header_id = $1`, [id])).rows[0].rem);
+    const why = String(reason || '').trim();
+    if (rem > 0.0000001 && !why) {
+        return { ...base, ok: false, code: 'REASON_REQUIRED', message: 'ใบเสนอราคายังออกใบสั่งขายไม่ครบ ต้องระบุเหตุผลการปิด' };
+    }
+    await client.query(`UPDATE quote_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
+    await logReverse(client, {
+        sysModule: '41', tableName: 'quote_transaction', recordId: Number(id), docNo: t.doc_no,
+        fromStatus: t.status, toStatus: 'Closed', reason: why || 'สั่งครบ / Fully ordered', userId,
+    });
+    return { ...base, ok: true, from_status: t.status, reason: why || null };
+};
+
 const closeTransaction = async (req, res) => {
     const { id } = req.params;
-    const userName = req.headers['username'] || null;
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
-        const existing = await client.query(`SELECT status FROM quote_transaction WHERE id=$1 FOR UPDATE`, [id]);
-        if (existing.rows.length === 0) throw new Error('Not found');
-        if (!['Approved', 'PartiallyConverted', 'FullyConverted'].includes(existing.rows[0].status)) {
-            throw new Error('ปิดได้เฉพาะเอกสารสถานะ Approved, PartiallyConverted หรือ FullyConverted เท่านั้น');
+        const r = await closeQuoteInTx(client, id, { reason: reasonOf(req), userName: req.headers['username'] || null, userId: userIdOf(req) });
+        if (!r.ok) {
+            await client.query('ROLLBACK');
+            return sendErr(res, r.code === 'NOT_FOUND' ? 404 : 400, r.message, { code: r.code });
         }
-        await client.query(`UPDATE quote_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
         await client.query('COMMIT');
-        const full = await fetchRowById(req.dbPool, id);
-        res.status(200).json(full);
+        res.status(200).json(await fetchRowById(req.dbPool, id));
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error closing quote_transaction:', error);
-        res.status(error.message === 'Not found' ? 404 : 500).json({ message: error.message || 'Internal server error' });
+        sendErr(res, 500, error.message || 'Internal server error');
     } finally { client.release(); }
 };
 
@@ -674,6 +698,6 @@ module.exports = {
     ensureQuoteTransactionTable,
     fetchRows, fetchRow, fetchRowById, fetchConvertibleLines, fetchMyPending,
     createTransaction, updateTransaction, submitTransaction, approveTransaction, rejectTransaction,
-    closeTransaction, voidTransaction, deleteTransaction, reverseTransaction,
+    closeTransaction, closeQuoteInTx, voidTransaction, deleteTransaction, reverseTransaction,
     validateQuoteConvertibleQty, refreshQuoteStatus,
 };

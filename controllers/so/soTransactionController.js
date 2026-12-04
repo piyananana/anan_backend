@@ -526,26 +526,72 @@ const fetchMyPending = async (req, res) => {
     }
 };
 
-// --- 4. Close (Approved/PartiallyDelivered/FullyDelivered -> Closed — no more delivery expected, does not require 100% delivered) ---
+// --- Close (Approved/PartiallyDelivered/FullyDelivered -> Closed — ไม่ต้องส่งครบ) ---
+// ปรับ 2026-12-04 (project_so_redesign ข้อ 7-8, มิเรอร์ PO closePoInTx):
+//   - ใบที่ยังค้างส่งต้องใส่เหตุผล (ส่งครบไม่ต้อง) — บันทึกใน sa_document_reverse_log (to_status 'Closed') ทุกครั้ง
+//   - ใบที่มีใบส่งสินค้าร่าง/รออนุมัติอ้างอิงอยู่ ปิดไม่ได้ (ปิดแล้วใบส่งร่างนั้นจะโพสต์ไม่ได้)
+//   - มัดจำคงเหลือที่ยังไม่ได้หัก: เตือนแต่ปิดได้ (คืน/ตัดใบมัดจำเองภายหลัง) — คืน deposit_balance_lc/deposit_docs ในผล
+const draftDlnDocsOf = async (client, id) => (await client.query(`
+    SELECT string_agg(DISTINCT imt.doc_no, ', ') AS docs
+      FROM im_transaction_detail imd
+      JOIN im_transaction imt ON imt.id = imd.header_id
+      JOIN so_transaction_detail sod ON sod.id = imd.ref_so_detail_id
+     WHERE sod.header_id = $1 AND imt.status NOT IN ('Posted', 'Received', 'Delivered', 'Void', 'Deleted')`, [id])).rows[0].docs;
+
+const soOutstandingOf = async (client, id) => (await client.query(`
+    SELECT COALESCE(SUM(GREATEST(sod.qty_ordered - ${soDeliveredSql('sod')}, 0) * sod.conversion_factor), 0)::float8 AS base_qty,
+           COALESCE(SUM(ROUND(GREATEST(sod.qty_ordered - ${soDeliveredSql('sod')}, 0) * ${netUnitPriceSql('sod.unit_price_fc', 'sod', 't')}, 2)), 0)::float8 AS value_fc
+      FROM so_transaction_detail sod JOIN so_transaction t ON t.id = sod.header_id
+     WHERE sod.header_id = $1`, [id])).rows[0];
+
+// มัดจำคงเหลือ (ใบมัดจำ AR ที่ยังไม่ถูกหักหมด) ของใบสั่งขาย
+const soDepositOpen = async (db, id) => {
+    const deps = (await fetchOrderDeposits(db, 'ar', Number(id))).filter(d => Number(d.balance_amount_lc) > 0.005 && d.status !== 'Draft');
+    return { deposit_balance_lc: Math.round(deps.reduce((a, d) => a + Number(d.balance_amount_lc), 0) * 100) / 100, deposit_docs: deps.map(d => d.doc_no).join(', ') || null };
+};
+
+const closeSoInTx = async (client, id, { reason, userName, userId }) => {
+    const t = (await client.query(`SELECT id, doc_no, status FROM so_transaction WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+    if (!t) return { ok: false, code: 'NOT_FOUND', message: 'ไม่พบใบสั่งขาย' };
+    const base = { id: t.id, doc_no: t.doc_no };
+    if (!['Approved', 'PartiallyDelivered', 'FullyDelivered'].includes(t.status)) {
+        return { ...base, ok: false, code: 'STATUS', message: `ปิดได้เฉพาะใบสั่งขายที่อนุมัติแล้ว/ส่งบางส่วน/ส่งครบ (สถานะปัจจุบัน ${t.status})` };
+    }
+    const drafts = await draftDlnDocsOf(client, id);
+    if (drafts) {
+        return { ...base, ok: false, code: 'DRAFT_DLN', ref: drafts, message: `มีใบส่งสินค้าร่างอ้างอิงอยู่ (${drafts}) โพสต์หรือลบใบส่งก่อนจึงปิดได้` };
+    }
+    const out = await soOutstandingOf(client, id);
+    const hasOutstanding = Number(out.base_qty) > 0.0000001;
+    const why = String(reason || '').trim();
+    if (hasOutstanding && !why) {
+        return { ...base, ok: false, code: 'REASON_REQUIRED', message: 'ใบสั่งขายยังค้างส่ง ต้องระบุเหตุผลการปิด', outstanding_value_fc: out.value_fc };
+    }
+    const dep = await soDepositOpen(client, id);
+    await client.query(`UPDATE so_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
+    await logReverse(client, {
+        sysModule: '41', tableName: 'so_transaction', recordId: Number(id), docNo: t.doc_no,
+        fromStatus: t.status, toStatus: 'Closed', reason: why || 'ส่งครบ / Fully delivered', userId,
+    });
+    return { ...base, ok: true, from_status: t.status, outstanding_value_fc: out.value_fc, reason: why || null, ...dep };
+};
+
 const closeTransaction = async (req, res) => {
     const { id } = req.params;
-    const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
-        const existing = await client.query(`SELECT status FROM so_transaction WHERE id=$1 FOR UPDATE`, [id]);
-        if (existing.rows.length === 0) throw new Error('Not found');
-        if (!['Approved', 'PartiallyDelivered', 'FullyDelivered'].includes(existing.rows[0].status)) {
-            throw new Error('ปิดได้เฉพาะเอกสารสถานะ Approved, PartiallyDelivered หรือ FullyDelivered เท่านั้น');
+        const r = await closeSoInTx(client, id, { reason: reasonOf(req), userName: req.headers.username || null, userId: userIdOf(req) });
+        if (!r.ok) {
+            await client.query('ROLLBACK');
+            return sendErr(res, r.code === 'NOT_FOUND' ? 404 : 400, r.message, { code: r.code, ref: r.ref });
         }
-        await client.query(`UPDATE so_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
         await client.query('COMMIT');
-        const full = await fetchRowById(req.dbPool, id);
-        res.status(200).json(full);
+        res.status(200).json(await fetchRowById(req.dbPool, id));
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error closing so_transaction:', error);
-        res.status(error.message === 'Not found' ? 404 : 500).json({ message: error.message || 'Internal server error' });
+        sendErr(res, 500, error.message || 'Internal server error');
     } finally { client.release(); }
 };
 
@@ -768,6 +814,6 @@ module.exports = {
     ensureSoTransactionTable,
     fetchRows, fetchRow, fetchRowById, fetchDeliverableLines,
     createTransaction, updateTransaction, submitTransaction, approveTransaction, rejectTransaction, fetchMyPending,
-    closeTransaction, voidTransaction, deleteTransaction, reverseTransaction,
+    closeTransaction, closeSoInTx, soDepositOpen, voidTransaction, deleteTransaction, reverseTransaction,
     validateSoDeliverableQty, refreshSoStatus, soLineValues, saveSoTotals,
 };
