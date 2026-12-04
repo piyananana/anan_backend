@@ -24,10 +24,6 @@ const glDimensionValueController = require('../controllers/gl/glDimensionValueCo
 const glDimensionToolsController = require('../controllers/gl/glDimensionToolsController');
 const glResetController = require('../controllers/gl/glResetController');
 
-// กำหนดที่เก็บไฟล์ชั่วคราวสำหรับอัปโหลด
-const multer = require('multer');
-const fileUpload = multer({ dest: 'public/gl/' });
-
 // Router สำหรับจัดการข้อมูลบัญชีแยกประเภท
 router.get('/gl_account', glAccountController.fetchRows);
 router.get('/gl_account/all', glAccountController.fetchAllRows);
@@ -41,7 +37,6 @@ router.post('/gl_account', glAccountController.addRow);
 router.put('/gl_account/:id', glAccountController.updateRow);
 router.delete('/gl_account/:id', glAccountController.deleteRow);
 router.delete('/gl_account', glAccountController.deleteRows);
-router.post('/gl_account/import', fileUpload.single('excelFile'), glAccountController.importDataExcel);
 router.get('/gl_account/export', glAccountController.exportDataExcel);
 
 // Import ผังบัญชีจาก spreadsheet (template/validate/confirm)
@@ -119,7 +114,6 @@ router.get('/gl_daily_transaction', glDailyTransactionController.getDailyTransac
 router.get('/gl_fin_report', glFinancialReportBuilderController.getReports);
 router.post('/gl_fin_report', glFinancialReportBuilderController.createReport);
 router.put('/gl_fin_report/:id', glFinancialReportBuilderController.updateReport);
-router.delete('/gl_fin_report/:id', glFinancialReportBuilderController.deleteReport);
 router.get('/gl_fin_report/:id/account_mapping', glFinancialReportBuilderController.getAccountMapping);
 router.put('/gl_fin_report/:id/reorder_rows', glFinancialReportBuilderController.reorderRows);
 router.put('/gl_fin_report/:id/reorder_cols', glFinancialReportBuilderController.reorderReportCols);
@@ -168,8 +162,6 @@ router.post('/gl_closing_config', glClosingConfigController.saveConfig);
 // Adjusting Templates
 router.get('/gl_adjusting_template', glAdjustingTemplateController.fetchRows);
 router.post('/gl_adjusting_template', glAdjustingTemplateController.addRow);
-router.put('/gl_adjusting_template/:id', glAdjustingTemplateController.updateRow);
-router.delete('/gl_adjusting_template/:id', glAdjustingTemplateController.deleteRow);
 
 // Year-End Closing Wizard
 router.get('/gl_year_end_closing_list', glYearEndClosingController.listClosings); // หน้าจอปิดบัญชีแบบใหม่ 2026-12-01

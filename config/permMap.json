@@ -1,0 +1,2533 @@
+{
+ "DELETE /api/ap/ap_bulk_payment/batches/:id": [
+  "ApBulkPaymentScreen"
+ ],
+ "DELETE /api/ap/ap_fx_revaluation/:id": [
+  "ApFxRevaluationScreen"
+ ],
+ "DELETE /api/ap/ap_payment_run/:id": [
+  "ApPaymentRunScreen"
+ ],
+ "DELETE /api/ap/ap_reset_master": [
+  "ApResetScreen"
+ ],
+ "DELETE /api/ap/ap_transaction/:id": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "DELETE /api/ap/ap_vendor/:id": [
+  "ApVendorReportScreen",
+  "ApVendorScreen"
+ ],
+ "DELETE /api/ap/ap_vendor_group/:id": [
+  "ApVendorGroupScreen"
+ ],
+ "DELETE /api/ar/ar_allowance_run/:id": [
+  "ArAllowanceRunScreen"
+ ],
+ "DELETE /api/ar/ar_collector/:id": [
+  "ArCollectorScreen"
+ ],
+ "DELETE /api/ar/ar_customer/:id": [
+  "ArCustomerScreen"
+ ],
+ "DELETE /api/ar/ar_customer_group": [
+  "ArResetScreen"
+ ],
+ "DELETE /api/ar/ar_customer_group/:id": [
+  "ArCustomerGroupScreen"
+ ],
+ "DELETE /api/ar/ar_fx_revaluation/:id": [
+  "ArFxRevaluationScreen"
+ ],
+ "DELETE /api/ar/ar_reset_master": [
+  "ArResetScreen"
+ ],
+ "DELETE /api/ar/ar_transaction/:id": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "DELETE /api/cd/cd_bank/:id": [
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "DELETE /api/cd/cd_bank_branch/:id": [
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "DELETE /api/cd/cd_branch/:id": [
+  "BranchScreen"
+ ],
+ "DELETE /api/cd/cd_business_type/:id": [
+  "BusinessTypeScreen"
+ ],
+ "DELETE /api/cd/cd_currency/:id": [
+  "CurrencyScreen"
+ ],
+ "DELETE /api/cd/cd_sales_territory/:id": [
+  "SalesTerritoryScreen"
+ ],
+ "DELETE /api/cd/cd_salesperson/:id": [
+  "SalespersonScreen"
+ ],
+ "DELETE /api/cd/cd_vat_rate/:id": [
+  "VatRateScreen"
+ ],
+ "DELETE /api/cd/cd_wht_type/:id": [
+  "CdWhtTypeScreen"
+ ],
+ "DELETE /api/cd/cd_zipcode": [
+  "ZipcodeScreen"
+ ],
+ "DELETE /api/cd/cd_zipcode/:id": [
+  "ZipcodeScreen"
+ ],
+ "DELETE /api/cm/cm_bank_account/:id": [
+  "CmBankAccountScreen"
+ ],
+ "DELETE /api/cm/cm_bank_file_format/:id": [
+  "CmBankFileFormatScreen"
+ ],
+ "DELETE /api/cm/cm_bank_fx_revaluation/:id": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "DELETE /api/cm/cm_bank_opening_balance/:bank_account_id": [
+  "CmBankOpeningBalanceScreen"
+ ],
+ "DELETE /api/cm/cm_bank_statement/:id": [
+  "CmBankStatementScreen"
+ ],
+ "DELETE /api/cm/cm_bank_statement_line/:lineId": [
+  "CmBankStatementScreen"
+ ],
+ "DELETE /api/cm/cm_check_print_config/:id": [
+  "CmCheckPrintConfigScreen"
+ ],
+ "DELETE /api/cm/cm_checkbook/:id": [
+  "CmCheckbookScreen"
+ ],
+ "DELETE /api/cm/cm_payment_method/:id": [
+  "CmPaymentMethodScreen"
+ ],
+ "DELETE /api/cm/cm_post_dated_check/:id": [
+  "CmPostDatedCheckScreen"
+ ],
+ "DELETE /api/cm/cm_reset_master": [
+  "CmBankFxRevaluationScreen",
+  "CmBankOpeningBalanceScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "DELETE /api/cm/cm_transaction/:id": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "DELETE /api/gl/gl_account": [
+  "GlResetScreen"
+ ],
+ "DELETE /api/gl/gl_account/:id": [
+  "AccountScreen"
+ ],
+ "DELETE /api/gl/gl_dimension_value/:id": [
+  "GlDimensionValueScreen"
+ ],
+ "DELETE /api/gl/gl_entry/:id": [
+  "GlEntryScreen"
+ ],
+ "DELETE /api/gl/gl_fin_report_col/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "DELETE /api/gl/gl_fin_report_column/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "DELETE /api/gl/gl_fin_report_row/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "DELETE /api/gl/gl_fiscal_year/:id": [
+  "PeriodScreen"
+ ],
+ "DELETE /api/gl/gl_posting_period/:id": [
+  "ImPeriodClosingScreen",
+  "PeriodScreen"
+ ],
+ "DELETE /api/gl/gl_reset_master": [
+  "GlResetScreen"
+ ],
+ "DELETE /api/im/im_consignment_settlement/:id": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "DELETE /api/im/im_item/:id": [
+  "ImItemScreen"
+ ],
+ "DELETE /api/im/im_item_category/:id": [
+  "ImItemCategoryScreen"
+ ],
+ "DELETE /api/im/im_location/:id": [
+  "ImLocationScreen"
+ ],
+ "DELETE /api/im/im_price_change/:id": [
+  "ImPriceChangeScreen"
+ ],
+ "DELETE /api/im/im_price_group/:id": [
+  "ImPriceGroupScreen"
+ ],
+ "DELETE /api/im/im_price_list/:id": [
+  "ImPriceListScreen"
+ ],
+ "DELETE /api/im/im_reset_master": [
+  "ImResetScreen"
+ ],
+ "DELETE /api/im/im_stock_count/:id": [
+  "ImStockCountCreateScreen",
+  "ImStockCountPrintScreen",
+  "ImStockCountRecordScreen",
+  "ImStockCountSummaryScreen",
+  "ImStockCountVarianceReportScreen"
+ ],
+ "DELETE /api/im/im_stock_count/:id/lines/:lineId": [
+  "ImStockCountRecordScreen"
+ ],
+ "DELETE /api/im/im_transaction/:id": [
+  "ImDlnBillingReportScreen",
+  "ImGrBillingReportScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "DELETE /api/im/im_uom/:id": [
+  "ImUomScreen"
+ ],
+ "DELETE /api/im/im_uom_standard_conversion/:id": [
+  "ImUomScreen"
+ ],
+ "DELETE /api/im/im_warehouse/:id": [
+  "ImWarehouseScreen"
+ ],
+ "DELETE /api/im/print_form/:id": [
+  "ImPrintFormDesignerScreen"
+ ],
+ "DELETE /api/mo/mo_bom/:id": [
+  "MoBomScreen"
+ ],
+ "DELETE /api/mo/mo_header/:id": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "DELETE /api/mo/mo_work_center/:id": [
+  "MoWorkCenterScreen"
+ ],
+ "DELETE /api/po/po_transaction/:id": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "DELETE /api/po/pr_transaction/:id": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "DELETE /api/sa/attachment/:id": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "DELETE /api/sa/backup/files/:filename": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "DELETE /api/sa/sa_doc_number_branch/:branchId/:docId": [
+  "DocNumberBranchSetupScreen"
+ ],
+ "DELETE /api/sa/sa_group/:id": [
+  "GroupManagementScreen"
+ ],
+ "DELETE /api/sa/sa_group_menu/:groupId": [
+  "GroupMenuManagementScreen"
+ ],
+ "DELETE /api/sa/sa_group_user/:groupId": [
+  "GroupUserManagementScreen"
+ ],
+ "DELETE /api/sa/sa_group_user/:groupId/:userId": [
+  "GroupUserManagementScreen"
+ ],
+ "DELETE /api/sa/sa_menu/:id": [
+  "MenuScreen"
+ ],
+ "DELETE /api/sa/sa_menu/:menuId/doc_types/:docType": [
+  "SaModuleApproverScreen"
+ ],
+ "DELETE /api/sa/sa_menu/all": [
+  "MenuScreen"
+ ],
+ "DELETE /api/sa/sa_module_document/:id": [
+  "ModuleDocumentScreen"
+ ],
+ "DELETE /api/sa/sa_user/:id": [
+  "UserScreen"
+ ],
+ "DELETE /api/sa/sa_user_document/:userId": [
+  "UserDocumentScreen"
+ ],
+ "DELETE /api/sa/sa_user_menu/:userId": [
+  "UserMenuScreen"
+ ],
+ "DELETE /api/sa/user_audit_log/reset": [
+  "SaAuditLogResetScreen"
+ ],
+ "DELETE /api/so/quote_transaction/:id": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "DELETE /api/so/so_transaction/:id": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "GET /api/sa/backup/files/:scheduleType": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/backup/files/download/:filename": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/backup/instant/status": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/backup/overview": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/backup/schedules": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/sa_group": [
+  "GroupManagementScreen",
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen",
+  "UserDocumentScreen",
+  "UserMenuScreen"
+ ],
+ "GET /api/sa/sa_group/:id/summary": [
+  "GroupManagementScreen"
+ ],
+ "GET /api/sa/sa_group/usage": [
+  "GroupManagementScreen"
+ ],
+ "GET /api/sa/sa_group_menu/overview": [
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen"
+ ],
+ "GET /api/sa/sa_group_user/:groupId": [
+  "GroupUserManagementScreen"
+ ],
+ "GET /api/sa/sa_menu/group/:groupId": [
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen",
+  "UserDocumentScreen",
+  "UserMenuScreen"
+ ],
+ "GET /api/sa/sa_menu/user/:userId": [
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen",
+  "UserDocumentScreen",
+  "UserMenuScreen"
+ ],
+ "GET /api/sa/sa_module_approver/overview": [
+  "SaModuleApproverScreen"
+ ],
+ "GET /api/sa/sa_module_document/sys_module_user/:sysModule/:userId": [
+  "ApTransactionScreen",
+  "ArTransactionScreen",
+  "CmBankReconcileScreen",
+  "CmTransactionScreen",
+  "GlEntryScreen",
+  "ImPriceChangeScreen",
+  "ImTransactionScreen",
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "GET /api/sa/sa_module_document/user/:userId": [
+  "UserDocumentScreen"
+ ],
+ "GET /api/sa/sa_smtp_config": [
+  "SaSmtpConfigScreen"
+ ],
+ "GET /api/sa/sa_user": [
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen",
+  "PasswordPolicyScreen",
+  "SalespersonScreen",
+  "UserDocumentScreen",
+  "UserMenuScreen",
+  "UserScreen"
+ ],
+ "GET /api/sa/sa_user/:id/summary": [
+  "UserScreen"
+ ],
+ "GET /api/sa/sa_user/usage": [
+  "PasswordPolicyScreen",
+  "UserScreen"
+ ],
+ "GET /api/sa/sa_user_branch/:userId": [
+  "UserScreen"
+ ],
+ "GET /api/sa/sa_user_document/overview": [
+  "UserDocumentScreen"
+ ],
+ "GET /api/sa/sa_user_menu/overview": [
+  "UserMenuScreen"
+ ],
+ "GET /api/sa/system_reset/counts": [
+  "SaSystemResetScreen"
+ ],
+ "GET /api/sa/user_audit_log": [
+  "SaUserAuditLogScreen"
+ ],
+ "GET /api/sa/user_audit_log/counts": [
+  "SaAuditLogResetScreen"
+ ],
+ "GET /api/sa/user_audit_log/stats": [
+  "SaUserAuditLogScreen"
+ ],
+ "GET /api/sa/user_audit_log/users": [
+  "SaUserAuditLogScreen"
+ ],
+ "POST /api/ap/ap_bulk_payment/batches": [
+  "ApBulkPaymentScreen"
+ ],
+ "POST /api/ap/ap_bulk_payment/batches/:id/preview": [
+  "ApBulkPaymentScreen"
+ ],
+ "POST /api/ap/ap_bulk_payment/preview": [
+  "ApBulkPaymentScreen"
+ ],
+ "POST /api/ap/ap_fx_revaluation": [
+  "ApFxRevaluationScreen"
+ ],
+ "POST /api/ap/ap_fx_revaluation/:id/post": [
+  "ApFxRevaluationScreen"
+ ],
+ "POST /api/ap/ap_fx_revaluation/:id/void": [
+  "ApFxRevaluationScreen"
+ ],
+ "POST /api/ap/ap_fx_revaluation/preview": [
+  "ApFxRevaluationScreen"
+ ],
+ "POST /api/ap/ap_gl_account_setup/:doc_code": [
+  "ApGlAccountSetupScreen"
+ ],
+ "POST /api/ap/ap_payment_run": [
+  "ApPaymentRunScreen"
+ ],
+ "POST /api/ap/ap_payment_run_running": [
+  "ApPaymentRunRunningScreen"
+ ],
+ "POST /api/ap/ap_transaction": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "POST /api/ap/ap_vendor": [
+  "ApResetScreen",
+  "ApVendorReportScreen",
+  "ApVendorScreen"
+ ],
+ "POST /api/ap/ap_vendor/import/confirm": [
+  "ApVendorImportScreen"
+ ],
+ "POST /api/ap/ap_vendor/import/validate": [
+  "ApVendorImportScreen"
+ ],
+ "POST /api/ap/ap_vendor_balance/import/confirm": [
+  "ApVendorBalanceImportScreen"
+ ],
+ "POST /api/ap/ap_vendor_balance/import/validate": [
+  "ApVendorBalanceImportScreen"
+ ],
+ "POST /api/ap/ap_vendor_group": [
+  "ApResetScreen",
+  "ApVendorGroupScreen"
+ ],
+ "POST /api/ap/ap_vendor_running": [
+  "ApResetScreen",
+  "ApVendorRunningScreen"
+ ],
+ "POST /api/ar/ar_allowance_run": [
+  "ArAllowanceRunScreen"
+ ],
+ "POST /api/ar/ar_allowance_run/:id/post": [
+  "ArAllowanceRunScreen"
+ ],
+ "POST /api/ar/ar_allowance_run/:id/void": [
+  "ArAllowanceRunScreen"
+ ],
+ "POST /api/ar/ar_allowance_run/preview": [
+  "ArAllowanceRunScreen"
+ ],
+ "POST /api/ar/ar_bulk_billing": [
+  "ArBulkBillingScreen"
+ ],
+ "POST /api/ar/ar_collector": [
+  "ArCollectorScreen",
+  "ArResetScreen"
+ ],
+ "POST /api/ar/ar_customer": [
+  "ArCustomerReportScreen",
+  "ArCustomerScreen",
+  "ArResetScreen"
+ ],
+ "POST /api/ar/ar_customer/import/confirm": [
+  "ArCustomerImportScreen"
+ ],
+ "POST /api/ar/ar_customer/import/validate": [
+  "ArCustomerImportScreen"
+ ],
+ "POST /api/ar/ar_customer_balance/import/confirm": [
+  "ArCustomerBalanceImportScreen"
+ ],
+ "POST /api/ar/ar_customer_balance/import/validate": [
+  "ArCustomerBalanceImportScreen"
+ ],
+ "POST /api/ar/ar_customer_group": [
+  "ArCustomerGroupScreen",
+  "ArResetScreen"
+ ],
+ "POST /api/ar/ar_customer_running": [
+  "ArCustomerRunningScreen",
+  "ArResetScreen"
+ ],
+ "POST /api/ar/ar_fx_revaluation": [
+  "ArFxRevaluationScreen"
+ ],
+ "POST /api/ar/ar_fx_revaluation/:id/post": [
+  "ArFxRevaluationScreen"
+ ],
+ "POST /api/ar/ar_fx_revaluation/:id/void": [
+  "ArFxRevaluationScreen"
+ ],
+ "POST /api/ar/ar_fx_revaluation/preview": [
+  "ArFxRevaluationScreen"
+ ],
+ "POST /api/ar/ar_gl_account_setup/:doc_code": [
+  "ArGlAccountSetupScreen"
+ ],
+ "POST /api/ar/ar_transaction": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "POST /api/cd/cd_bank": [
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "POST /api/cd/cd_bank_branch": [
+  "ApVendorScreen",
+  "ArCustomerScreen",
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "POST /api/cd/cd_branch": [
+  "BranchScreen"
+ ],
+ "POST /api/cd/cd_business_type": [
+  "BusinessTypeScreen"
+ ],
+ "POST /api/cd/cd_currency": [
+  "CurrencyScreen"
+ ],
+ "POST /api/cd/cd_sales_territory": [
+  "SalesTerritoryScreen"
+ ],
+ "POST /api/cd/cd_salesperson": [
+  "SalespersonScreen"
+ ],
+ "POST /api/cd/cd_vat_rate": [
+  "VatRateScreen"
+ ],
+ "POST /api/cd/cd_wht_type": [
+  "CdWhtTypeScreen"
+ ],
+ "POST /api/cd/cd_zipcode": [
+  "ZipcodeScreen"
+ ],
+ "POST /api/cd/cd_zipcode/import": [
+  "ZipcodeScreen"
+ ],
+ "POST /api/cm/cm_bank_account": [
+  "CmBankAccountScreen",
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPostDatedCheckScreen",
+  "CmResetScreen"
+ ],
+ "POST /api/cm/cm_bank_file_export/generate": [
+  "CmBankFileExportScreen"
+ ],
+ "POST /api/cm/cm_bank_file_format": [
+  "CmBankFileExportScreen",
+  "CmBankFileFormatScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPostDatedCheckScreen",
+  "CmResetScreen"
+ ],
+ "POST /api/cm/cm_bank_file_format/preview": [
+  "CmBankFileFormatScreen"
+ ],
+ "POST /api/cm/cm_bank_fx_revaluation": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_bank_fx_revaluation/preview": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "POST /api/cm/cm_bank_statement": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmBankStatementScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_bank_statement/:id/lines": [
+  "CmBankStatementScreen"
+ ],
+ "POST /api/cm/cm_bank_statement_import": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmBankStatementImportScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_bank_statement_import/check": [
+  "CmBankStatementImportScreen"
+ ],
+ "POST /api/cm/cm_check_print/log": [
+  "CmCheckPrintScreen"
+ ],
+ "POST /api/cm/cm_check_print_config": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmCheckPrintConfigScreen",
+  "CmCheckPrintScreen",
+  "CmPostDatedCheckScreen",
+  "CmResetScreen"
+ ],
+ "POST /api/cm/cm_checkbook": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmCheckbookScreen",
+  "CmPostDatedCheckScreen",
+  "CmResetScreen"
+ ],
+ "POST /api/cm/cm_payment_method": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPaymentMethodScreen",
+  "CmPostDatedCheckScreen",
+  "CmResetScreen"
+ ],
+ "POST /api/cm/cm_post_dated_check": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_post_dated_check/:id/replace": [
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_post_dated_check/bulk_deposit": [
+  "CmPostDatedCheckScreen"
+ ],
+ "POST /api/cm/cm_reconcile/match": [
+  "CmBankReconcileScreen"
+ ],
+ "POST /api/cm/cm_reconcile/statement_line/:id/record_fee": [
+  "CmBankReconcileScreen"
+ ],
+ "POST /api/cm/cm_transaction": [
+  "CmBankFileExportScreen",
+  "CmBankFxRevaluationScreen",
+  "CmPostDatedCheckScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "POST /api/cm/cm_transaction_gl_setup/:doc_code": [
+  "CmTransactionGlSetupScreen"
+ ],
+ "POST /api/cm/cm_year_end/close": [
+  "CmYearEndScreen"
+ ],
+ "POST /api/gl/gl_account": [
+  "AccountScreen",
+  "GlResetScreen"
+ ],
+ "POST /api/gl/gl_account/import/confirm": [
+  "AccountImportScreen"
+ ],
+ "POST /api/gl/gl_account/import/validate": [
+  "AccountImportScreen"
+ ],
+ "POST /api/gl/gl_adjusting_template": [
+  "GlResetScreen"
+ ],
+ "POST /api/gl/gl_closing_config": [
+  "GlResetScreen",
+  "YearEndClosingConfigScreen"
+ ],
+ "POST /api/gl/gl_dimension_type": [
+  "GlDimensionTypeScreen",
+  "GlResetScreen"
+ ],
+ "POST /api/gl/gl_dimension_value": [
+  "GlDimensionValueScreen",
+  "GlResetScreen"
+ ],
+ "POST /api/gl/gl_entry": [
+  "GlEntryScreen"
+ ],
+ "POST /api/gl/gl_entry/reverse/:id": [
+  "GlEntryScreen",
+  "VatReportScreen"
+ ],
+ "POST /api/gl/gl_fin_report": [
+  "FinancialReportBuilderScreen",
+  "GlResetScreen"
+ ],
+ "POST /api/gl/gl_fin_report_col": [
+  "FinancialReportBuilderScreen"
+ ],
+ "POST /api/gl/gl_fin_report_column": [
+  "FinancialReportBuilderScreen"
+ ],
+ "POST /api/gl/gl_fin_report_import": [
+  "FinancialReportBuilderScreen"
+ ],
+ "POST /api/gl/gl_fin_report_row": [
+  "FinancialReportBuilderScreen"
+ ],
+ "POST /api/gl/gl_financial_report_engine": [
+  "FinancialReportBuilderScreen",
+  "FinancialReportScreen"
+ ],
+ "POST /api/gl/gl_fiscal_year": [
+  "GlResetScreen",
+  "ImPeriodClosingScreen",
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_fiscal_year/next": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_opening_balance/import/confirm": [
+  "GlOpeningBalanceImportScreen"
+ ],
+ "POST /api/gl/gl_opening_balance/import/validate": [
+  "GlOpeningBalanceImportScreen"
+ ],
+ "POST /api/gl/gl_period_close_request/:id/approve": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_period_close_request/:id/cancel": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_period_close_request/:id/reject": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_posting_period": [
+  "GlResetScreen",
+  "ImPeriodClosingScreen",
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_posting_period/:id/request_close": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_posting_period/verify_close_approver": [
+  "PeriodScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step1": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step2/confirm": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step3/confirm": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step4/confirm": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step5/confirm": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/step6/confirm": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/gl/gl_year_end_closing/:id/undo/:step": [
+  "YearEndClosingScreen"
+ ],
+ "POST /api/im/im_consignment_settlement": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "POST /api/im/im_consignment_settlement/preview": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "POST /api/im/im_consignment_settlement/return": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "POST /api/im/im_gl_account_setup/:doc_code": [
+  "ImGlAccountSetupScreen"
+ ],
+ "POST /api/im/im_item": [
+  "ImItemScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_item/import/confirm": [
+  "ImItemImportScreen"
+ ],
+ "POST /api/im/im_item/import/validate": [
+  "ImItemImportScreen"
+ ],
+ "POST /api/im/im_item_category": [
+  "ImItemCategoryScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_item_running": [
+  "ImItemRunningScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_location": [
+  "ImLocationScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_location/import/confirm": [
+  "ImLocationImportScreen"
+ ],
+ "POST /api/im/im_location/import/validate": [
+  "ImLocationImportScreen"
+ ],
+ "POST /api/im/im_opening_balance/import/confirm": [
+  "ImOpeningBalanceImportScreen"
+ ],
+ "POST /api/im/im_opening_balance/import/validate": [
+  "ImOpeningBalanceImportScreen"
+ ],
+ "POST /api/im/im_period_closing/:periodId/confirm": [
+  "ImPeriodClosingScreen"
+ ],
+ "POST /api/im/im_period_closing/:periodId/undo": [
+  "ImPeriodClosingScreen"
+ ],
+ "POST /api/im/im_price_change": [
+  "ImPriceChangeReportScreen",
+  "ImPriceChangeScreen"
+ ],
+ "POST /api/im/im_price_group": [
+  "ImPriceGroupScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_price_list": [
+  "ImPriceListScreen",
+  "ImResetScreen"
+ ],
+ "POST /api/im/im_price_list/import/parse": [
+  "ImPriceListScreen"
+ ],
+ "POST /api/im/im_stock_count": [
+  "ImConsignmentSettlementScreen",
+  "ImOpeningBalanceImportScreen",
+  "ImPeriodClosingScreen",
+  "ImStockCountCreateScreen",
+  "ImStockCountPrintScreen",
+  "ImStockCountRecordScreen",
+  "ImStockCountRunningScreen",
+  "ImStockCountSummaryScreen",
+  "ImStockCountVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "POST /api/im/im_stock_count/:id/import/confirm": [
+  "ImStockCountRecordScreen"
+ ],
+ "POST /api/im/im_stock_count/:id/import/validate": [
+  "ImStockCountRecordScreen"
+ ],
+ "POST /api/im/im_stock_count/:id/lines": [
+  "ImStockCountRecordScreen"
+ ],
+ "POST /api/im/im_stock_count_running": [
+  "ImStockCountRunningScreen"
+ ],
+ "POST /api/im/im_transaction": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "POST /api/im/im_transaction/gl_accounts": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "POST /api/im/im_transaction/mo_issue": [
+  "MoIssueScreen"
+ ],
+ "POST /api/im/im_transaction/mo_receipt": [
+  "MoReceiptScreen"
+ ],
+ "POST /api/im/im_uom": [
+  "ImResetScreen",
+  "ImUomScreen"
+ ],
+ "POST /api/im/im_uom_standard_conversion": [
+  "ImUomScreen"
+ ],
+ "POST /api/im/im_warehouse": [
+  "ImResetScreen",
+  "ImWarehouseScreen"
+ ],
+ "POST /api/im/print_form": [
+  "ImPrintFormDesignerScreen"
+ ],
+ "POST /api/im/print_form/:id/duplicate": [
+  "ImPrintFormDesignerScreen"
+ ],
+ "POST /api/im/print_form_source/:key/data": [
+  "ImPrintFormDesignerScreen",
+  "ImPrintGoodsReceiptScreen",
+  "ImPrintPaymentVoucherScreen",
+  "ImPrintPurchaseReturnScreen",
+  "ImPrintSalesCnDnScreen",
+  "ImPrintSalesInvoiceScreen",
+  "ImPrintStockMovementScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "POST /api/mo/mo_bom": [
+  "MoBomScreen"
+ ],
+ "POST /api/mo/mo_gl_account_setup/:doc_code": [
+  "MoGlAccountSetupScreen"
+ ],
+ "POST /api/mo/mo_header": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "POST /api/mo/mo_header/:id/explode": [
+  "MoExplodeSubAssemblyScreen"
+ ],
+ "POST /api/mo/mo_header/:id/receipt_preview": [
+  "MoReceiptScreen"
+ ],
+ "POST /api/mo/mo_work_center": [
+  "ImResetScreen",
+  "MoWorkCenterScreen"
+ ],
+ "POST /api/po/po_transaction": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "POST /api/po/po_transaction/bulk_close": [
+  "PoBulkCloseScreen"
+ ],
+ "POST /api/po/pr_transaction": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "POST /api/sa/attachment": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "POST /api/sa/auth/logout": [
+  "AccountScreen",
+  "ApAgingReportScreen",
+  "ApBulkPaymentScreen",
+  "ApCreditLimitReportScreen",
+  "ApDueReportScreen",
+  "ApFxGainLossReportScreen",
+  "ApFxRevaluationScreen",
+  "ApGlAccountSetupScreen",
+  "ApMovementReportScreen",
+  "ApPaymentReportScreen",
+  "ApPaymentRunRunningScreen",
+  "ApPaymentRunScreen",
+  "ApPreCloseCheckScreen",
+  "ApRemittanceAdviceScreen",
+  "ApTransactionReportScreen",
+  "ApTransactionScreen",
+  "ApVendorBalanceImportScreen",
+  "ApVendorGroupScreen",
+  "ApVendorImportScreen",
+  "ApVendorReportScreen",
+  "ApVendorRunningScreen",
+  "ApVendorScreen",
+  "ApWhtReportScreen",
+  "ApYearEndSetupScreen",
+  "ArAgingReportScreen",
+  "ArAllowanceRunScreen",
+  "ArBillingPlanReportScreen",
+  "ArBillingStatusReportScreen",
+  "ArBulkBillingScreen",
+  "ArCollectorScreen",
+  "ArCreditLimitReportScreen",
+  "ArCustomerBalanceImportScreen",
+  "ArCustomerGroupScreen",
+  "ArCustomerImportScreen",
+  "ArCustomerReportScreen",
+  "ArCustomerRunningScreen",
+  "ArCustomerScreen",
+  "ArDueReportScreen",
+  "ArFxGainLossReportScreen",
+  "ArFxRevaluationScreen",
+  "ArGlAccountSetupScreen",
+  "ArMovementReportScreen",
+  "ArPreCloseCheckScreen",
+  "ArReceiptPaymentReportScreen",
+  "ArTransactionReportScreen",
+  "ArTransactionScreen",
+  "ArWhtReportScreen",
+  "ArYearEndSetupScreen",
+  "BankScreen",
+  "BranchScreen",
+  "BusinessTypeScreen",
+  "CdWhtTypeScreen",
+  "ChartOfAccountsReportScreen",
+  "CmBankAccountScreen",
+  "CmBankFileExportScreen",
+  "CmBankFileFormatScreen",
+  "CmBankFxRevaluationScreen",
+  "CmBankGlReconcileReportScreen",
+  "CmBankOpeningBalanceScreen",
+  "CmBankReconcileScreen",
+  "CmBankScreen",
+  "CmBankStatementImportScreen",
+  "CmBankStatementScreen",
+  "CmBankTransactionReportScreen",
+  "CmCashFlowStatementScreen",
+  "CmCashPositionReportScreen",
+  "CmCheckPrintConfigScreen",
+  "CmCheckPrintScreen",
+  "CmCheckReportScreen",
+  "CmCheckbookScreen",
+  "CmDashboardScreen",
+  "CmFxGainLossReportScreen",
+  "CmPaymentMethodScreen",
+  "CmPostDatedCheckScreen",
+  "CmPreCloseCheckScreen",
+  "CmTransactionGlSetupScreen",
+  "CmTransactionScreen",
+  "CmYearEndScreen",
+  "CompanyProfileScreen",
+  "CurrencyScreen",
+  "DailyTransactionReportScreen",
+  "DocNumberBranchSetupScreen",
+  "FinancialReportBuilderScreen",
+  "GeneralLedgerReportScreen",
+  "GlEntryScreen",
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen",
+  "ImAccountingSettingScreen",
+  "ImConsignmentSettlementScreen",
+  "ImDlnBillingReportScreen",
+  "ImGlAccountSetupScreen",
+  "ImGrBillingReportScreen",
+  "ImItemCategoryScreen",
+  "ImItemReportScreen",
+  "ImItemRunningScreen",
+  "ImItemScreen",
+  "ImItemTransactionReportScreen",
+  "ImLocationScreen",
+  "ImOpeningBalanceImportScreen",
+  "ImPeriodClosingScreen",
+  "ImPriceChangeReportScreen",
+  "ImPriceChangeScreen",
+  "ImPriceGroupScreen",
+  "ImPriceListScreen",
+  "ImStockAgingReportScreen",
+  "ImStockBalanceByItemReportScreen",
+  "ImStockCountCreateScreen",
+  "ImStockCountPrintScreen",
+  "ImStockCountRecordScreen",
+  "ImStockCountRunningScreen",
+  "ImStockCountSummaryScreen",
+  "ImStockCountVarianceReportScreen",
+  "ImStockMovementReportScreen",
+  "ImTransactionReportScreen",
+  "ImTransactionScreen",
+  "ImUomScreen",
+  "ImWarehouseScreen",
+  "MenuScreen",
+  "MoBomCostReportScreen",
+  "MoBomScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoGlAccountSetupScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "MoWorkCenterScreen",
+  "ModuleDocumentScreen",
+  "PasswordPolicyScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SaModuleApproverScreen",
+  "SalesTerritoryScreen",
+  "SalespersonScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "TrialBalanceReportScreen",
+  "UserDocumentScreen",
+  "UserMenuScreen",
+  "UserScreen",
+  "VatRateScreen",
+  "VatReportScreen",
+  "YearEndClosingConfigScreen",
+  "ZipcodeScreen"
+ ],
+ "POST /api/sa/backup/instant/restore": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/instant/start": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/instant/stop": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/keep/:type": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/restore": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/restore-from-upload": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/schedules/:id": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/schedules/:id/start": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/backup/schedules/:id/stop": [
+  "ApResetScreen",
+  "ArResetScreen",
+  "BackupScreen",
+  "CmResetScreen",
+  "GlResetScreen",
+  "ImResetScreen",
+  "SaAuditLogResetScreen",
+  "SaSystemResetScreen"
+ ],
+ "POST /api/sa/sa_company": [
+  "CompanyProfileScreen"
+ ],
+ "POST /api/sa/sa_doc_number_branch/reset_many": [
+  "DocNumberResetScreen"
+ ],
+ "POST /api/sa/sa_doc_number_branch/reset_preview": [
+  "DocNumberResetScreen"
+ ],
+ "POST /api/sa/sa_group": [
+  "GroupManagementScreen"
+ ],
+ "POST /api/sa/sa_group_menu/:groupId/push_members": [
+  "GroupMenuManagementScreen",
+  "GroupUserManagementScreen"
+ ],
+ "POST /api/sa/sa_group_user/:groupId/:userId": [
+  "GroupUserManagementScreen"
+ ],
+ "POST /api/sa/sa_menu": [
+  "MenuScreen"
+ ],
+ "POST /api/sa/sa_menu/:menuId/doc_types": [
+  "SaModuleApproverScreen"
+ ],
+ "POST /api/sa/sa_menu/import": [
+  "MenuScreen"
+ ],
+ "POST /api/sa/sa_module_document": [
+  "ModuleDocumentScreen"
+ ],
+ "POST /api/sa/sa_module_document/:id/use_next_free": [
+  "DocNumberBranchSetupScreen",
+  "ModuleDocumentScreen"
+ ],
+ "POST /api/sa/sa_user": [
+  "UserScreen"
+ ],
+ "POST /api/sa/sa_user_menu/:userId/pull_groups": [
+  "UserMenuScreen"
+ ],
+ "POST /api/sa/system_reset": [
+  "SaSystemResetScreen"
+ ],
+ "POST /api/so/quote_transaction": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "POST /api/so/so_transaction": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "POST /api/so/so_transaction/bulk_close": [
+  "SoBulkCloseScreen"
+ ],
+ "PUT /api/ap/ap_bulk_payment/batches/:id/approve": [
+  "ApBulkPaymentScreen"
+ ],
+ "PUT /api/ap/ap_bulk_payment/batches/:id/pay": [
+  "ApBulkPaymentScreen"
+ ],
+ "PUT /api/ap/ap_bulk_payment/batches/:id/reject": [
+  "ApBulkPaymentScreen"
+ ],
+ "PUT /api/ap/ap_bulk_payment/batches/:id/reverse": [
+  "ApBulkPaymentScreen"
+ ],
+ "PUT /api/ap/ap_bulk_payment/batches/:id/submit": [
+  "ApBulkPaymentScreen"
+ ],
+ "PUT /api/ap/ap_fx_revaluation/:id/reverse": [
+  "ApFxRevaluationScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/approve": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/finalize": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/reject": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/reverse": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/submit": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_payment_run/:id/void": [
+  "ApPaymentRunScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/approve": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/post": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/reject": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/reverse": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/submit": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_transaction/:id/void": [
+  "ApTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ap/ap_vendor/:id": [
+  "ApVendorReportScreen",
+  "ApVendorScreen"
+ ],
+ "PUT /api/ap/ap_vendor_group/:id": [
+  "ApVendorGroupScreen"
+ ],
+ "PUT /api/ap/ap_year_end_setup": [
+  "ApYearEndSetupScreen"
+ ],
+ "PUT /api/ar/ar_allowance_rule": [
+  "ArResetScreen",
+  "ArYearEndSetupScreen"
+ ],
+ "PUT /api/ar/ar_allowance_run/:id/reverse": [
+  "ArAllowanceRunScreen",
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_collector/:id": [
+  "ArCollectorScreen"
+ ],
+ "PUT /api/ar/ar_customer/:id": [
+  "ArCustomerScreen"
+ ],
+ "PUT /api/ar/ar_customer_group/:id": [
+  "ArCustomerGroupScreen"
+ ],
+ "PUT /api/ar/ar_fx_revaluation/:id/reverse": [
+  "ArFxRevaluationScreen",
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/credit_approve": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/credit_reject": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/credit_request": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/credit_withdraw": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/reverse": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_transaction/:id/void": [
+  "ArTransactionScreen",
+  "CmTransactionScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_year_end_setup": [
+  "ArYearEndSetupScreen"
+ ],
+ "PUT /api/cd/cd_bank/:id": [
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "PUT /api/cd/cd_bank_branch/:id": [
+  "BankScreen",
+  "CmBankScreen"
+ ],
+ "PUT /api/cd/cd_branch/:id": [
+  "BranchScreen"
+ ],
+ "PUT /api/cd/cd_business_type/:id": [
+  "BusinessTypeScreen"
+ ],
+ "PUT /api/cd/cd_currency/:id": [
+  "CurrencyScreen"
+ ],
+ "PUT /api/cd/cd_sales_territory/:id": [
+  "SalesTerritoryScreen"
+ ],
+ "PUT /api/cd/cd_salesperson/:id": [
+  "SalespersonScreen"
+ ],
+ "PUT /api/cd/cd_vat_rate/:id": [
+  "VatRateScreen"
+ ],
+ "PUT /api/cd/cd_wht_type/:id": [
+  "CdWhtTypeScreen"
+ ],
+ "PUT /api/cd/cd_zipcode/:id": [
+  "ZipcodeScreen"
+ ],
+ "PUT /api/cm/cm_bank_account/:id": [
+  "CmBankAccountScreen"
+ ],
+ "PUT /api/cm/cm_bank_file_format/:id": [
+  "CmBankFileFormatScreen"
+ ],
+ "PUT /api/cm/cm_bank_fx_revaluation/:id": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "PUT /api/cm/cm_bank_fx_revaluation/:id/post": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "PUT /api/cm/cm_bank_fx_revaluation/:id/reverse": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "PUT /api/cm/cm_bank_fx_revaluation/:id/void": [
+  "CmBankFxRevaluationScreen"
+ ],
+ "PUT /api/cm/cm_bank_opening_balance": [
+  "CmBankFxRevaluationScreen",
+  "CmBankOpeningBalanceScreen",
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_bank_statement/:id": [
+  "CmBankStatementScreen"
+ ],
+ "PUT /api/cm/cm_bank_statement/:id/confirm": [
+  "CmBankStatementScreen"
+ ],
+ "PUT /api/cm/cm_bank_statement/:id/reverse": [
+  "CmBankStatementScreen"
+ ],
+ "PUT /api/cm/cm_bank_statement/:id/void": [
+  "CmBankStatementScreen"
+ ],
+ "PUT /api/cm/cm_bank_statement_line/:lineId": [
+  "CmBankStatementScreen"
+ ],
+ "PUT /api/cm/cm_check_print_config/:id": [
+  "CmCheckPrintConfigScreen"
+ ],
+ "PUT /api/cm/cm_checkbook/:id": [
+  "CmCheckbookScreen"
+ ],
+ "PUT /api/cm/cm_payment/:id/clear": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_payment/:id/unclear": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_payment_method/:id": [
+  "CmPaymentMethodScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id/cancel": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id/clear": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id/present": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id/return": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_post_dated_check/:id/revert": [
+  "CmPostDatedCheckScreen"
+ ],
+ "PUT /api/cm/cm_receipt/:id/bounce": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_receipt/:id/clear": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_receipt/:id/unclear": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_reconcile/statement_line/:id/unreconcile": [
+  "CmBankReconcileScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/approve": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/post": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/reject": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/reverse": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/submit": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_transaction/:id/void": [
+  "CmTransactionScreen",
+  "VatReportScreen"
+ ],
+ "PUT /api/cm/cm_year_end/:id/reopen": [
+  "CmYearEndScreen"
+ ],
+ "PUT /api/gl/gl_account/:id": [
+  "AccountScreen"
+ ],
+ "PUT /api/gl/gl_account/:id/move": [
+  "AccountScreen"
+ ],
+ "PUT /api/gl/gl_dimension_value/:id": [
+  "GlDimensionValueScreen"
+ ],
+ "PUT /api/gl/gl_dimension_value/:id/move": [
+  "GlDimensionValueScreen"
+ ],
+ "PUT /api/gl/gl_entry/:id": [
+  "GlEntryScreen"
+ ],
+ "PUT /api/gl/gl_fin_report/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fin_report/:id/reorder_cols": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fin_report/:id/reorder_rows": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fin_report_col/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fin_report_column/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fin_report_row/:id": [
+  "FinancialReportBuilderScreen"
+ ],
+ "PUT /api/gl/gl_fiscal_year/:id": [
+  "PeriodScreen"
+ ],
+ "PUT /api/gl/gl_posting_period/:id": [
+  "ImPeriodClosingScreen",
+  "PeriodScreen"
+ ],
+ "PUT /api/gl/gl_posting_period/:id/status": [
+  "ImPeriodClosingScreen",
+  "PeriodScreen"
+ ],
+ "PUT /api/im/im_accounting_setting": [
+  "ImAccountingSettingScreen"
+ ],
+ "PUT /api/im/im_consignment_settlement/:id/post": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "PUT /api/im/im_consignment_settlement/:id/reverse": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "PUT /api/im/im_consignment_settlement/:id/void": [
+  "ImConsignmentSettlementScreen"
+ ],
+ "PUT /api/im/im_item/:id": [
+  "ImItemScreen"
+ ],
+ "PUT /api/im/im_item_category/:id": [
+  "ImItemCategoryScreen"
+ ],
+ "PUT /api/im/im_item_category/:id/move": [
+  "ImItemCategoryScreen"
+ ],
+ "PUT /api/im/im_location/:id": [
+  "ImLocationScreen"
+ ],
+ "PUT /api/im/im_location/:id/move": [
+  "ImLocationScreen"
+ ],
+ "PUT /api/im/im_opening_balance/batch/:id/reverse": [
+  "ImOpeningBalanceImportScreen"
+ ],
+ "PUT /api/im/im_price_change/:id": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_change/:id/approve": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_change/:id/reject": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_change/:id/reverse": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_change/:id/submit": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_change/:id/void": [
+  "ImPriceChangeScreen"
+ ],
+ "PUT /api/im/im_price_group/:id": [
+  "ImPriceGroupScreen"
+ ],
+ "PUT /api/im/im_price_list/:id": [
+  "ImPriceListScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id": [
+  "ImStockCountCreateScreen",
+  "ImStockCountPrintScreen",
+  "ImStockCountRecordScreen",
+  "ImStockCountSummaryScreen",
+  "ImStockCountVarianceReportScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/approve": [
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/close": [
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/counts": [
+  "ImStockCountRecordScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/post": [
+  "ImStockCountCreateScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/print_count": [
+  "ImStockCountPrintScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/recount": [
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/reject": [
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/resync": [
+  "ImStockCountCreateScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/reverse": [
+  "ImStockCountCreateScreen",
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/submit": [
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_stock_count/:id/void": [
+  "ImStockCountCreateScreen",
+  "ImStockCountSummaryScreen"
+ ],
+ "PUT /api/im/im_transaction/:id": [
+  "ImDlnBillingReportScreen",
+  "ImGrBillingReportScreen",
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/credit_approve": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/credit_reject": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/credit_request": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/credit_withdraw": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/payment_approve": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/payment_reject": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/payment_request": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/payment_withdraw": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/post": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/post_billing": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/post_billing_ar": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/reverse_to_draft": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_transaction/:id/void": [
+  "ImTransactionScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen"
+ ],
+ "PUT /api/im/im_uom/:id": [
+  "ImUomScreen"
+ ],
+ "PUT /api/im/im_uom_standard_conversion/:id": [
+  "ImUomScreen"
+ ],
+ "PUT /api/im/im_warehouse/:id": [
+  "ImWarehouseScreen"
+ ],
+ "PUT /api/im/print_form/:id": [
+  "ImPrintFormDesignerScreen"
+ ],
+ "PUT /api/mo/mo_bom/:id": [
+  "MoBomScreen"
+ ],
+ "PUT /api/mo/mo_header/:id": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/approve": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/cancel": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/close": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/reject": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/release": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/reverse": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:id/submit": [
+  "MoBomCostReportScreen",
+  "MoCostVarianceReportScreen",
+  "MoExplodeSubAssemblyScreen",
+  "MoHeaderScreen",
+  "MoIssueScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoOperationTimeLogScreen",
+  "MoReceiptScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen"
+ ],
+ "PUT /api/mo/mo_header/:moId/operations/:opId/log_time": [
+  "MoOperationTimeLogScreen"
+ ],
+ "PUT /api/mo/mo_header/:moId/time_logs/:logId/reverse": [
+  "MoOperationTimeLogScreen"
+ ],
+ "PUT /api/mo/mo_work_center/:id": [
+  "MoWorkCenterScreen"
+ ],
+ "PUT /api/po/po_transaction/:id": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/approve": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/close": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/reject": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/reverse": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/submit": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/po_transaction/:id/void": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PoTransactionScreen",
+  "PrPoStatusReportScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/approve": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/close": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/reject": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/reverse": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/submit": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/po/pr_transaction/:id/void": [
+  "MoCostVarianceReportScreen",
+  "MoMaterialAvailabilityScreen",
+  "MoStatusReportScreen",
+  "MoWipValuationReportScreen",
+  "MoWorkCenterEfficiencyReportScreen",
+  "PoBulkCloseScreen",
+  "PoPendingReceiptReportScreen",
+  "PoReplenishmentReportScreen",
+  "PrPoStatusReportScreen",
+  "PrTransactionScreen",
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/sa/login_branding": [
+  "LoginBrandingScreen"
+ ],
+ "PUT /api/sa/perm/setting": [
+  "SaPermMapScreen"
+ ],
+ "PUT /api/sa/sa_company/:id": [
+  "CompanyProfileScreen"
+ ],
+ "PUT /api/sa/sa_doc_number_branch/:branchId/:docId": [
+  "DocNumberBranchSetupScreen"
+ ],
+ "PUT /api/sa/sa_group/:id": [
+  "GroupManagementScreen"
+ ],
+ "PUT /api/sa/sa_group_menu/:groupId": [
+  "GroupMenuManagementScreen"
+ ],
+ "PUT /api/sa/sa_menu/:id": [
+  "MenuScreen"
+ ],
+ "PUT /api/sa/sa_menu/:id/approval_config": [
+  "SaModuleApproverScreen"
+ ],
+ "PUT /api/sa/sa_menu/:id/move": [
+  "MenuScreen"
+ ],
+ "PUT /api/sa/sa_module_approver/reorder": [
+  "SaModuleApproverScreen"
+ ],
+ "PUT /api/sa/sa_module_document/:id": [
+  "ModuleDocumentScreen"
+ ],
+ "PUT /api/sa/sa_password_policy/:policy": [
+  "PasswordPolicyScreen"
+ ],
+ "PUT /api/sa/sa_smtp_config": [
+  "SaSmtpConfigScreen"
+ ],
+ "PUT /api/sa/sa_user/:id": [
+  "UserScreen"
+ ],
+ "PUT /api/sa/sa_user_branch/:userId": [
+  "UserScreen"
+ ],
+ "PUT /api/sa/sa_user_document/:userId": [
+  "UserDocumentScreen"
+ ],
+ "PUT /api/sa/sa_user_menu/:userId": [
+  "UserMenuScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/approve": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/close": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/reject": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/reverse": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/submit": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/quote_transaction/:id/void": [
+  "QuoteSoStatusReportScreen",
+  "QuoteTransactionScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/so/so_transaction/:id": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/approve": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/close": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/credit_approve": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/credit_reject": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/credit_request": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/credit_withdraw": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/reject": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/reverse": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/submit": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ],
+ "PUT /api/so/so_transaction/:id/void": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoTransactionScreen"
+ ]
+}

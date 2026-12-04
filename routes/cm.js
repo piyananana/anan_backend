@@ -197,7 +197,6 @@ router.get('/cm_bank_file_export/logs/:id',  cmBankFileExportController.getLog);
 router.post('/cm_bank_statement_import', cmBankStatementImportController.importStatement);
 router.post('/cm_bank_statement_import/check', cmBankStatementImportController.checkImport);
 router.get('/cm_bank_statement_import/profile/:bank_account_id', cmBankStatementImportController.getProfile);
-router.put('/cm_bank_statement_import/profile/:bank_account_id', cmBankStatementImportController.putProfile);
 
 // cm_post_dated_check — summary BEFORE /:id
 router.get('/cm_post_dated_check/summary',         cmPostDatedCheckController.getSummary);

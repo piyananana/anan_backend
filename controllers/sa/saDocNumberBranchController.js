@@ -38,93 +38,6 @@ const fetchByBranch = async (req, res) => {
   }
 };
 
-// PUT /api/sa/sa_doc_number_branch/:branchId
-// บันทึก config ของสาขา: configs = รายการที่ enable, ส่วนที่ไม่อยู่ใน list จะถูกลบ
-const upsertByBranch = async (req, res) => {
-  const { branchId } = req.params;
-  const { configs } = req.body; // [{doc_id, format_prefix, format_separator, format_suffix_date, running_length}]
-  const client = await req.dbPool.connect();
-  try {
-    await client.query('BEGIN');
-
-    const enabledDocIds = (configs || []).map(c => c.doc_id);
-
-    // Delete rows that are no longer enabled
-    if (enabledDocIds.length > 0) {
-      const placeholders = enabledDocIds.map((_, i) => `$${i + 2}`).join(',');
-      await client.query(
-        `DELETE FROM sa_doc_number_branch WHERE branch_id = $1 AND doc_id NOT IN (${placeholders})`,
-        [branchId, ...enabledDocIds]
-      );
-    } else {
-      await client.query('DELETE FROM sa_doc_number_branch WHERE branch_id = $1', [branchId]);
-    }
-
-    // Upsert enabled configs (preserve existing counter)
-    for (const c of (configs || [])) {
-      await client.query(`
-        INSERT INTO sa_doc_number_branch
-          (doc_id, branch_id, format_prefix, format_separator, format_suffix_date, running_length, next_running_number)
-        VALUES ($1, $2, $3, $4, $5, $6, 1)
-        ON CONFLICT (doc_id, branch_id) DO UPDATE SET
-          format_prefix      = EXCLUDED.format_prefix,
-          format_separator   = EXCLUDED.format_separator,
-          format_suffix_date = EXCLUDED.format_suffix_date,
-          running_length     = EXCLUDED.running_length
-      `, [
-        c.doc_id, branchId,
-        c.format_prefix      || null,
-        c.format_separator   || null,
-        c.format_suffix_date || null,
-        c.running_length     || null,
-      ]);
-    }
-
-    await client.query('COMMIT');
-    res.json({ success: true });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error upserting doc number branch config:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  } finally {
-    client.release();
-  }
-};
-
-// POST /api/sa/sa_doc_number_branch/reset
-// Reset running counter — ถ้า branch_id=null → reset global sa_module_document counter
-const resetCounter = async (req, res) => {
-  const { branch_id, doc_id, new_value } = req.body;
-  const client = await req.dbPool.connect();
-  try {
-    await client.query('BEGIN');
-    if (branch_id) {
-      const result = await client.query(
-        `UPDATE sa_doc_number_branch SET next_running_number = $1
-         WHERE branch_id = $2 AND doc_id = $3`,
-        [new_value, branch_id, doc_id]
-      );
-      if (result.rowCount === 0) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ error: 'ไม่พบการตั้งค่าสาขา กรุณาตั้งค่าก่อน reset' });
-      }
-    } else {
-      await client.query(
-        `UPDATE sa_module_document SET next_running_number = $1 WHERE id = $2`,
-        [new_value, doc_id]
-      );
-    }
-    await client.query('COMMIT');
-    res.json({ success: true });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error resetting counter:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  } finally {
-    client.release();
-  }
-};
-
 // PUT /api/sa/sa_doc_number_branch/:branchId/:docId — upsert single config
 const upsertSingle = async (req, res) => {
   const { branchId, docId } = req.params;
@@ -176,4 +89,4 @@ const deleteSingle = async (req, res) => {
   }
 };
 
-module.exports = { fetchByBranch, upsertByBranch, upsertSingle, deleteSingle, resetCounter };
+module.exports = { fetchByBranch, upsertSingle, deleteSingle };

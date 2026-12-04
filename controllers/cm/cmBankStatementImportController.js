@@ -34,17 +34,6 @@ const getProfile = async (req, res) => {
     finally { client.release(); }
 };
 
-// PUT /cm_bank_statement_import/profile/:bank_account_id  { settings }
-const putProfile = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureProfileTable(client);
-        await saveProfile(client, req.params.bank_account_id, req.body?.settings, req.headers.username);
-        res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-    finally { client.release(); }
-};
-
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const dupKey = (date, wd, dep, ref) => `${date}|${r2(wd).toFixed(2)}|${r2(dep).toFixed(2)}|${String(ref || '').trim().toUpperCase()}`;
@@ -241,4 +230,4 @@ const importStatement = async (req, res) => {
     } finally { client.release(); }
 };
 
-module.exports = { importStatement, checkImport, getProfile, putProfile };
+module.exports = { importStatement, checkImport, getProfile };

@@ -26,6 +26,7 @@ const saLoginBrandingController  = require('../controllers/sa/saLoginBrandingCon
 const saUserAuditLogController   = require('../controllers/sa/saUserAuditLogController');
 const saSystemResetController = require('../controllers/sa/saSystemResetController');
 const saAttachmentController     = require('../controllers/sa/saAttachmentController');
+const saPermController           = require('../controllers/sa/saPermController');
 
 const xlsx = require('xlsx'); // Import xlsx
 
@@ -170,8 +171,6 @@ router.get('/sa_module_document/sys_module_user/:sysModule/:userId', saModuleDoc
 router.post('/sa_module_document', saModuleDocumentController.addRow);
 router.put('/sa_module_document/:id', saModuleDocumentController.updateRow);
 router.delete('/sa_module_document/:id', saModuleDocumentController.deleteRow);
-router.delete('/sa_module_document', saModuleDocumentController.deleteRows);
-router.post('/sa_module_document/import', fileUpload.single('excelFile'), saModuleDocumentController.importDataExcel);
 router.get('/sa_module_document/export', saModuleDocumentController.exportDataExcel);
 
 // For saPasswordPolicyController
@@ -182,13 +181,11 @@ router.put('/sa_password_policy/:policy', saPasswordPolicyController.updatePolic
 // For saDocNumberBranchController
 router.get('/sa_doc_number_branch/overview', saMasterToolsController.docNumberBranchOverview);
 router.get('/sa_doc_number_branch', saDocNumberBranchController.fetchByBranch);
-router.put('/sa_doc_number_branch/:branchId', saDocNumberBranchController.upsertByBranch);
 router.put('/sa_doc_number_branch/:branchId/:docId', saDocNumberBranchController.upsertSingle);
 router.delete('/sa_doc_number_branch/:branchId/:docId', saDocNumberBranchController.deleteSingle);
 router.get('/sa_doc_number_branch/reset_list', saAuthController.requireAdmin, saMasterToolsController.docResetList);
 router.post('/sa_doc_number_branch/reset_preview', saAuthController.requireAdmin, saMasterToolsController.docResetPreview);
 router.post('/sa_doc_number_branch/reset_many', saAuthController.requireAdmin, saMasterToolsController.docResetMany);
-router.post('/sa_doc_number_branch/reset', saAuthController.requireAdmin, saDocNumberBranchController.resetCounter);
 
 // For saUserBranchController
 router.get('/sa_user_branch/:userId', saUserBranchController.getBranchesByUserId);
@@ -260,6 +257,11 @@ router.delete('/user_audit_log/reset',     saAuthController.requireDeveloper, sa
 // For saSystemResetController — ล้างธุรกรรมทุกโมดูลเพื่อเริ่มต้นใหม่ (ผู้พัฒนาระบบเท่านั้น)
 router.get('/system_reset/counts', saAuthController.requireDeveloper, saSystemResetController.getCounts);
 router.post('/system_reset',       saAuthController.requireDeveloper, saSystemResetController.resetAll);
+
+// ตรวจสิทธิ์ตามเมนูที่ backend — หน้าตรวจตารางจับคู่ + โหมด log/enforce (developer เท่านั้น, user 2026-12-04)
+router.get('/perm/overview', saAuthController.requireDeveloper, saPermController.getOverview);
+router.get('/perm/denials',  saAuthController.requireDeveloper, saPermController.getDenials);
+router.put('/perm/setting',  saAuthController.requireDeveloper, saPermController.updateSetting);
 
 // For saAttachmentController — ไฟล์แนบท้ายรายการ (generic, ใช้ร่วมกันได้ทุกโมดูล) — batch ต้องมาก่อน route เปล่า
 // ด้านล่างไม่ได้ เพราะเป็นคนละ path segment (/attachment/batch vs /attachment) จึงไม่ชนกัน

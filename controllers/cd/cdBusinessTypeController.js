@@ -106,22 +106,6 @@ const deleteRow = async (req, res) => {
     }
 };
 
-// DELETE all rows
-const deleteRows = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await client.query('BEGIN');
-        await client.query('DELETE FROM cd_business_type');
-        await client.query('COMMIT');
-        res.status(204).send();
-    } catch (err) {
-        await client.query('ROLLBACK');
-        console.error('Error deleting all business types:', err);
-        res.status(500).json({ error: 'Internal server error' });
-    } finally {
-        client.release();
-    }
-};
 
 module.exports = {
     fetchRows,
@@ -129,5 +113,4 @@ module.exports = {
     addRow,
     updateRow,
     deleteRow,
-    deleteRows,
 };

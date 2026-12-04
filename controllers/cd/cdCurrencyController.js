@@ -177,90 +177,7 @@ const deleteRow = async (req, res) => {
     }
 };
 
-// DELETE all rows
-const deleteRows = async (req, res) => {
-    try {
-        await req.dbPool.query('DELETE FROM cd_currency;');
-        res.status(200).json({ message: 'All rows has been deleted.' });
-    } catch (error) {
-        console.error('Error deleting all:', error);
-        res.status(500).json({ message: 'Internal server error' });
-    }
-};
 
-// POST import from Excel
-const importDataExcel = async (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ message: 'No Excel file uploaded.' });
-    }
-    const userName = req.headers.username;
-    try {
-        const workbook = xlsx.readFile(req.file.path);
-        const sheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[sheetName];
-        const jsonData = xlsx.utils.sheet_to_json(worksheet);
-
-        const client = await req.dbPool.connect();
-        
-        await client.query('BEGIN'); // เริ่ม transaction
-
-        const importedData = [];
-
-        for (const row of jsonData) {
-            try {
-                const currency_code = row.currency_code;
-                const currency_name_th = row.currency_name_th;
-                const currency_name_en = row.currency_name_en;
-                const base_rate = row.base_rate;
-                const base_currency_flag = row.base_currency_flag;
-                const symbol = row.symbol;
-                const num_of_decimal = row.num_of_decimal;
-                const is_active = row.is_active;
-                // ตรวจสอบค่าที่จำเป็นก่อนการ INSERT
-                if (!currency_code || !currency_name_th || !currency_name_en || !base_rate || 
-                    base_currency_flag === '' || num_of_decimal === '' || is_active === '') {
-                    throw new Error('Missing required data: subDistrict, district, province, zipcode.');
-                }
-
-                // เพิ่มเมนู
-                const insertResult = await client.query(
-                    `INSERT INTO cd_currency (currency_code, currency_name_th, currency_name_en, base_rate, 
-                        base_currency_flag, symbol, num_of_decimal, created_by, updated_by
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING *`,
-                    [currency_code, currency_name_th, currency_name_en, base_rate, 
-                        base_currency_flag, symbol, num_of_decimal, userName]
-                );
-                const newZipcode = insertResult.rows[0];
-
-                importedData.push(newZipcode);
-
-            } catch (innerErr) {
-                // บันทึก error ของแต่ละแถวและโยน error เพื่อ rollback ทั้งหมด
-                console.error(`Error processing row ${JSON.stringify(row)}: ${innerErr.message}`);
-                throw new Error(`Error processing row (sub district: ${row.subDistrict || 'N/A'}): ${innerErr.message}`);
-            }
-        }
-
-        await client.query('COMMIT'); // Commit transaction
-        if (client) client.release();
-        res.status(200).json({ message: 'Imported successfully.', importedCount: importedData.length });
-
-    } catch (err) {
-        if (client) await client.query('ROLLBACK'); // Rollback ถ้ามี error
-        console.error('Error importing:', err);
-        res.status(500).json({ error: 'Failed to import.', details: err.message });
-    } finally {
-        if (req.file) {
-            // ลบไฟล์ชั่วคราว
-            const fs = require('fs');
-            fs.unlink(req.file.path, (err) => {
-                if (err) console.error('Error deleting uploaded file:', err);
-            });
-        }
-        // if (client) client.release();
-    }
-    // res.status(501).json({ message: 'Not yet implemented' });
-};
 
 // GET export to Excel
 const exportDataExcel = async (req, res) => {
@@ -340,7 +257,5 @@ module.exports = {
     addRow,
     updateRow,
     deleteRow,
-    deleteRows,
-    importDataExcel,
     exportDataExcel
 };

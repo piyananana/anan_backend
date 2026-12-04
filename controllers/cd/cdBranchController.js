@@ -147,23 +147,6 @@ const deleteRow = async (req, res) => {
     }
 };
 
-// DELETE all rows
-const deleteRows = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await client.query('BEGIN');
-        await client.query('DELETE FROM cd_branch');
-        await client.query('COMMIT');
-        res.status(204).send();
-    } catch (err) {
-        await client.query('ROLLBACK');
-        console.error('Error deleting all:', err);
-        res.status(500).json({ error: 'Internal server error' });
-    } finally {
-        client.release();
-    }
-};
-
 // GET export to Excel
 const exportDataExcel = async (req, res) => {
     try {
@@ -217,6 +200,5 @@ module.exports = {
     addRow,
     updateRow,
     deleteRow,
-    deleteRows,
     exportDataExcel,
 };

@@ -338,106 +338,6 @@ const deleteRows = async (req, res) => {
     }
 };
 
-// POST import from Excel
-const importDataExcel = async (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ message: 'No Excel file uploaded.' });
-    }
-
-//     try {
-//         const workbook = xlsx.readFile(req.file.path);
-//         const sheetName = workbook.SheetNames[0];
-//         const worksheet = workbook.Sheets[sheetName];
-//         const jsonData = xlsx.utils.sheet_to_json(worksheet);
-
-//         const client = await req.dbPool.connect();
-        
-//         await client.query('BEGIN'); // เริ่ม transaction
-
-//         const importedMenu = [];
-
-//         for (const row of jsonData) {
-//             try {
-//                 // --- ปรับปรุงการแปลงค่าจาก Excel ที่นี่ ---
-
-//                 // parentId: ควรจะเป็น null ถ้าว่างเปล่า หรือเป็นตัวเลข
-//                 // ตรวจสอบให้แน่ใจว่าค่าที่ได้จาก Excel ไม่ใช่ String "NULL" แต่เป็นค่าที่ว่างเปล่า (undefined, null, "")
-//                 let parentId = null;
-//                 if (row.parentId !== undefined && row.parentId !== null && String(row.parentId).trim() !== '' && String(row.parentId).trim().toLowerCase() !== 'null') {
-//                     parentId = parseInt(row.parentId, 10);
-//                     if (isNaN(parentId)) {
-//                         throw new Error(`Invalid parentId: "${row.parentId}". Must be a number or blank.`);
-//                     }
-//                 }
-
-//                 const menuName = row.menuName;
-//                 const menuType = row.menuType;
-//                 const targetPath = (row.targetPath === undefined || String(row.targetPath).trim() === '' || String(row.targetPath).trim().toLowerCase() === 'null') ? null : String(row.targetPath);
-
-//                 // sortOrder: ต้องเป็นตัวเลข และต้องมีค่า
-//                 let sortOrder = parseInt(row.sortOrder, 10);
-//                 if (isNaN(sortOrder)) {
-//                     throw new Error(`Invalid sortOrder: "${row.sortOrder}". Must be a number.`);
-//                 }
-
-//                 // isActive: แปลง 'TRUE'/'FALSE' (ไม่สนใจ case) เป็น boolean
-//                 const isActive = String(row.isActive).toLowerCase() === 'true';
-
-//                 // contentType: ควรเป็น null ถ้าว่างเปล่า
-//                 const contentType = (row.contentType === undefined || String(row.contentType).trim() === '' || String(row.contentType).trim().toLowerCase() === 'null') ? null : String(row.contentType);
-
-//                 // contentData: ควรเป็น null ถ้าว่างเปล่า
-//                 const contentData = (row.contentData === undefined || String(row.contentData).trim() === '' || String(row.contentData).trim().toLowerCase() === 'null') ? null : String(row.contentData);
-
-
-//                 // ตรวจสอบค่าที่จำเป็นก่อนการ INSERT
-//                 if (!menuName || !menuType || isNaN(sortOrder)) { // isNaN(sortOrder) ควรจะถูกดักไปตั้งแต่ด้านบนแล้ว
-//                     throw new Error('Missing required data: menuName, menuType, or sortOrder.');
-//                 }
-
-//                 // เพิ่มเมนู
-//                 const menuInsertResult = await client.query(
-//                     `INSERT INTO sa_menu (parent_id, menu_name, menu_type, target_path, sort_order, is_active)
-//                      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-//                     [parentId, menuName, menuType, targetPath, sortOrder, isActive]
-//                 );
-//                 const newMenu = menuInsertResult.rows[0];
-
-//                 // เพิ่ม content ถ้ามี
-//                 if (contentType && contentData) {
-//                     await client.query(
-//                         `INSERT INTO sa_menu_content (menu_id, content_type, content_data)
-//                          VALUES ($1, $2, $3)`,
-//                         [newMenu.id, contentType, contentData]
-//                     );
-//                 }
-//                 importedMenu.push(newMenu);
-
-//             } catch (innerErr) {
-//                 // บันทึก error ของแต่ละแถวและโยน error เพื่อ rollback ทั้งหมด
-//                 console.error(`Error processing row ${JSON.stringify(row)}: ${innerErr.message}`);
-//                 throw new Error(`Error processing row (Menu Name: ${row.menuName || 'N/A'}): ${innerErr.message}`);
-//             }
-//         }
-
-//         await client.query('COMMIT'); // Commit transaction
-//         res.status(200).json({ message: 'Menu imported successfully.', importedCount: importedMenu.length });
-
-//     } catch (err) {
-//         if (client) await client.query('ROLLBACK'); // Rollback ถ้ามี error
-//         console.error('Error importing sa_menu:', err);
-//         res.status(500).json({ error: 'Failed to import sa_menu.', details: err.message });
-//     } finally {
-//         if (req.file) {
-//             // ลบไฟล์ชั่วคราว
-//             const fs = require('fs');
-//             fs.unlink(req.file.path, (err) => {
-//                 if (err) console.error('Error deleting uploaded file:', err);
-//             });
-//         }
-//         if (client) client.release();
-//     }
-};
 
 // GET export to Excel
 const exportDataExcel = async (req, res) => {
@@ -491,6 +391,5 @@ module.exports = {
     updateRow,
     deleteRow,
     deleteRows,
-    importDataExcel,
     exportDataExcel,
 };

@@ -24,7 +24,6 @@ router.get('/cd_branch/:id/summary', cdMasterToolsController.fetchBranchSummary)
 router.post('/cd_branch', cdBranchController.addRow);
 router.put('/cd_branch/:id', cdBranchController.updateRow);
 router.delete('/cd_branch/:id', cdBranchController.deleteRow);
-router.delete('/cd_branch', cdBranchController.deleteRows);
 router.get('/cd_branch/export', cdBranchController.exportDataExcel);
 
 // Router สำหรับจัดการข้อมูลประเภทธุรกิจ
@@ -35,7 +34,6 @@ router.get('/cd_business_type', cdBusinessTypeController.fetchRows);
 router.post('/cd_business_type', cdBusinessTypeController.addRow);
 router.put('/cd_business_type/:id', cdBusinessTypeController.updateRow);
 router.delete('/cd_business_type/:id', cdBusinessTypeController.deleteRow);
-router.delete('/cd_business_type', cdBusinessTypeController.deleteRows);
 
 // Router สำหรับจัดการข้อมูลสกุลเงิน
 router.get('/cd_currency/usage', cdMasterToolsController.fetchCurrencyUsage);
@@ -46,8 +44,6 @@ router.get('/cd_currency/base_change_impact', cdCurrencyController.baseChangeImp
 router.post('/cd_currency', cdCurrencyController.addRow);
 router.put('/cd_currency/:id', cdCurrencyController.updateRow);
 router.delete('/cd_currency/:id', cdCurrencyController.deleteRow);
-router.delete('/cd_currency', cdCurrencyController.deleteRows);
-router.post('/cd_currency/import', fileUpload.single('excelFile'), cdCurrencyController.importDataExcel);
 router.get('/cd_currency/export', cdCurrencyController.exportDataExcel);
 
 // Router สำหรับจัดการข้อมูลรหัสไปรษณีย์

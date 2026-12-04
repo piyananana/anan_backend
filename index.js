@@ -5,6 +5,7 @@ require('dotenv').config();
 const path = require('path');
 const dbMiddleware = require('./middlewares/dbMiddleware'); 
 const { authMiddleware } = require('./middlewares/authMiddleware');
+const perm = require('./middlewares/permMiddleware');
 const history = require('connect-history-api-fallback');
 
 const app = express();
@@ -21,6 +22,7 @@ app.use(express.static(flutterWebPath));
 
 app.use(dbMiddleware);
 app.use(authMiddleware); // ตรวจ token ทุก /api ยกเว้นล็อกอิน/รายชื่อฐานข้อมูล/หน้าล็อกอิน — ผู้ใช้มาจาก token เท่านั้น
+app.use(perm.permMiddleware); // ตรวจสิทธิ์ตามเมนู (config/permMap.json) — router ต้อง mount ผ่าน mountApi ด้านล่าง
 
 // *** เพิ่ม Middleware 'history' ก่อนการให้บริการไฟล์ static ***
 // โดยให้แน่ใจว่าไฟล์ที่ถูกเรียกใช้ไม่ใช่เส้นทาง API
@@ -40,56 +42,57 @@ app.get('/', (req, res) => {
     res.sendFile(path.join(flutterWebPath, 'index.html'));
 });
 
-// ROUTES
+// ROUTES — mountApi = app.use + ลงทะเบียนให้ตัวตรวจสิทธิ์รู้จัก route
+const mountApi = (mount, router) => { perm.register(mount, router); app.use(mount, router); };
 // cd = Common Data
 const cdRoutes = require('./routes/cd');
-app.use('/api/cd', cdRoutes);
+mountApi('/api/cd', cdRoutes);
 // ----------------
 
 // gl = General Ledger
 const glRoutes = require('./routes/gl');
-app.use('/api/gl', glRoutes);
+mountApi('/api/gl', glRoutes);
 // ----------------
 
 // ar = Accounts Receivable
 const arRoutes = require('./routes/ar');
-app.use('/api/ar', arRoutes);
+mountApi('/api/ar', arRoutes);
 // ----------------
 
 // vt = VAT Transactions
 const vtRoutes = require('./routes/vt');
-app.use('/api/vt', vtRoutes);
+mountApi('/api/vt', vtRoutes);
 // ----------------
 
 // ap = Accounts Payable
 const apRoutes = require('./routes/ap');
-app.use('/api/ap', apRoutes);
+mountApi('/api/ap', apRoutes);
 // ----------------
 
 // cm = Cash Management
 const cmRoutes = require('./routes/cm');
-app.use('/api/cm', cmRoutes);
+mountApi('/api/cm', cmRoutes);
 // ----------------
 
 // im = Inventory Management
 const imRoutes = require('./routes/im');
-app.use('/api/im', imRoutes);
+mountApi('/api/im', imRoutes);
 // ----------------
 
 // po = Purchasing (Purchase Order + Purchase Requisition, รวมกันเพราะ PR เป็นส่วนหนึ่งของ workflow จัดซื้อเดียวกัน
 // — pr_transaction/* จึงย้ายมาอยู่ใต้ /api/po ด้วย ไม่มี /api/pr แยกต่างหากอีกต่อไป)
 const poRoutes = require('./routes/po');
-app.use('/api/po', poRoutes);
+mountApi('/api/po', poRoutes);
 // ----------------
 
 // so = Sales (Sale Order) — มิเรอร์ po (Purchase Order) ฝั่งขาย
 const soRoutes = require('./routes/so');
-app.use('/api/so', soRoutes);
+mountApi('/api/so', soRoutes);
 // ----------------
 
 // mo = Manufacturing (Manufacturing Order) — sys_module='61'
 const moRoutes = require('./routes/mo');
-app.use('/api/mo', moRoutes);
+mountApi('/api/mo', moRoutes);
 // ----------------
 
 // sa = System Administration
@@ -98,7 +101,7 @@ const saPasswordPolicyController = require('./controllers/sa/saPasswordPolicyCon
 const saBackupService = require('./services/saBackupService');
 const saDatabaseService = require('./services/saDatabaseService');
 const { dropLegacyTables } = require('./utils/legacyCleanup');
-app.use('/api/sa', saRoutes);
+mountApi('/api/sa', saRoutes);
 // ----------------
 
 app.use('/public', express.static(path.join(__dirname, 'public')));

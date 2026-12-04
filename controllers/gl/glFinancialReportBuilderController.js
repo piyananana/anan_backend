@@ -173,26 +173,6 @@ const updateReport = async (req, res) => {
     }
 };
 
-const deleteReport = async (req, res) => {
-    const { id } = req.params;
-    const client = await req.dbPool.connect();
-    try {
-        // ลบ columns ก่อน แล้วลบ rows แล้วลบ master
-        const rowRes = await client.query(`SELECT id FROM gl_fin_report_row WHERE report_id=$1`, [id]);
-        const rowIds = rowRes.rows.map(r => r.id);
-        if (rowIds.length > 0) {
-            await client.query(`DELETE FROM gl_fin_report_column WHERE row_id = ANY($1::int[])`, [rowIds]);
-        }
-        await client.query(`DELETE FROM gl_fin_report_row WHERE report_id=$1`, [id]);
-        await client.query(`DELETE FROM gl_fin_report WHERE id=$1`, [id]);
-        res.status(204).send();
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    } finally {
-        client.release();
-    }
-};
-
 // --- gl_fin_report_row ---
 
 const getRows = async (req, res) => {
@@ -883,7 +863,7 @@ const deleteReportCol = async (req, res) => {
 };
 
 module.exports = {
-    getReports, createReport, updateReport, deleteReport,
+    getReports, createReport, updateReport,
     getRows, createRow, updateRow, deleteRow, reorderRows, getAccountMapping,
     createColumn, updateColumn, deleteColumn,
     getReportCols, createReportCol, updateReportCol, deleteReportCol, reorderReportCols,
