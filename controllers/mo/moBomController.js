@@ -488,7 +488,8 @@ const deleteRow = async (req, res) => {
 // ต้นทุนแปรรูปต่อชั้นคำนวณแบบเดียวกับ computeMoReceiptUnitCost ทุกประการ แต่ใช้ชั่วโมง "มาตรฐาน" จากสูตร
 // (standard_labor_hours/standard_machine_hours/setup_hours) แทนชั่วโมงจริงที่เกิดขึ้น เพราะเป็นการประมาณต้นทุน
 // ก่อนผลิตจริง ไม่ใช่ต้นทุนที่เกิดขึ้นแล้ว — visiting (Set) ป้องกัน BOM อ้างอิงกันเป็นวง (circular reference)
-const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set()) => {
+// costOf (ไม่บังคับ): Map(item_id -> ต้นทุนต่อหน่วยหลัก) แทนต้นทุนมาตรฐาน — รายงานต้นทุนตามสูตรเลือกได้ 3 แบบ (2026-12-04)
+const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set(), costOf = null) => {
     if (visiting.has(bomHeaderId)) {
         throw new Error(`พบสูตรการผลิตอ้างอิงกันเป็นวง (circular BOM reference) ที่ bom_header_id=${bomHeaderId}`);
     }
@@ -511,6 +512,7 @@ const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set())
     `, [bomHeaderId]);
 
     let materialCost = 0;
+    let missingCost = 0; // ส่วนประกอบ (รวมในสูตรย่อย) ที่ไม่มีต้นทุน — คิดเป็น 0
     const breakdown = [];
     for (const d of detailsRes.rows) {
         let subBomHeaderId = d.component_bom_header_id;
@@ -521,11 +523,13 @@ const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set())
         let unitCost;
         let isSubAssembly = false;
         if (subBomHeaderId) {
-            const sub = await computeBomRolledUpCost(client, subBomHeaderId, visiting);
+            const sub = await computeBomRolledUpCost(client, subBomHeaderId, visiting, costOf);
+            missingCost += sub.missingCost || 0;
             unitCost = sub.baseUnitCost; // ต้นทุนต่อหน่วยหลักของสินค้าย่อย
             isSubAssembly = true;
         } else {
-            unitCost = Number(d.component_standard_cost) || 0;
+            unitCost = costOf ? (Number(costOf.get(Number(d.component_item_id))) || 0) : (Number(d.component_standard_cost) || 0);
+            if (unitCost <= 0) missingCost++;
         }
         // ต้นทุนมาตรฐาน/ต้นทุนสินค้าย่อยเป็นต่อหน่วยหลัก — ต้นทุนต่อหน่วยของบรรทัด = × อัตราแปลงของบรรทัด
         unitCost *= Number(d.conversion_factor) || 1;
@@ -537,6 +541,7 @@ const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set())
             component_item_name_th: d.component_item_name_th, component_item_name_en: d.component_item_name_en,
             quantity_per: Number(d.quantity_per), scrap_percent: Number(d.scrap_percent),
             unit_cost: unitCost, line_total: lineTotal, is_sub_assembly: isSubAssembly,
+            sub_bom_header_id: isSubAssembly ? subBomHeaderId : null, missing_cost: !isSubAssembly && unitCost <= 0,
         });
     }
 
@@ -567,41 +572,8 @@ const computeBomRolledUpCost = async (client, bomHeaderId, visiting = new Set())
         // unitCost = ต่อหน่วยผลผลิตของสูตร (output_uom), baseUnitCost = ต่อหน่วยหลักของสินค้าที่ผลิต (ใช้กับสูตรแม่)
         materialCost, conversionCost, totalCost, unitCost: totalCost / bomQty,
         baseUnitCost: totalCost / (bomQty * (Number(bom.output_conversion_factor) || 1)),
-        breakdown,
+        breakdown, missingCost,
     };
-};
-
-const fetchCostRollupReport = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureMoBomTable(client);
-        const { bom_header_id, search } = req.query;
-        let query = `
-            SELECT h.id FROM mo_bom_header h LEFT JOIN im_item pi ON pi.id = h.parent_item_id
-            WHERE h.is_active = true`;
-        const params = [];
-        let pi2 = 1;
-        if (bom_header_id) { params.push(bom_header_id); query += ` AND h.id = $${pi2++}`; }
-        if (search) {
-            params.push(`%${search.toUpperCase()}%`);
-            query += ` AND UPPER(COALESCE(pi.item_code,'')) LIKE $${pi2++}`;
-        }
-        query += ` ORDER BY h.id`;
-        const idsRes = await client.query(query, params);
-
-        const rows = [];
-        for (const row of idsRes.rows) {
-            try {
-                rows.push(await computeBomRolledUpCost(client, row.id, new Set()));
-            } catch (err) {
-                rows.push({ bomHeaderId: row.id, error: err.message });
-            }
-        }
-        res.status(200).json(rows);
-    } catch (error) {
-        console.error('Error fetching BOM cost rollup report:', error);
-        res.status(500).json({ message: 'Internal server error' });
-    } finally { client.release(); }
 };
 
 // --- Where-Used — หาว่าสินค้า (component) ชิ้นหนึ่งถูกใช้เป็นส่วนประกอบของ BOM ไหนบ้าง (เฉพาะชั้นตรง ไม่ไล่ลึก
@@ -642,5 +614,5 @@ const fetchWhereUsedReport = async (req, res) => {
 
 module.exports = {
     ensureMoBomTable, fetchRows, fetchRow, addRow, updateRow, deleteRow, ISSUE_METHODS, COSTING_METHODS, COSTING_MODES,
-    computeBomRolledUpCost, fetchCostRollupReport, fetchWhereUsedReport,
+    computeBomRolledUpCost, fetchWhereUsedReport,
 };

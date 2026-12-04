@@ -6,6 +6,7 @@ const moBomController = require('../controllers/mo/moBomController');
 const moWorkCenterController = require('../controllers/mo/moWorkCenterController');
 const moMasterToolsController = require('../controllers/mo/moMasterToolsController');
 const moHeaderController = require('../controllers/mo/moHeaderController');
+const moReportController = require('../controllers/mo/moReportController'); // รายงาน MO 5 ตัว (2026-12-04)
 const moGlAccountSetupController = require('../controllers/mo/moGlAccountSetupController');
 const { rejectHeaderAccounts } = require('../utils/glAccountGuard');
 
@@ -13,7 +14,7 @@ const { rejectHeaderAccounts } = require('../utils/glAccountGuard');
 router.get('/mo_bom',        moBomController.fetchRows);
 router.get('/mo_bom/costs', moMasterToolsController.fetchBomCosts);
 router.get('/mo_bom/:id/summary', moMasterToolsController.fetchBomSummary);
-router.get('/mo_bom/report/cost_rollup', moBomController.fetchCostRollupReport); // ต้องมาก่อน /mo_bom/:id ด้านล่าง
+router.get('/mo_bom/report/cost_rollup', moReportController.fetchCostRollupReport); // ต้องมาก่อน /mo_bom/:id ด้านล่าง
 router.get('/mo_bom/report/where_used',  moBomController.fetchWhereUsedReport);  // ต้องมาก่อน /mo_bom/:id ด้านล่าง
 router.get('/mo_bom/:id',    moBomController.fetchRow);
 router.post('/mo_bom',       moBomController.addRow);
@@ -25,7 +26,8 @@ router.get('/mo_work_center',        moWorkCenterController.fetchRows);
 router.get('/mo_work_center/active', moWorkCenterController.fetchActiveRows);
 router.get('/mo_work_center/usage', moMasterToolsController.fetchWorkCenterUsage);
 router.get('/mo_work_center/:id/summary', moMasterToolsController.fetchWorkCenterSummary); // ต้องมาก่อน /:id ด้านล่าง
-router.get('/mo_work_center/report/efficiency', moWorkCenterController.fetchEfficiencyReport); // ต้องมาก่อน /:id ด้านล่าง
+router.get('/mo_work_center/report/efficiency/logs', moReportController.fetchEfficiencyLogs);
+router.get('/mo_work_center/report/efficiency', moReportController.fetchEfficiencyReport); // ต้องมาก่อน /:id ด้านล่าง
 router.get('/mo_work_center/:id',    moWorkCenterController.fetchRow);
 router.post('/mo_work_center',       moWorkCenterController.addRow);
 router.put('/mo_work_center/:id',    moWorkCenterController.updateRow);
@@ -34,9 +36,9 @@ router.delete('/mo_work_center/:id', moWorkCenterController.deleteRow);
 // mo_header (ใบสั่งผลิต) + mo_component_detail/mo_output_detail/mo_operation_detail
 router.get('/mo_header',             moHeaderController.fetchRows);
 router.get('/mo_header/my_pending',  moHeaderController.fetchMyPending);
-router.get('/mo_header/report/status', moHeaderController.fetchStatusReport);
-router.get('/mo_header/report/cost_variance', moHeaderController.fetchCostVarianceReport);
-router.get('/mo_header/report/wip_valuation', moHeaderController.fetchWipValuationReport);
+router.get('/mo_header/report/status', moReportController.fetchStatusReport);
+router.get('/mo_header/report/cost_variance', moReportController.fetchCostVarianceReport);
+router.get('/mo_header/report/wip_valuation', moReportController.fetchWipValuationReport);
 router.get('/mo_header/:id',         moHeaderController.fetchRow);
 router.post('/mo_header',            moHeaderController.createTransaction);
 router.put('/mo_header/:id',         moHeaderController.updateTransaction);
