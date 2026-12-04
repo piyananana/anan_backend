@@ -133,7 +133,7 @@ const undoStep = async (req, res) => {
   const { id } = req.params;
   const step = Number(req.params.step);
   const reason = (req.body?.reason || '').trim();
-  const userId = req.body?.user_id || req.headers['userid'] || null;
+  const userId = req.headers['userid'] || null;
   const cols = STEP_COLS[step];
   if (!cols) return res.status(400).json({ message: 'Only steps 2-5 can be undone' });
   if (!reason) return res.status(400).json({ message: 'กรุณาระบุเหตุผล' });

@@ -29,13 +29,13 @@ const IM_CHECK_TYPES = ['30', '31', '32', '35', '40', '45'];
 const IM_CREDIT_TYPES = ['35', '40'];
 
 const { calcLineAmounts, netUnitPriceSql, ensureImPriceColumns, ensureSoPriceColumns, lineAmountsLc } = require('./vatCalc');
+const { makeEnsureOnce } = require('./schemaOnce');
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
-const ensured = new Set();
-// เรียกด้วย pool (นอก transaction)
-const ensureCreditSchema = async (db) => {
-  const dbName = db.options?.database || db.database;
-  if (dbName && ensured.has(dbName)) return;
+// จำว่าเพิ่มคอลัมน์แล้วเมื่อเห็นใน catalog เท่านั้น (เรียกใน transaction ที่ rollback ได้ — ไม่จำผิด)
+const ensureCreditColumns = makeEnsureOnce(
+  ['ar_transaction', 'im_transaction', 'so_transaction'].map(t => [t, 'credit_requested_at']),
+  async (db) => {
   for (const t of ['ar_transaction', 'im_transaction', 'so_transaction']) {
     await db.query(`ALTER TABLE IF EXISTS ${t}
       ADD COLUMN IF NOT EXISTS credit_status        VARCHAR(10),
@@ -46,10 +46,12 @@ const ensureCreditSchema = async (db) => {
       ADD COLUMN IF NOT EXISTS credit_requested_by  VARCHAR(100),
       ADD COLUMN IF NOT EXISTS credit_requested_at  TIMESTAMPTZ`);
   }
+  }, { strict: false });
+const ensureCreditSchema = async (db) => {
+  await ensureCreditColumns(db);
   await DA.ensureDocApprovalSchema(db); // คิวผู้อนุมัติ + sa_menu.no_approver_action
   await ensureImPriceColumns(db); // ยอดใบส่งสินค้ารอตั้งหนี้คิดตามส่วนลด/ราคารวม VAT
   await ensureSoPriceColumns(db); // ยอดใบสั่งขาย (รวม VAT หลังส่วนลด)
-  if (dbName) ensured.add(dbName);
 };
 
 // วงเงิน + ยอดคงค้างของลูกค้า (ไม่รวมเอกสารที่กำลังตรวจ)

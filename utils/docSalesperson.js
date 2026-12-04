@@ -9,14 +9,16 @@
 // (snapshot) เพื่อให้รายงานย้อนหลังไม่เปลี่ยนตามเมื่อแก้สัดส่วนที่ลูกค้าภายหลัง — บันทึกร่างซ้ำ = ดึงค่าล่าสุดอีกครั้ง
 // โพสต์/อนุมัติแล้วแก้ไม่ได้ ค่าจึงตรึงไว้
 
-const ensured = new Set();
+const { makeEnsureOnce } = require('./schemaOnce');
+const ensurers = new Map(); // ตารางลูก → makeEnsureOnce
 
 // สร้างตารางลูก (idempotent) — table = ชื่อตารางลูก, parent = ตารางแม่, fk = คอลัมน์อ้างอิงแม่
+// จำว่าสร้างแล้วเมื่อเห็นตารางใน catalog เท่านั้น (เรียกใน transaction ที่ rollback ได้ — ไม่จำผิด)
 const ensureSalespersonTable = async (db, table, parent, fk) => {
-  // จำว่าสร้างแล้วต่อฐานข้อมูล — เรียกด้วย pool (นอก transaction) เพื่อไม่ให้จำผิดถ้า transaction ถูก rollback
-  const dbName = db.options?.database || db.database;
-  const key = `${dbName}:${table}`;
-  if (dbName && ensured.has(key)) return;
+  if (!ensurers.has(table)) ensurers.set(table, makeEnsureOnce([[table, 'share_amount']], (d) => createSalespersonTable(d, table, parent, fk)));
+  await ensurers.get(table)(db);
+};
+const createSalespersonTable = async (db, table, parent, fk) => {
   await db.query(`
     CREATE TABLE IF NOT EXISTS ${table} (
       id             SERIAL PRIMARY KEY,
@@ -29,7 +31,6 @@ const ensureSalespersonTable = async (db, table, parent, fk) => {
       UNIQUE (${fk}, salesperson_id)
     )`);
   await db.query(`CREATE INDEX IF NOT EXISTS idx_${table}_sp ON ${table} (salesperson_id)`);
-  if (dbName) ensured.add(key);
 };
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;

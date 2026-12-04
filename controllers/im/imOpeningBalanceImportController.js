@@ -670,7 +670,7 @@ const reverseBatch = async (req, res) => {
         await client.query(`UPDATE im_opening_balance_batch SET reversed_at=NOW(), reversed_by=$1, reverse_reason=$2 WHERE id=$3`, [userName, reason, id]);
         await logReverse(client, {
             sysModule: '31', tableName: 'im_opening_balance_batch', recordId: Number(id), docNo: batchNo(id),
-            fromStatus: 'Posted', toStatus: 'Reversed', reason, userId: req.body?.user_id || req.headers.userid || null,
+            fromStatus: 'Posted', toStatus: 'Reversed', reason, userId: req.headers.userid || null,
         });
         await client.query('COMMIT');
         res.status(200).json({ reversed: true, line_count: rows.length, restored: restore.length });

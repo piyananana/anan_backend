@@ -1,6 +1,5 @@
 // controllers/cm/cmPaymentController.js
 const { today } = require('../../utils/dateUtil');
-const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
 'use strict';
@@ -65,8 +64,7 @@ const BASE_SELECT = `
 // รายการจ่ายเงินผ่านธนาคาร: ส่วนใหญ่สร้างโดยใบจ่ายเงิน AP / จ่ายชำระแบบกลุ่ม ตอนโพสต์ (ใช้รายการบัญชีของต้นทาง)
 // - เคลียร์ / ยกเลิกการเคลียร์: เปลี่ยนสถานะอย่างเดียว ไม่กระทบบัญชี — ยกเลิกการเคลียร์ไม่ได้เมื่อกระทบยอดแล้ว
 //   หรืองวด CM ของวันที่เคลียร์ปิดแล้ว
-// - ยกเลิก: รายการที่มาจาก AP ต้องยกเลิกที่เอกสารต้นทาง (ไม่เช่นนั้นยอด CM กับบัญชีจะไม่ตรงกัน)
-//   ยกเลิกในหน้านี้ได้เฉพาะรายการที่บันทึกเองในหน้านี้ (ไม่มีรายการบัญชี)
+// - เคลียร์ / ยกเลิกการเคลียร์ใช้จากหน้ากระทบยอดธนาคาร, GET list ใช้ที่หน้าใบแจ้งการชำระเงิน AP (user 2026-12-04)
 const getUnclearBlock = (p) => {
     if (p.status !== 'Cleared') return { code: 'NOT_CLEARED' };
     if (p.is_reconciled === true) return { code: 'RECONCILED' };
@@ -74,19 +72,10 @@ const getUnclearBlock = (p) => {
     return null;
 };
 
-const getVoidBlock = (p) => {
-    if (p.status !== 'Pending') return { code: 'NOT_PENDING' };
-    if (p.is_reconciled === true) return { code: 'RECONCILED' };
-    if (p.ap_transaction_id || p.ar_transaction_id || p.cm_transaction_id || p.gl_entry_id) return { code: 'SOURCE_DOC', ref: p.ap_doc_no };
-    return null;
-};
-
 const BLOCK_MESSAGES = {
     NOT_CLEARED:   'ยกเลิกการเคลียร์ได้เฉพาะรายการที่เคลียร์แล้ว',
-    NOT_PENDING:   'ยกเลิกได้เฉพาะรายการที่รอเคลียร์',
     RECONCILED:    'รายการนี้กระทบยอดกับ Bank Statement แล้ว กรุณายกเลิกการกระทบยอดก่อน',
     PERIOD_CLOSED: 'งวด CM ของวันที่เคลียร์ปิดแล้ว',
-    SOURCE_DOC:    'รายการนี้มาจากเอกสาร AR/AP/CM กรุณายกเลิกที่เอกสารต้นทาง',
 };
 const blockMessage = (b) => BLOCK_MESSAGES[b.code] + (b.ref ? ` (${b.ref})` : '');
 const blockError = (res, b) => res.status(400).json({ error: blockMessage(b), code: b.code, ref: b.ref || null });
@@ -94,11 +83,10 @@ const blockError = (res, b) => res.status(400).json({ error: blockMessage(b), co
 const fetchById = async (db, id) => {
     const p = (await db.query(`${BASE_SELECT} WHERE p.id = $1`, [id])).rows[0];
     if (!p) return null;
-    const ub = getUnclearBlock(p), vb = getVoidBlock(p);
+    const ub = getUnclearBlock(p);
     return {
         ...p,
         unclear_block: ub?.code || null,
-        void_block: vb?.code || null, void_block_ref: vb?.ref || null,
         reverse_history: await getReverseHistory(db, 'cm_payment', p.id),
     };
 };
@@ -109,7 +97,7 @@ const lockById = async (client, id) => {
 };
 
 const reasonOf = (req) => (req.body?.reason || req.body?.clearing_note || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 
 // GET list
 const fetchRows = async (req, res) => {
@@ -132,25 +120,6 @@ const fetchRows = async (req, res) => {
         res.status(500).json({ error: err.message });
     } finally { client.release(); }
 };
-
-// GET one
-const fetchRow = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureCmPaymentTable(client);
-        const row = await fetchById(client, req.params.id);
-        if (!row) return res.status(404).json({ error: 'Not found' });
-        res.json(row);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    } finally { client.release(); }
-};
-
-// POST — create manual payment (check issuance or transfer)
-// สร้างรายการจ่ายเองโดยไม่มีรายการบัญชีทำให้ยอดธนาคารฝั่ง CM ไม่ตรงกับ GL — เลิกใช้ (user-approved 2026-11-01,
-// ดู project_cm_recheck_2026_11) รายการจ่ายมาจากธุรกรรม CM รายจ่าย (20) / ใบจ่ายชำระ AP เท่านั้น
-const createPayment = async (req, res) =>
-    res.status(400).json({ error: 'สร้างรายการจ่ายในหน้านี้ไม่ได้แล้ว กรุณาบันทึกที่ธุรกรรม CM ประเภทรายจ่าย (20) หรือใบจ่ายชำระ AP' });
 
 const clearPayment = async (req, res) => {
     const { id } = req.params;
@@ -205,30 +174,4 @@ const unclearPayment = async (req, res) => {
     } finally { client.release(); }
 };
 
-// PUT /void — เฉพาะรายการที่บันทึกเองในหน้านี้
-const voidPayment = async (req, res) => {
-    const { id } = req.params;
-    const reason = reasonOf(req);
-    if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการยกเลิก' });
-    const client = await req.dbPool.connect();
-    try {
-        await client.query('BEGIN');
-        const p = await lockById(client, id);
-        if (!p) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
-        const b = getVoidBlock(p);
-        if (b) { await client.query('ROLLBACK'); return blockError(res, b); }
-        await client.query(`
-            UPDATE cm_payment SET status = 'Voided', clearing_note = $1, updated_at = NOW() WHERE id = $2`, [reason, id]);
-        await logReverse(client, {
-            sysModule: '81', tableName: 'cm_payment', recordId: Number(id), docNo: p.check_no || p.ap_doc_no,
-            fromStatus: 'Pending', toStatus: 'Void', reason, userId: userIdOf(req),
-        });
-        await client.query('COMMIT');
-        res.json(await fetchById(client, id));
-    } catch (err) {
-        await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
-    } finally { client.release(); }
-};
-
-module.exports = { fetchRows, fetchRow, createPayment, clearPayment, unclearPayment, voidPayment, ensureCmPaymentTable };
+module.exports = { fetchRows, clearPayment, unclearPayment, ensureCmPaymentTable };

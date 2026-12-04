@@ -266,7 +266,7 @@ const login = async (req, res) => {
 
         // Generate JWT Token with role flags
         const token = jwt.sign(
-            { id: user.id, userName: user.user_name, userType: user.user_type, isDeveloper, isAdmin },
+            { id: user.id, userName: user.user_name, userType: user.user_type, isDeveloper, isAdmin, dbName: databaseName },
             process.env.JWT_SECRET,
             { expiresIn: 86400 } // 24 hours
         );
@@ -331,7 +331,8 @@ const login = async (req, res) => {
 }
 
 const changePassword = async (req, res) => {
-    const { userId, oldPassword, newPassword, confirmNewPassword } = req.body;
+    const { oldPassword, newPassword, confirmNewPassword } = req.body;
+    const userId = req.authUser?.id ?? req.body.userId; // เปลี่ยนได้เฉพาะรหัสผ่านของตัวเอง (ผู้ใช้จาก token)
     if (newPassword !== confirmNewPassword) {
         return res.status(400).json({ message: 'รหัสผ่านใหม่ไม่ตรงกับที่ยืนยัน' });
     }
@@ -422,7 +423,7 @@ const confirmLogin = async (req, res) => {
         const isDeveloper = user.user_type === 'developer';
         const isAdmin = user.user_type === 'administrator';
         const token = jwt.sign(
-            { id: user.id, userName: user.user_name, userType: user.user_type, isDeveloper, isAdmin },
+            { id: user.id, userName: user.user_name, userType: user.user_type, isDeveloper, isAdmin, dbName: decoded.dbName },
             process.env.JWT_SECRET,
             { expiresIn: 86400 }
         );
@@ -504,6 +505,7 @@ const logout = async (req, res) => {
             [decoded.id, token]
         );
     } catch (_) {}
+    require('../../middlewares/authMiddleware').forgetToken(token);
 
     return res.status(200).json({ message: 'Logged out' });
 };

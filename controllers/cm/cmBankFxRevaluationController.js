@@ -461,7 +461,7 @@ const computeRevalBlocks = async (db, id) => {
 };
 
 const reasonOf = (req) => (req.body?.reason || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 // gl_entry_header.created_by เป็นรหัสผู้ใช้ (int)
 const glUserOf = (req) => { const v = Number(req.headers['userid']); return Number.isFinite(v) && v > 0 ? v : null; };
 const openPeriodId = async (client, date) => (await client.query(`

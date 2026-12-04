@@ -4,9 +4,7 @@ const router = express.Router();
 const cdBranchController = require('../controllers/cd/cdBranchController');
 const cdMasterToolsController = require('../controllers/cd/cdMasterToolsController');
 const cdBusinessTypeController = require('../controllers/cd/cdBusinessTypeController');
-const cdBusinessUnitController = require('../controllers/cd/cdBusinessUnitController');
 const cdCurrencyController = require('../controllers/cd/cdCurrencyController');
-const cdProjectController = require('../controllers/cd/cdProjectController');
 const cdZipcodeController = require('../controllers/cd/cdZipcodeController');
 const cdVatRateController = require('../controllers/cd/cdVatRateController');
 const cdBankController = require('../controllers/cd/cdBankController');
@@ -39,15 +37,6 @@ router.put('/cd_business_type/:id', cdBusinessTypeController.updateRow);
 router.delete('/cd_business_type/:id', cdBusinessTypeController.deleteRow);
 router.delete('/cd_business_type', cdBusinessTypeController.deleteRows);
 
-// Router สำหรับจัดการข้อมูลหน่วยงาน
-router.get('/cd_business_unit', cdBusinessUnitController.fetchRows);
-router.post('/cd_business_unit', cdBusinessUnitController.addRow);
-router.put('/cd_business_unit/:id', cdBusinessUnitController.updateRow);
-router.delete('/cd_business_unit/:id', cdBusinessUnitController.deleteRow);
-router.delete('/cd_business_unit', cdBusinessUnitController.deleteRows);
-router.post('/cd_business_unit/import', fileUpload.single('excelFile'), cdBusinessUnitController.importDataExcel);
-router.get('/cd_business_unit/export', cdBusinessUnitController.exportDataExcel);
-
 // Router สำหรับจัดการข้อมูลสกุลเงิน
 router.get('/cd_currency/usage', cdMasterToolsController.fetchCurrencyUsage);
 router.get('/cd_currency', cdCurrencyController.fetchRows);
@@ -60,14 +49,6 @@ router.delete('/cd_currency/:id', cdCurrencyController.deleteRow);
 router.delete('/cd_currency', cdCurrencyController.deleteRows);
 router.post('/cd_currency/import', fileUpload.single('excelFile'), cdCurrencyController.importDataExcel);
 router.get('/cd_currency/export', cdCurrencyController.exportDataExcel);
-
-// Router สำหรับจัดการข้อมูลโครงการ
-router.get('/cd_project', cdProjectController.fetchRows);
-router.post('/cd_project', cdProjectController.addRow);
-router.put('/cd_project/:id', cdProjectController.updateRow);
-router.delete('/cd_project/:id', cdProjectController.deleteRow);
-router.delete('/cd_project', cdProjectController.deleteRows);
-router.get('/cd_project/export', cdProjectController.exportDataExcel);
 
 // Router สำหรับจัดการข้อมูลรหัสไปรษณีย์
 router.get('/cd_zipcode', cdZipcodeController.fetchRows);

@@ -4,6 +4,7 @@ const cors = require('cors');
 require('dotenv').config();
 const path = require('path');
 const dbMiddleware = require('./middlewares/dbMiddleware'); 
+const { authMiddleware } = require('./middlewares/authMiddleware');
 const history = require('connect-history-api-fallback');
 
 const app = express();
@@ -19,6 +20,7 @@ const flutterWebPath = path.join(__dirname, 'build', 'web');    // กำหน�
 app.use(express.static(flutterWebPath));
 
 app.use(dbMiddleware);
+app.use(authMiddleware); // ตรวจ token ทุก /api ยกเว้นล็อกอิน/รายชื่อฐานข้อมูล/หน้าล็อกอิน — ผู้ใช้มาจาก token เท่านั้น
 
 // *** เพิ่ม Middleware 'history' ก่อนการให้บริการไฟล์ static ***
 // โดยให้แน่ใจว่าไฟล์ที่ถูกเรียกใช้ไม่ใช่เส้นทาง API
@@ -95,6 +97,7 @@ const saRoutes = require('./routes/sa');
 const saPasswordPolicyController = require('./controllers/sa/saPasswordPolicyController');
 const saBackupService = require('./services/saBackupService');
 const saDatabaseService = require('./services/saDatabaseService');
+const { dropLegacyTables } = require('./utils/legacyCleanup');
 app.use('/api/sa', saRoutes);
 // ----------------
 
@@ -124,6 +127,11 @@ const startServer = async (databaseName) => {
                 await saPasswordPolicyController.ensureDefaultPolicyExists(dbName).catch(() => {});
             }
             await saBackupService.setupAllJobs(dbName);
+            // ตารางเดิมที่เลิกใช้ (utils/legacyCleanup.js) — ลบครั้งเดียว ฐานที่ลบแล้วไม่ทำอะไร
+            try {
+                const dropped = await dropLegacyTables(await saDatabaseService.getPool(dbName));
+                if (dropped.length) console.log(`  dropped legacy tables in ${dbName}: ${dropped.join(', ')}`);
+            } catch (e) { console.error(`legacyCleanup ${dbName}:`, e.message); }
         })
         app.listen(port, host, () => {
             console.log(`Server for ANAN is running on http://${host}:${port}`);

@@ -1750,8 +1750,8 @@ const voidArDocument = async (client, id, { voidReason, userId, userName, fromIm
 const voidTransaction = async (req, res) => {
     const { id } = req.params;
     const voidReason = (req.body?.void_reason || '').trim();
-    const userId = req.body?.user_id || req.headers['userid'] || null;
-    const userName = req.body?.updated_by || req.headers['username'] || null;
+    const userId = req.headers['userid'] || null;
+    const userName = req.headers['username'] || null;
     if (!voidReason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการยกเลิก' });
 
     const client = await req.dbPool.connect();
@@ -1781,7 +1781,7 @@ const voidTransaction = async (req, res) => {
 const reverseTransaction = async (req, res) => {
     const { id } = req.params;
     const reason = (req.body?.reason || '').trim();
-    const userId = req.body?.user_id || req.headers['userid'] || null;
+    const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการถอยเอกสาร' });
 
@@ -1835,7 +1835,7 @@ const reverseTransaction = async (req, res) => {
 const deleteTransaction = async (req, res) => {
     const { id } = req.params;
     const reason = (req.body?.reason || '').trim();
-    const userId = req.body?.user_id || req.headers['userid'] || null;
+    const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการลบเอกสาร' });
 

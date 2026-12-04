@@ -60,18 +60,11 @@ const BASE_SELECT = `
 //   หรืองวด CM ของวันที่เคลียร์ปิดแล้ว
 // - เช็คคืน: ลูกค้าไม่ได้จ่ายจริง → ยกเลิกใบเสร็จ AR ต้นทางด้วย (ลงรายการกลับวันนี้ ใบแจ้งหนี้กลับมามียอดค้าง)
 //   รายการรับอื่นของใบเสร็จเดียวกันจะถูกยกเลิกตามไปด้วย ต้องออกใบเสร็จใหม่สำหรับส่วนที่ได้รับจริง
-// - ยกเลิก: รายการที่มาจากใบเสร็จ AR ต้องยกเลิกที่ใบเสร็จ (ไม่เช่นนั้นยอด CM กับบัญชีจะไม่ตรงกัน)
+// ใช้จากหน้ากระทบยอดธนาคาร (user 2026-12-04: ลบหน้ารายการรับเงินเดิม ย้าย เคลียร์เอง / ยกเลิกการเคลียร์ / เช็คคืน มาที่นั่น)
 const getUnclearBlock = (r) => {
     if (r.status !== 'Cleared') return { code: 'NOT_CLEARED' };
     if (r.is_reconciled === true) return { code: 'RECONCILED' };
     if (r.clear_period_status && r.clear_period_status !== 'OPEN') return { code: 'PERIOD_CLOSED' };
-    return null;
-};
-
-const getVoidBlock = (r) => {
-    if (r.status !== 'Pending') return { code: 'NOT_PENDING' };
-    if (r.is_reconciled === true) return { code: 'RECONCILED' };
-    if (r.ar_transaction_id || r.ap_transaction_id || r.cm_transaction_id || r.gl_entry_id) return { code: 'SOURCE_DOC', ref: r.ar_doc_no };
     return null;
 };
 
@@ -103,54 +96,18 @@ const blockError = (res, b) => res.status(400).json({ error: blockMessage(b), co
 const fetchById = async (db, id) => {
     const r = (await db.query(`${BASE_SELECT} WHERE r.id = $1`, [id])).rows[0];
     if (!r) return null;
-    const ub = getUnclearBlock(r), vb = getVoidBlock(r), bb = await getBounceBlock(db, r);
+    const ub = getUnclearBlock(r), bb = await getBounceBlock(db, r);
     return {
         ...r,
         unclear_block: ub?.code || null,
-        void_block: vb?.code || null, void_block_ref: vb?.ref || null,
         bounce_block: bb?.code || null, bounce_block_ref: bb?.ref || null,
         bounce_block_message: bb ? blockMessage(bb) : null,
         reverse_history: await getReverseHistory(db, 'cm_receipt', r.id),
     };
 };
 
-// GET list — filters: bank_account_id, status, date_from, date_to, payment_method_type
-const fetchRows = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureCmReceiptTable(client);
-        const { bank_account_id, status, date_from, date_to, payment_method_type } = req.query;
-        let where = 'WHERE 1=1';
-        const params = [];
-        let pi = 1;
-        if (bank_account_id)              { where += ` AND r.bank_account_id = $${pi++}`;      params.push(bank_account_id); }
-        if (status && status !== 'All')   { where += ` AND r.status = $${pi++}`;               params.push(status); }
-        if (date_from)                    { where += ` AND r.receipt_date >= $${pi++}`;        params.push(date_from); }
-        if (date_to)                      { where += ` AND r.receipt_date <= $${pi++}`;        params.push(date_to); }
-        if (payment_method_type)          { where += ` AND r.payment_method_type = $${pi++}`;  params.push(payment_method_type); }
-        const result = await client.query(
-            `${BASE_SELECT} ${where} ORDER BY r.receipt_date DESC, r.id DESC`, params);
-        res.json(result.rows);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    } finally { client.release(); }
-};
-
-// GET one
-const fetchRow = async (req, res) => {
-    const client = await req.dbPool.connect();
-    try {
-        await ensureCmReceiptTable(client);
-        const row = await fetchById(client, req.params.id);
-        if (!row) return res.status(404).json({ error: 'Not found' });
-        res.json(row);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    } finally { client.release(); }
-};
-
 const reasonOf = (req) => (req.body?.reason || req.body?.clearing_note || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 const userNameOf = (req) => req.headers['username'] || null;
 
 // โหลดรายการพร้อมล็อกแถว (ใช้ใน transaction)
@@ -251,30 +208,4 @@ const bounceReceipt = async (req, res) => {
     } finally { client.release(); }
 };
 
-// PUT /void — เฉพาะรายการที่ไม่ได้มาจากใบเสร็จ AR
-const voidReceipt = async (req, res) => {
-    const { id } = req.params;
-    const reason = reasonOf(req);
-    if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการยกเลิก' });
-    const client = await req.dbPool.connect();
-    try {
-        await client.query('BEGIN');
-        const r = await lockById(client, id);
-        if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
-        const b = getVoidBlock(r);
-        if (b) { await client.query('ROLLBACK'); return blockError(res, b); }
-        await client.query(`
-            UPDATE cm_receipt SET status = 'Voided', clearing_note = $1, updated_at = NOW() WHERE id = $2`, [reason, id]);
-        await logReverse(client, {
-            sysModule: '81', tableName: 'cm_receipt', recordId: Number(id), docNo: r.check_no || r.ar_doc_no,
-            fromStatus: 'Pending', toStatus: 'Void', reason, userId: userIdOf(req),
-        });
-        await client.query('COMMIT');
-        res.json(await fetchById(client, id));
-    } catch (err) {
-        await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
-    } finally { client.release(); }
-};
-
-module.exports = { fetchRows, fetchRow, clearReceipt, unclearReceipt, bounceReceipt, voidReceipt, ensureCmReceiptTable };
+module.exports = { clearReceipt, unclearReceipt, bounceReceipt, ensureCmReceiptTable };

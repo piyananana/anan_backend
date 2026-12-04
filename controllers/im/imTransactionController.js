@@ -4123,7 +4123,7 @@ const refreshReferencedDocs = async (client, headerId) => {
 };
 
 const reasonOf = (req) => (req.body?.reason || req.body?.void_reason || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 
 // PUT /:id/reverse_to_draft — ถอย (Posted/Received/Delivered → Draft, หรือ '12'/'32' Posted → Received/Delivered)
 const reverseToDraft = async (req, res) => {

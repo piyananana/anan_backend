@@ -127,7 +127,7 @@ const fetchRow = async (req, res) => {
 };
 
 const reasonOf = (req) => (req.body?.reason || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 
 // PUT /:id/revert — ถอยสถานะ
 const revertCheck = async (req, res) => {

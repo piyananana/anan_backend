@@ -26,7 +26,6 @@ const saLoginBrandingController  = require('../controllers/sa/saLoginBrandingCon
 const saUserAuditLogController   = require('../controllers/sa/saUserAuditLogController');
 const saSystemResetController = require('../controllers/sa/saSystemResetController');
 const saAttachmentController     = require('../controllers/sa/saAttachmentController');
-// const saOrganizationController = require('../controllers/sa/saOrganizationController');
 
 const xlsx = require('xlsx'); // Import xlsx
 
@@ -275,11 +274,5 @@ router.post('/attachment', (req, res, next) => {
 router.get('/attachment/batch',  saAttachmentController.fetchByEntities);
 router.get('/attachment',        saAttachmentController.fetchByEntity);
 router.delete('/attachment/:id', saAttachmentController.deleteAttachment);
-
-// router.get('/sa_organization', saOrganizationController.getAllOrganization); // Get all organizational units
-// router.get('/sa_organization/:id', saOrganizationController.getOrganizationById); // Get organizational unit by ID
-// router.post('/sa_organization', saOrganizationController.createOrganization); // Create a new organizational unit
-// router.put('/sa_organization/:id', saOrganizationController.updateOrganization); // Update organizational unit by ID
-// router.delete('/sa_organization/:id', saOrganizationController.deleteOrganization); // Delete organizational unit by ID
 
 module.exports = router;

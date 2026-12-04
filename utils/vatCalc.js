@@ -4,6 +4,7 @@
 //   ราคารวม VAT:   total = จำนวน × ราคา × (1 − %), vat = total × อัตรา / (100 + อัตรา), net = total − vat
 // ปัดทศนิยม 2 ตำแหน่งต่อบรรทัด — ส่วนลดคือส่วนต่าง gross − net เพื่อให้ gross − ส่วนลด = net พอดี
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const { makeEnsureOnce } = require('./schemaOnce');
 
 // discountAmount (ระบุ = ใช้แทน %) = ส่วนลดรวมของบรรทัดในหน่วยเดียวกับราคาที่กรอก — เอกสารขายที่มีส่วนลดขั้นบันได/
 // ส่วนลดเงิน/ส่วนลดท้ายบิล (ดู computeSalesDiscounts) เก็บเป็น discount_amount เพื่อให้ยอดตรงเป๊ะไม่ผ่าน %
@@ -39,10 +40,7 @@ const netUnitPriceSql = (price, dt, t, withDiscount = true) => `(COALESCE(${pric
 
 // คอลัมน์ราคารวม VAT / ส่วนลดของ IM — เรียกก่อน query อื่นนอก IM ที่อ้างถึง (วงเงินเครดิต/พิมพ์/รายงาน) เผื่อยังไม่เคย
 // เปิดเอกสาร IM หลังอัปเดต (ensureImTransactionTable เพิ่มคอลัมน์เดียวกัน) — ทำครั้งเดียวต่อฐานข้อมูล
-const ensuredIm = new Set();
-const ensureImPriceColumns = async (db) => {
-    const dbName = db.options?.database || db.database;
-    if (dbName && ensuredIm.has(dbName)) return;
+const ensureImPriceColumns = makeEnsureOnce([['im_transaction', 'cash_discount_amount'], ['im_transaction_detail', 'discount_amount']], async (db) => {
     await db.query(`ALTER TABLE IF EXISTS im_transaction ADD COLUMN IF NOT EXISTS price_includes_vat BOOLEAN NOT NULL DEFAULT false`);
     await db.query(`ALTER TABLE IF EXISTS im_transaction_detail ADD COLUMN IF NOT EXISTS discount_percent NUMERIC(7,4) NOT NULL DEFAULT 0`);
     // บรรทัดสินค้าบริการ/ไม่นับสต็อก — รายงานสต็อกกรองออก (ดู markNonStockLines ใน imTransactionController)
@@ -56,15 +54,11 @@ const ensureImPriceColumns = async (db) => {
     await db.query(`ALTER TABLE IF EXISTS im_transaction
         ADD COLUMN IF NOT EXISTS bill_discount_percent NUMERIC(7,4) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS cash_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0`);
-    if (dbName) ensuredIm.add(dbName);
-};
+}, { strict: false });
 
 // ส่วนลดเอกสารขายของ AR (ใบแจ้งหนี้/ใบเพิ่มหนี้/ใบลดหนี้ — ดู computeSalesDiscounts) discount_percent = % เทียบเท่า
 // จึงต้องเก็บทศนิยมละเอียด, discount_amount_fc ยังเป็นส่วนลดรวมก่อน VAT เหมือนเดิม
-const ensuredAr = new Set();
-const ensureArDiscountColumns = async (db) => {
-    const dbName = db.options?.database || db.database;
-    if (dbName && ensuredAr.has(dbName)) return;
+const ensureArDiscountColumns = makeEnsureOnce([['ar_transaction', 'cash_discount_amount'], ['ar_transaction_detail', 'bill_discount_amount']], async (db) => {
     await db.query(`ALTER TABLE IF EXISTS ar_transaction_detail ALTER COLUMN discount_percent TYPE NUMERIC(14,8)`).catch(() => {});
     await db.query(`ALTER TABLE IF EXISTS ar_transaction_detail
         ADD COLUMN IF NOT EXISTS discount_text VARCHAR(40),
@@ -73,8 +67,7 @@ const ensureArDiscountColumns = async (db) => {
     await db.query(`ALTER TABLE IF EXISTS ar_transaction
         ADD COLUMN IF NOT EXISTS bill_discount_percent NUMERIC(7,4) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS cash_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0`);
-    if (dbName) ensuredAr.add(dbName);
-};
+}, { strict: false });
 
 // คอลัมน์ราคารวม VAT / ส่วนลด / VAT ต่อบรรทัดของใบสั่งขายและใบเสนอราคา — เรียกก่อน query นอก SO ที่อ้างถึง
 // (วงเงินเครดิต/DLN) vat_type ว่าง = เอกสารเก่าก่อนมี VAT (ยอดไม่มี VAT, เอกสารที่ดึงไปใช้ VAT ตั้งต้นของสินค้า)
@@ -102,10 +95,8 @@ const addSalesDiscountColumns = async (db, table) => {
         ADD COLUMN IF NOT EXISTS bill_discount_percent NUMERIC(7,4) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS cash_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0`);
 };
-const ensuredSo = new Set();
-const ensureSoPriceColumns = async (db) => {
-    const dbName = db.options?.database || db.database;
-    if (dbName && ensuredSo.has(dbName)) return;
+const ensureSoPriceColumns = makeEnsureOnce([['so_transaction', 'cash_discount_amount'], ['quote_transaction', 'cash_discount_amount'],
+     ['so_transaction_detail', 'conversion_factor'], ['quote_transaction_detail', 'conversion_factor']], async (db) => {
     await addSalesPriceColumns(db, 'so_transaction');
     await addSalesPriceColumns(db, 'quote_transaction');
     await addSalesDiscountColumns(db, 'so_transaction');
@@ -114,8 +105,7 @@ const ensureSoPriceColumns = async (db) => {
     for (const t of ['so_transaction_detail', 'quote_transaction_detail']) {
         await db.query(`ALTER TABLE IF EXISTS ${t} ADD COLUMN IF NOT EXISTS conversion_factor NUMERIC(18,6) NOT NULL DEFAULT 1`);
     }
-    if (dbName) ensuredSo.add(dbName);
-};
+}, { strict: false });
 
 // ยอดบรรทัดเป็นบาทของเอกสารสกุลเงินต่างประเทศ — มิเรอร์ imDocAmount: ราคารวม VAT ใช้ยอดรวมแปลงเป็นบาท,
 // ไม่รวม VAT คิด VAT จากยอดบาท  d = { qty, price, discount_percent, vat_type, vat_rate }
@@ -132,15 +122,11 @@ const lineAmountsLc = (d, exchangeRate = 1, priceIncludesVat = false) => {
 };
 
 // คอลัมน์ราคารวม VAT / ส่วนลด / VAT ต่อบรรทัดของใบสั่งซื้อ — เรียกก่อน query นอก PO ที่อ้างถึง (GR/รายงาน)
-const ensuredPo = new Set();
-const ensurePoPriceColumns = async (db) => {
-    const dbName = db.options?.database || db.database;
-    if (dbName && ensuredPo.has(dbName)) return;
+const ensurePoPriceColumns = makeEnsureOnce([['po_transaction', 'total_amount_lc'], ['po_transaction_detail', 'conversion_factor']], async (db) => {
     await addSalesPriceColumns(db, 'po_transaction');
     // อัตราแปลงหน่วยของบรรทัด ณ ตอนบันทึก (หน่วยหลักต่อ 1 หน่วยของบรรทัด) — 1 = หน่วยหลัก/เอกสารเก่า
     await db.query(`ALTER TABLE IF EXISTS po_transaction_detail ADD COLUMN IF NOT EXISTS conversion_factor NUMERIC(18,6) NOT NULL DEFAULT 1`);
-    if (dbName) ensuredPo.add(dbName);
-};
+}, { strict: false });
 
 // บันทึกบรรทัดใบสั่ง (SO / ใบเสนอราคา / PO): ค่าที่คำนวณจากราคาที่กรอก (รวม VAT หรือไม่) + ส่วนลด + VAT ของบรรทัด
 const orderLineValues = (d, header, qty = d.qty_ordered) => {

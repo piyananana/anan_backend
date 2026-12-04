@@ -2,6 +2,7 @@
 // (user-approved 2026-10-31) ใบรับ/ส่งสินค้าที่อ้างอิงใบสั่งเดียวกันแนะนำให้หักมัดจำนั้น และเตือนเมื่อยังไม่ได้หัก
 // เก็บ doc_no เป็น snapshot ไว้ด้วย — หน้าจอ AR/AP ไม่ต้อง join ตาราง SO/PO (อาจยังไม่ถูกสร้างในบางฐานข้อมูล)
 'use strict';
+const { makeEnsureOnce } = require('./schemaOnce');
 
 const SIDES = {
     ar: { table: 'ar_transaction', idCol: 'ref_so_id', noCol: 'ref_so_doc_no', order: 'so_transaction', party: 'customer_id',
@@ -12,17 +13,15 @@ const SIDES = {
 // ใบสั่งที่ยังรับมัดจำได้ — ไม่รวมที่ยกเลิก/ลบ/ปิด/ถูกปฏิเสธ
 const CLOSED_ORDER_STATUSES = ['Void', 'Deleted', 'Closed', 'Rejected'];
 
-const ensured = new Set();
-const ensureDepositRefColumns = async (db) => {
-    const dbName = db.options?.database || db.database;
-    if (dbName && ensured.has(dbName)) return;
+const ensureDepositRefColumns = makeEnsureOnce(
+    [['ar_transaction', 'ref_so_doc_no'], ['ap_transaction', 'ref_po_doc_no']],
+    async (db) => {
     for (const s of Object.values(SIDES)) {
         await db.query(`ALTER TABLE IF EXISTS ${s.table}
             ADD COLUMN IF NOT EXISTS ${s.idCol} INTEGER,
             ADD COLUMN IF NOT EXISTS ${s.noCol} VARCHAR(50)`);
     }
-    if (dbName) ensured.add(dbName);
-};
+}, { strict: false });
 
 // บันทึกใบสั่งที่อ้างอิงหลัง INSERT/UPDATE หัวเอกสาร — ใบมัดจำ ('60') และใบตั้งหนี้ AP ('10') ประเภทอื่นล้างค่าเสมอ
 // ใบตั้งหนี้อ้างอิงใบสั่งซื้อที่ปิดแล้วได้ (ห้ามเฉพาะยกเลิก/ลบ/ถูกปฏิเสธ)

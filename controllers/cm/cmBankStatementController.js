@@ -120,7 +120,7 @@ const blockError = (res, b) => res.status(400).json({
 
 const stmtDocNo = (r) => `${r.account_code || ''} ${ymd(r.statement_date_from)}~${ymd(r.statement_date_to)}`.trim();
 const reasonOf = (req) => (req.body?.reason || '').trim();
-const userIdOf = (req) => req.body?.user_id || req.headers['userid'] || null;
+const userIdOf = (req) => req.headers['userid'] || null;
 
 // เปลี่ยนสถานะพร้อมตรวจเงื่อนไข + บันทึกประวัติ (ใช้ร่วม ถอย / ยกเลิก / ลบ)
 const changeStatus = async (req, res, { getBlock, toStatus, logStatus }) => {

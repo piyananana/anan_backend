@@ -179,7 +179,7 @@ const fetchStock = async (req, res) => {
 const SETTLEMENT_DESCRIPTION_PREFIX = 'ตั้งหนี้สินค้าฝากขาย';
 
 const userIdOf = (req) => {
-    const v = Number(req.body?.user_id || req.headers['userid']);
+    const v = Number(req.headers['userid']);
     return Number.isFinite(v) && v > 0 ? v : null;
 };
 const reasonOf = (req) => (req.body?.reason || '').trim();
