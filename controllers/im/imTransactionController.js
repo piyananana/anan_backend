@@ -84,6 +84,7 @@ const imPurchaseDiscountLine = (apSetup, apDocCode, discLc, discFc, description,
 const sendImError = (res, error) => res.status(error.status || 500).json({
     message: error.message || 'Internal server error',
     ...(error.code === 'CREDIT_LIMIT' ? { code: error.code, credit: error.credit } : {}),
+    ...(['OVER_PLAN', 'SHORT', 'BACKFLUSH_SHORT'].includes(error.code) ? { code: error.code } : {}),
 });
 const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons, copySalespersons } = require('../../utils/docSalesperson');
 
@@ -246,6 +247,8 @@ const ensureImTransactionTable = async (client) => {
     await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS mo_actual_unit_cost NUMERIC(18,4)`).catch(() => {});
     // MOR ของใบสั่งผลิตที่คิดโสหุ้ยเป็น % — ส่วนโสหุ้ยต่อหน่วยที่ปันเข้างานตอนรับ (Dr WIP / Cr โสหุ้ยที่ปันเข้างาน)
     await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS mo_applied_overhead_unit_cost NUMERIC(18,4)`).catch(() => {});
+    // เหตุผลการเบิก/รับเกินแผนของใบสั่งผลิต (user 2026-12-04) — ต้องมีเมื่อจำนวนเกินคงเหลือตามแผน
+    await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS mo_over_reason TEXT`).catch(() => {});
 
     // VAT ต่อบรรทัด — ใช้เฉพาะประเภทเอกสารที่สร้าง/อ้างอิงใบกำกับ AP/AR อัตโนมัติ ('11'/'12'/'15'/'20'/'25'/'31'/
     // '32'/'35'/'40'/'45') อ้างอิง cd_vat_rate เดียวกับที่ AR/AP ใช้ (vat_type=vat_code, vat_rate=snapshot ณ ตอนโพสต์
@@ -2234,6 +2237,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
     const touchedPoIds = new Set();
     const touchedSoIds = new Set();
     const touchedMoIds = new Set();
+    const moPending = new Map(); // บรรทัด MO เดียวกันหลายบรรทัด (แยกล็อต) — จำนวนที่ตรวจไปแล้วในเอกสารนี้
     let totalQty = 0, totalValue = 0;
     for (const d of detailsRes.rows) {
         const itemRes = await client.query(`SELECT * FROM im_item WHERE id = $1`, [d.item_id]);
@@ -2317,16 +2321,22 @@ const postDetailLines = async (client, headerId, header, docNo) => {
         }
         // '90' (เบิกวัตถุดิบเข้าผลิต) ที่อ้างอิงบรรทัดส่วนประกอบ MO — มิเรอร์ GRN/PO block ข้างบนทุกประการ
         if (sysDocType === '90' && d.ref_mo_component_detail_id) {
-            const { moHeaderId } = await validateMoComponentIssueQty(client, {
+            const k = `c${d.ref_mo_component_detail_id}`;
+            const { moHeaderId, lineQty } = await validateMoComponentIssueQty(client, {
                 refMoComponentDetailId: d.ref_mo_component_detail_id, requestedQty: Math.abs(varianceQty), uomId: d.uom_id, uomQty: d.uom_qty,
+                overReason: d.mo_over_reason, pendingQty: moPending.get(k) || 0,
             });
+            moPending.set(k, (moPending.get(k) || 0) + lineQty);
             touchedMoIds.add(moHeaderId);
         }
         // '95' (รับสินค้าเข้าคลังจากการผลิต) ที่อ้างอิงบรรทัดผลผลิต MO — มิเรอร์ DLN/SO block ข้างบนทุกประการ
         if (sysDocType === '95' && d.ref_mo_output_detail_id) {
-            const { moHeaderId } = await validateMoOutputReceiptQty(client, {
+            const k = `o${d.ref_mo_output_detail_id}`;
+            const { moHeaderId, lineQty } = await validateMoOutputReceiptQty(client, {
                 refMoOutputDetailId: d.ref_mo_output_detail_id, requestedQty: Math.abs(varianceQty), uomId: d.uom_id, uomQty: d.uom_qty,
+                overReason: d.mo_over_reason, pendingQty: moPending.get(k) || 0,
             });
+            moPending.set(k, (moPending.get(k) || 0) + lineQty);
             touchedMoIds.add(moHeaderId);
         }
         const valueLc = varianceQty * actualUnitCost;
@@ -3243,8 +3253,8 @@ const insertAndPostAdjustment = async (client, {
              gl_account_id, dim1_id, dim2_id, dim3_id, dim4_id, dim5_id,
              discount_text, line_discount_amount, bill_discount_amount, discount_amount, net_unit_price,
              uom_qty, conversion_factor, uom_unit_cost, uom_unit_cost_fc, uom_unit_price, uom_net_unit_price,
-             uom_billed_unit_cost, uom_billed_unit_cost_fc)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46)
+             uom_billed_unit_cost, uom_billed_unit_cost_fc, mo_over_reason)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47)
         `, [
             newHeaderId, lineNo++, d.item_id, d.item_code || null, d.item_name || null,
             d.location_id || null, d.to_location_id || null, d.lot_no || null, d.serial_no || null, d.uom_id || null,
@@ -3254,6 +3264,7 @@ const insertAndPostAdjustment = async (client, {
             d.ref_mo_component_detail_id || null, d.ref_mo_output_detail_id || null, d.mo_actual_unit_cost ?? null,
             d.mo_applied_overhead_unit_cost ?? null, Number(d.discount_percent) || 0,
             Number(d.gl_account_id) || null, ...detailDimParams(d), ...salesDiscountParams(d), ...lineUomParams(d),
+            (d.mo_over_reason || '').trim() || null,
         ]);
     }
 
@@ -3334,11 +3345,53 @@ const createTransaction = async (req, res) => {
     } finally { client.release(); }
 };
 
-// --- 1b. Create + Post a Manufacturing Receipt ('95') — คำนวณ unit_cost ให้อัตโนมัติจากนโยบายต้นทุนของ MO เอง
-// (ดู computeMoReceiptUnitCost ใน moHeaderController.js) ต่างจาก createTransaction ทั่วไปข้างบนที่ผู้เรียกต้องรู้
-// unit_cost เอง (ใช้ได้กับ GRN/DLN/ISS ที่ unit_cost มาจาก stock ledger เดิมหรือผู้ใช้กรอกตรงๆ) — MO Receipt ไม่มี
-// ราคาที่ผู้ใช้กรอกเองเลย ต้นทุนมาจากวัตถุดิบที่เบิกจริง+ต้นทุนแปรรูปเท่านั้น จึงต้องมี endpoint เฉพาะที่คำนวณให้
-// ก่อนส่งต่อไปที่ insertAndPostAdjustment ตัวเดียวกับทุก doc type ใช้ (ไม่ fork ส่วนสต็อก/GL เลย)
+// --- 1b. เบิกวัตถุดิบเข้าผลิต ('90') จากหน้าเบิกวัตถุดิบ MO (user 2026-12-04, MO ส่วนที่ 2)
+// body: { mo_id, doc_id, doc_date, description, created_by,
+//         lines: [{ ref_mo_component_detail_id, qty (หน่วยของบรรทัดส่วนประกอบ), source (ล็อต/ตำแหน่ง — ว่าง = อัตโนมัติ), over_reason }] }
+// ระบบแบ่งจำนวนลงล็อต/ตำแหน่งที่มีของ (utils/moIssueAlloc) — เบิกเกินคงเหลือตามแผนต้องมีเหตุผล (ตรวจใน postDetailLines)
+const createMoIssue = async (req, res) => {
+    const { mo_id, doc_id, doc_date, lines, description, created_by } = req.body;
+    const client = await req.dbPool.connect();
+    try {
+        await client.query('BEGIN');
+        await ensureImTransactionTable(client);
+        if (!mo_id) throw Object.assign(new Error('กรุณาระบุใบสั่งผลิตที่อ้างอิง'), { status: 400 });
+        const mo = (await client.query(`SELECT * FROM mo_header WHERE id = $1 FOR UPDATE`, [mo_id])).rows[0];
+        if (!mo) throw Object.assign(new Error('ไม่พบใบสั่งผลิตที่อ้างอิง'), { status: 404 });
+        if (!['Released', 'InProgress', 'Completed'].includes(mo.status)) {
+            throw Object.assign(new Error('ใบสั่งผลิตต้องอยู่สถานะ ปล่อยแล้ว / กำลังผลิต / ผลิตครบแล้ว จึงจะเบิกวัตถุดิบได้'), { status: 400 });
+        }
+        const { buildIssueLines } = require('../../utils/moIssueAlloc');
+        const built = [];
+        for (const l of lines || []) {
+            const qty = Number(l.qty) || 0;
+            if (!l.ref_mo_component_detail_id || qty <= 0) continue;
+            const comp = (await client.query(`SELECT * FROM mo_component_detail WHERE id = $1 AND header_id = $2`, [l.ref_mo_component_detail_id, mo_id])).rows[0];
+            if (!comp) throw Object.assign(new Error('ไม่พบรายการส่วนประกอบของใบสั่งผลิตที่อ้างอิง'), { status: 400 });
+            built.push(...await buildIssueLines(client, {
+                warehouseId: mo.warehouse_id, comp, qty, source: l.source || null, overReason: (l.over_reason || '').trim() || null,
+            }));
+        }
+        if (built.length === 0) throw Object.assign(new Error('กรุณาระบุจำนวนที่จะเบิกอย่างน้อย 1 รายการ'), { status: 400 });
+        const newHeaderId = await insertAndPostAdjustment(client, {
+            docId: doc_id || null, sysDocType: '90', docNo: 'AUTO', docDate: doc_date || todayYmd(), warehouseId: mo.warehouse_id,
+            refMoId: mo.id, description: description || `เบิกวัตถุดิบเข้าผลิต ${mo.doc_no}`, createdBy: created_by || req.headers.username || null,
+            lines: built, action: 'Post',
+        });
+        await client.query('COMMIT');
+        res.status(201).json(await fetchRowById(req.dbPool, newHeaderId));
+    } catch (error) {
+        await client.query('ROLLBACK');
+        if (!error.status) console.error('Error creating MO issue:', error);
+        sendImError(res, error);
+    } finally { client.release(); }
+};
+
+// --- 1c. Create + Post a Manufacturing Receipt ('95') — คำนวณ unit_cost ให้อัตโนมัติจากนโยบายต้นทุนของ MO เอง
+// (ดู computeMoReceiptUnitCost ใน moHeaderController.js) — MO Receipt ไม่มีราคาที่ผู้ใช้กรอกเองเลย
+// ต่อบรรทัด: { ref_mo_output_detail_id, qty (หน่วยของบรรทัดผลผลิต), lot_no, over_reason } — รับเกินแผนต้องมีเหตุผล
+// ใบสั่งผลิตแบบเบิกอัตโนมัติตามสูตร (BACKFLUSH, user 2026-12-04 ข้อ 1): สร้างใบเบิก ('90') ตัดวัตถุดิบตามสัดส่วนที่รับก่อน
+// ในรายการเดียวกัน (moShopFloorController.planBackflush) วัตถุดิบไม่พอ = รับไม่ได้ทั้งใบ
 const createMoReceipt = async (req, res) => {
     const { mo_id, doc_id, doc_no, doc_date, lines, description, created_by } = req.body;
     const client = await req.dbPool.connect();
@@ -3346,61 +3399,105 @@ const createMoReceipt = async (req, res) => {
         await client.query('BEGIN');
         await ensureImTransactionTable(client);
 
-        if (!mo_id) throw new Error('กรุณาระบุใบสั่งผลิตที่อ้างอิง');
+        if (!mo_id) throw Object.assign(new Error('กรุณาระบุใบสั่งผลิตที่อ้างอิง'), { status: 400 });
         const moRes = await client.query(`SELECT * FROM mo_header WHERE id = $1 FOR UPDATE`, [mo_id]);
-        if (moRes.rows.length === 0) throw new Error('ไม่พบใบสั่งผลิตที่อ้างอิง');
+        if (moRes.rows.length === 0) throw Object.assign(new Error('ไม่พบใบสั่งผลิตที่อ้างอิง'), { status: 404 });
         const mo = moRes.rows[0];
-        if (!['Released', 'InProgress'].includes(mo.status)) {
-            throw new Error('ใบสั่งผลิตต้องอยู่สถานะ Released หรือ InProgress เท่านั้นจึงจะรับสินค้าเข้าคลังได้');
+        if (!['Released', 'InProgress', 'Completed'].includes(mo.status)) {
+            throw Object.assign(new Error('ใบสั่งผลิตต้องอยู่สถานะ ปล่อยแล้ว / กำลังผลิต / ผลิตครบแล้ว จึงจะรับสินค้าเข้าคลังได้'), { status: 400 });
         }
-        if (!lines || lines.length === 0) throw new Error('ไม่มีรายการที่จะรับเข้าคลัง');
+        if (!lines || lines.length === 0) throw Object.assign(new Error('ไม่มีรายการที่จะรับเข้าคลัง'), { status: 400 });
+        const date = doc_date || todayYmd();
 
         const { computeMoReceiptUnitCost } = require('../mo/moHeaderController');
-        const builtLines = [];
+        const SF = require('../mo/moShopFloorController');
+        const receipt = [];
         for (const l of lines) {
             const qty = Number(l.qty) || 0;
             if (!l.ref_mo_output_detail_id || qty <= 0) continue;
-            const outRes = await client.query(
-                `SELECT * FROM mo_output_detail WHERE id = $1 AND header_id = $2`,
-                [l.ref_mo_output_detail_id, mo_id]
-            );
-            if (outRes.rows.length === 0) throw new Error('ไม่พบรายการผลผลิตของใบสั่งผลิตที่อ้างอิง');
-            const outputDetail = outRes.rows[0];
-            const { unitCost, actualUnitCost, appliedOverheadUnitCost } = await computeMoReceiptUnitCost(client, { moHeader: mo, outputDetail });
+            const outputDetail = (await client.query(`SELECT * FROM mo_output_detail WHERE id = $1 AND header_id = $2`, [l.ref_mo_output_detail_id, mo_id])).rows[0];
+            if (!outputDetail) throw Object.assign(new Error('ไม่พบรายการผลผลิตของใบสั่งผลิตที่อ้างอิง'), { status: 400 });
+            const item = (await client.query(`SELECT item_code, is_lot_tracked FROM im_item WHERE id = $1`, [outputDetail.output_item_id])).rows[0];
+            const lotNo = (l.lot_no || '').trim() || null;
+            if (item?.is_lot_tracked && !lotNo) throw Object.assign(new Error(`กรุณาระบุล็อตของ ${item.item_code} (สินค้าติดตามล็อต)`), { status: 400 });
+            receipt.push({ output: outputDetail, qty, lotNo, overReason: (l.over_reason || '').trim() || null });
+        }
+        if (receipt.length === 0) throw Object.assign(new Error('ไม่มีรายการที่จะรับเข้าคลัง'), { status: 400 });
 
+        // Backflush — ตัดวัตถุดิบก่อน (ต้นทุนวัตถุดิบเข้า WIP ก่อนคิดต้นทุนรับ)
+        let materialBasis = null;
+        let backflushId = null;
+        if (mo.issue_method === 'BACKFLUSH') {
+            const plan = await SF.planBackflush(client, mo, receipt);
+            const reason = receipt.map((r) => r.overReason).filter(Boolean).join(' / ') || null;
+            const { buildIssueLines } = require('../../utils/moIssueAlloc');
+            const issueLines = [];
+            const shorts = [];
+            for (const p of plan.comps) {
+                if (p.qty <= 0.000001) continue;
+                try {
+                    issueLines.push(...await buildIssueLines(client, {
+                        warehouseId: mo.warehouse_id, comp: p.comp, qty: p.qty,
+                        overReason: p.over ? (reason ? `รับเกินแผน: ${reason}` : null) : null,
+                    }));
+                } catch (e) {
+                    if (e.code !== 'SHORT') throw e;
+                    shorts.push(e.item_code);
+                }
+            }
+            if (shorts.length) {
+                throw Object.assign(new Error(`วัตถุดิบไม่พอสำหรับตัดอัตโนมัติตามสูตร รับสินค้าผลิตไม่ได้: ${shorts.join(', ')}`), { status: 400, code: 'BACKFLUSH_SHORT' });
+            }
+            if (issueLines.length) {
+                backflushId = await insertAndPostAdjustment(client, {
+                    sysDocType: '90', docNo: 'AUTO', docDate: date, warehouseId: mo.warehouse_id, refMoId: mo.id,
+                    description: `เบิกอัตโนมัติตามสูตร (Backflush) ${mo.doc_no}`, createdBy: created_by || null,
+                    lines: issueLines, action: 'Post',
+                });
+            }
+            materialBasis = SF.backflushMaterialBasis(await SF.postedMaterial(client, mo.id), plan.ratioAfter);
+        }
+
+        const builtLines = [];
+        for (const r of receipt) {
+            const outputDetail = r.output;
+            const { unitCost, actualUnitCost, appliedOverheadUnitCost } = await computeMoReceiptUnitCost(client, { moHeader: mo, outputDetail, materialBasis });
             const balRes = await client.query(
                 `SELECT qty_on_hand FROM im_stock_balance WHERE ${STOCK_BALANCE_KEY}`,
-                [outputDetail.output_item_id, mo.warehouse_id, null, null]
+                [outputDetail.output_item_id, mo.warehouse_id, null, r.lotNo]
             );
             const systemQty = balRes.rows.length ? Number(balRes.rows[0].qty_on_hand) : 0;
-
             // จำนวนที่รับเป็นหน่วยของบรรทัดผลผลิต MO — ต้นทุนที่คำนวณเป็นต่อหน่วยหลัก ส่ง unit_cost เป็นต่อหน่วยในเอกสาร
             // (normalizeImLines หารกลับด้วยอัตราจริง) ส่วน mo_actual/applied_overhead เก็บต่อหน่วยหลักตรง ๆ
-            const u = await resolveOrderLineUom(client, outputDetail.output_item_id, outputDetail.uom_id, qty, 'PRODUCTION');
+            const u = await resolveOrderLineUom(client, outputDetail.output_item_id, outputDetail.uom_id, r.qty, 'PRODUCTION');
             const eff = u.qty > 0 ? u.base_qty / u.qty : 1;
             builtLines.push({
                 item_id: outputDetail.output_item_id, item_code: outputDetail.item_code, item_name: outputDetail.item_name,
                 uom_id: outputDetail.uom_id, uom_qty: u.qty, system_qty: systemQty, counted_qty: systemQty + u.base_qty, unit_cost: unitCost * eff,
+                lot_no: r.lotNo, mo_over_reason: r.overReason,
                 ref_mo_output_detail_id: outputDetail.id,
                 mo_actual_unit_cost: mo.costing_method === 'STANDARD' ? actualUnitCost : null,
                 mo_applied_overhead_unit_cost: appliedOverheadUnitCost || null,
             });
         }
-        if (builtLines.length === 0) throw new Error('ไม่มีรายการที่จะรับเข้าคลัง');
 
         const newHeaderId = await insertAndPostAdjustment(client, {
-            docId: doc_id, docNo: doc_no, docDate: doc_date, warehouseId: mo.warehouse_id,
+            docId: doc_id, docNo: doc_no, docDate: date, warehouseId: mo.warehouse_id,
             refMoId: mo_id, description: description || null, createdBy: created_by || null,
             lines: builtLines, action: 'Post',
         });
+        if (backflushId) {
+            await client.query(`UPDATE im_transaction SET description = description || ' — ' || (SELECT doc_no FROM im_transaction WHERE id = $1) WHERE id = $2`,
+                [newHeaderId, backflushId]);
+        }
 
         await client.query('COMMIT');
         const full = await fetchRowById(req.dbPool, newHeaderId);
-        res.status(201).json(full);
+        res.status(201).json({ ...full, backflush_transaction_id: backflushId });
     } catch (error) {
         await client.query('ROLLBACK');
-        console.error('Error creating MO receipt:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        if (!error.status) console.error('Error creating MO receipt:', error);
+        sendImError(res, error);
     } finally { client.release(); }
 };
 
@@ -4361,7 +4458,7 @@ const fetchGlAccounts = async (req, res) => {
 module.exports = {
     ensureImTransactionTable, fetchGlAccounts, fetchRefDims,
     fetchRows, fetchRow, fetchSystemQty, fetchReturnableDocs, fetchReturnableLines,
-    createTransaction, createMoReceipt, updateTransaction, postTransaction, postBillingForGrn, postBillingForDln, voidTransaction, reverseToDraft, deleteTransaction,
+    createTransaction, createMoIssue, createMoReceipt, updateTransaction, postTransaction, postBillingForGrn, postBillingForDln, voidTransaction, reverseToDraft, deleteTransaction,
     computeImBlocks, voidImDocument, removeSystemImDocument, reasonOf, userIdOf,
     insertAndPostAdjustment, STOCK_BALANCE_KEY, insertImVtLine,
     upsertStockBalance, recomputeBalanceFromLayers, resolveInventoryAccount,

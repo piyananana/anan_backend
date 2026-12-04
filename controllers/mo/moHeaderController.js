@@ -189,6 +189,7 @@ const ensureMoHeaderTable = async (client) => {
     }
     // refreshMoStatus อ่านคอลัมน์นี้ (สร้างโดย ensureImTransactionTable) — กันกรณีบันทึกเวลาก่อนเคยเปิดหน้าจอ IM
     await client.query(`ALTER TABLE IF EXISTS im_transaction_detail ADD COLUMN IF NOT EXISTS mo_applied_overhead_unit_cost NUMERIC(18,4)`).catch(() => {});
+    await client.query(`ALTER TABLE IF EXISTS im_transaction_detail ADD COLUMN IF NOT EXISTS mo_over_reason TEXT`).catch(() => {});
 
     // parent_mo_detail_id — บรรทัดส่วนประกอบของ MO แม่ที่ MO ลูกนี้ถูกสร้างมาเพื่อผลิตให้ (ดู process "สร้างใบสั่ง
     // ผลิตย่อย") ต้องเพิ่มทีหลังสุด เพราะ mo_component_detail เพิ่งถูกสร้างขึ้นด้านบนนี้เอง (วน FK ไป-กลับกับ
@@ -959,33 +960,57 @@ const checkMaterialAvailability = async (req, res) => {
 };
 
 // --- สร้างใบสั่งผลิตย่อย (Explode Sub-Assembly) — รายการที่เสนอให้ explode ได้ ---
-// เดินแค่ "ชั้นเดียว" จากส่วนประกอบของ MO นี้ (ไม่ไล่ลึกหลายชั้นในคำขอเดียว) เพราะ explodeSubAssembly ด้านล่าง
-// สร้าง MO ย่อยทีละใบต่อทีละ component เท่านั้น — ถ้าส่วนประกอบของ MO ย่อยที่สร้างใหม่นั้นมี sub-BOM ของตัวเองอีก
-// ผู้ใช้ (Planning) ก็แค่เรียก endpoint นี้ซ้ำกับ MO ย่อยที่สร้างไปแล้ว ไล่ลึกได้ "หลายชั้นเท่าที่ต้องการ" ตามแผน
-// โดยไม่ต้องมี UI/transaction ที่ซับซ้อนสำหรับเดินทั้งต้นไม้ในครั้งเดียว
+// เดินแค่ "ชั้นเดียว" จากส่วนประกอบของ MO นี้ — ใบย่อยที่สร้างแล้วเรียกซ้ำเพื่อไล่ชั้นถัดไปได้
+// หักใบย่อยที่มีอยู่แล้ว (user 2026-12-04 ข้อ 2): ต้องใช้อีก = แผน − เบิกแล้ว, มีใบย่อยแล้ว = ส่วนที่ใบย่อย (ไม่นับยกเลิก/ลบ)
+// ยังผลิตไม่เสร็จ แปลงเป็นหน่วยของบรรทัดส่วนประกอบ, สร้างได้ = ต้องใช้อีก − มีใบย่อยแล้ว (ไม่ติดลบ)
+const EXPLODE_CHILD_SQL = `
+    SELECT ch.id, ch.doc_no, ch.status, ch.due_date::text AS due_date, ch.order_qty, ch.conversion_factor,
+           COALESCE((SELECT SUM(o.received_qty * o.conversion_factor) FROM mo_output_detail o WHERE o.header_id = ch.id AND o.is_primary_output), 0) AS received_base
+      FROM mo_header ch
+     WHERE ch.parent_mo_detail_id = $1 AND ch.status NOT IN ('Cancelled', 'Deleted')
+     ORDER BY ch.id`;
+
+const explosionLine = async (client, c) => {
+    const cf = Number(c.conversion_factor) || 1;
+    const children = (await client.query(EXPLODE_CHILD_SQL, [c.id])).rows.map((ch) => {
+        const orderBase = Number(ch.order_qty) * (Number(ch.conversion_factor) || 1);
+        const open = ch.status === 'Closed' ? 0 : Math.max(0, orderBase - Number(ch.received_base));
+        return { id: ch.id, doc_no: ch.doc_no, status: ch.status, due_date: ch.due_date,
+            qty: Math.round(orderBase / cf * 1e6) / 1e6, open_qty: Math.round(open / cf * 1e6) / 1e6 };
+    });
+    const remainingQty = Math.max(0, Number(c.planned_qty) - Number(c.issued_qty));
+    const childOpen = children.reduce((a, ch) => a + ch.open_qty, 0);
+    const creatable = Math.max(0, Math.round((remainingQty - childOpen) * 1e6) / 1e6);
+    return { remaining_qty: remainingQty, child_open_qty: childOpen, creatable_qty: creatable, children };
+};
+
 const fetchExplosionCandidates = async (req, res) => {
     const { id } = req.params;
     const client = await req.dbPool.connect();
     try {
+        await ensureMoHeaderTable(client);
         const moRes = await client.query(`SELECT id, status FROM mo_header WHERE id = $1`, [id]);
         if (moRes.rows.length === 0) return res.status(404).json({ message: 'ไม่พบใบสั่งผลิต' });
 
         const result = await client.query(`
-            SELECT c.id AS component_detail_id, c.component_item_id, c.item_code, c.item_name,
-                   c.planned_qty, c.issued_qty, c.uom_id, u.uom_code, u.uom_name_th, u.uom_name_en,
+            SELECT c.id AS component_detail_id, c.id, c.component_item_id, c.item_code, c.item_name,
+                   ci.item_name_en, c.planned_qty, c.issued_qty, c.conversion_factor, c.uom_id, u.uom_code, u.uom_name_th, u.uom_name_en,
                    bh.id AS candidate_bom_header_id, bh.bom_version AS candidate_bom_version
             FROM mo_component_detail c
+            LEFT JOIN im_item ci ON ci.id = c.component_item_id
             LEFT JOIN im_uom u ON u.id = c.uom_id
-            LEFT JOIN mo_bom_header bh ON bh.parent_item_id = c.component_item_id AND bh.is_active = true
+            LEFT JOIN LATERAL (SELECT b.id, b.bom_version FROM mo_bom_header b WHERE b.parent_item_id = c.component_item_id AND b.is_active = true
+                                ORDER BY b.id DESC LIMIT 1) bh ON true
             WHERE c.header_id = $1
             ORDER BY c.line_no
         `, [id]);
 
-        const lines = result.rows.map((r) => {
-            const remainingQty = Number(r.planned_qty) - Number(r.issued_qty);
-            return { ...r, remaining_qty: remainingQty, can_explode: r.candidate_bom_header_id != null && remainingQty > 0.0001 };
-        });
-        res.status(200).json({ mo_id: Number(id), lines });
+        const lines = [];
+        for (const r of result.rows) {
+            const x = await explosionLine(client, r);
+            lines.push({ ...r, ...x, can_explode: r.candidate_bom_header_id != null && x.creatable_qty > 0.0001 });
+        }
+        res.status(200).json({ mo_id: Number(id), status: moRes.rows[0].status, lines });
     } catch (error) {
         console.error('Error fetching MO explosion candidates:', error);
         res.status(500).json({ message: 'Internal server error' });
@@ -1000,7 +1025,7 @@ const fetchExplosionCandidates = async (req, res) => {
 // เองต่างหาก
 const explodeSubAssembly = async (req, res) => {
     const { id } = req.params;
-    const { component_detail_id, due_date } = req.body;
+    const { component_detail_id, due_date, qty } = req.body;
     const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
     try {
@@ -1015,8 +1040,20 @@ const explodeSubAssembly = async (req, res) => {
         if (compRes.rows.length === 0) throw new Error('ไม่พบรายการส่วนประกอบที่ระบุ');
         const comp = compRes.rows[0];
 
-        const remainingQty = Number(comp.planned_qty) - Number(comp.issued_qty);
-        if (remainingQty <= 0.0001) throw new Error('ส่วนประกอบนี้เบิกครบแล้ว ไม่มีจำนวนคงเหลือให้สร้างใบสั่งผลิตย่อย');
+        if (['Closed', 'Cancelled', 'Deleted', 'Completed'].includes(parentMo.status)) throw new Error('ใบสั่งผลิตหลักปิด/ยกเลิก/ผลิตครบแล้ว สร้างใบสั่งผลิตย่อยไม่ได้');
+        await client.query(`SELECT id FROM mo_component_detail WHERE id = $1 FOR UPDATE`, [component_detail_id]); // กันกดซ้ำพร้อมกัน
+        // หักใบย่อยที่มีอยู่แล้ว — ไม่ให้สร้างเกินจำนวนที่ยังต้องใช้
+        const ex = await explosionLine(client, comp);
+        if (ex.creatable_qty <= 0.0001) {
+            const e = new Error(`ส่วนประกอบ ${comp.item_code} มีใบสั่งผลิตย่อยครบจำนวนที่ต้องใช้แล้ว (${ex.children.map((c) => c.doc_no).join(', ')})`);
+            e.status = 400; throw e;
+        }
+        const reqQty = qty != null && qty !== '' ? Number(qty) : ex.creatable_qty;
+        if (!(reqQty > 0)) { const e = new Error('กรุณาระบุจำนวนที่จะสร้างใบสั่งผลิตย่อย'); e.status = 400; throw e; }
+        if (reqQty > ex.creatable_qty + 0.0001) {
+            const e = new Error(`จำนวนเกินที่สร้างได้ของ ${comp.item_code} (สร้างได้ ${ex.creatable_qty})`); e.status = 400; throw e;
+        }
+        const remainingQty = reqQty;
 
         const bomRes = await client.query(`SELECT * FROM mo_bom_header WHERE parent_item_id = $1 AND is_active = true LIMIT 1`, [comp.component_item_id]);
         if (bomRes.rows.length === 0) throw new Error('สินค้านี้ไม่มีสูตรการผลิต (BOM) ที่ใช้งานอยู่ ไม่สามารถสร้างใบสั่งผลิตย่อยได้');
@@ -1098,8 +1135,8 @@ const explodeSubAssembly = async (req, res) => {
         res.status(201).json(full);
     } catch (error) {
         await client.query('ROLLBACK');
-        console.error('Error exploding MO sub-assembly:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        if (!error.status) console.error('Error exploding MO sub-assembly:', error);
+        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1135,7 +1172,9 @@ const deleteTransaction = async (req, res) => {
 // มิเรอร์ validatePoReceivableQty ใน poTransactionController.js ทุกประการ (ไม่ต้องเทียบผู้ขาย/ลูกค้าเหมือน PO/SO
 // เพราะธุรกรรม IM ที่อ้างอิง MO ไม่มีแนวคิดคู่ค้า)
 // requestedQty = จำนวนหน่วยหลักที่เคลื่อนไหว, uomId/uomQty = หน่วย/จำนวนในเอกสาร IM — เทียบเป็นหน่วยของบรรทัด MO
-const validateMoComponentIssueQty = async (client, { refMoComponentDetailId, requestedQty, uomId, uomQty }) => {
+// เบิกเกินแผน (เช่น ของเสีย) ทำได้เมื่อมีเหตุผล (overReason) — user 2026-12-04; pendingQty = จำนวน (หน่วยของบรรทัด) ที่บรรทัด
+// ก่อนหน้าในเอกสารเดียวกันเบิกบรรทัดส่วนประกอบนี้ไปแล้ว (แยกหลายล็อต) — เอกสารยังไม่ Posted จึงไม่ถูกนับในยอดเบิกแล้ว
+const validateMoComponentIssueQty = async (client, { refMoComponentDetailId, requestedQty, uomId, uomQty, overReason = null, pendingQty = 0 }) => {
     const origRes = await client.query(`
         SELECT c.planned_qty, c.item_code, c.header_id, c.uom_id, c.conversion_factor, h.status AS mo_status,
                ${moIssuedSql('c')} AS issued
@@ -1144,20 +1183,23 @@ const validateMoComponentIssueQty = async (client, { refMoComponentDetailId, req
     `, [refMoComponentDetailId]);
     if (origRes.rows.length === 0) throw new Error('ไม่พบรายการส่วนประกอบของใบสั่งผลิตที่อ้างอิง');
     const orig = origRes.rows[0];
-    if (!['Released', 'InProgress'].includes(orig.mo_status)) {
-        throw new Error(`ใบสั่งผลิตของ ${orig.item_code} ต้องอยู่สถานะ Released หรือ InProgress เท่านั้นจึงจะเบิกวัตถุดิบเพิ่มได้`);
+    if (!['Released', 'InProgress', 'Completed'].includes(orig.mo_status)) {
+        throw new Error(`ใบสั่งผลิตของ ${orig.item_code} ต้องอยู่สถานะ ปล่อยแล้ว / กำลังผลิต / ผลิตครบแล้ว จึงจะเบิกวัตถุดิบได้`);
     }
-    // เอกสารนี้ยังไม่ Posted ระหว่างตรวจ จึงยังไม่ถูกนับในยอดเบิกแล้ว
-    const remaining = Number(orig.planned_qty) - Number(orig.issued);
-    if (qtyInLineUnit({ requestedQty, uomId, uomQty }, orig) > remaining + 0.0001) {
-        throw new Error(`จำนวนที่เบิกเกินกว่าที่วางแผนไว้ของ ${orig.item_code} (คงเหลือเบิกได้ ${remaining})`);
+    const remaining = Number(orig.planned_qty) - Number(orig.issued) - (Number(pendingQty) || 0);
+    const lineQty = qtyInLineUnit({ requestedQty, uomId, uomQty }, orig);
+    if (lineQty > remaining + 0.0001 && !(overReason || '').trim()) {
+        const e = new Error(`จำนวนที่เบิกเกินแผนของ ${orig.item_code} (คงเหลือตามแผน ${Math.max(0, remaining)}) — ต้องระบุเหตุผลการเบิกเกินแผน`);
+        e.status = 400; e.code = 'OVER_PLAN';
+        throw e;
     }
-    return { moHeaderId: orig.header_id };
+    return { moHeaderId: orig.header_id, lineQty };
 };
 
 // ตรวจคงเหลือที่รับได้ของบรรทัดผลผลิต MO นี้ ก่อน Post ธุรกรรม '95' (รับสินค้าเข้าคลังจากการผลิต) ที่อ้างอิงเข้ามา —
 // มิเรอร์ validateMoComponentIssueQty ข้างบนทุกประการ ฝั่งผลผลิต
-const validateMoOutputReceiptQty = async (client, { refMoOutputDetailId, requestedQty, uomId, uomQty }) => {
+// รับเกินแผน (ผลผลิตเกิน) ทำได้เมื่อมีเหตุผล — มิเรอร์ validateMoComponentIssueQty
+const validateMoOutputReceiptQty = async (client, { refMoOutputDetailId, requestedQty, uomId, uomQty, overReason = null, pendingQty = 0 }) => {
     const origRes = await client.query(`
         SELECT o.planned_qty, o.item_code, o.header_id, o.uom_id, o.conversion_factor, h.status AS mo_status,
                ${moReceivedSql('o')} AS received
@@ -1166,14 +1208,17 @@ const validateMoOutputReceiptQty = async (client, { refMoOutputDetailId, request
     `, [refMoOutputDetailId]);
     if (origRes.rows.length === 0) throw new Error('ไม่พบรายการผลผลิตของใบสั่งผลิตที่อ้างอิง');
     const orig = origRes.rows[0];
-    if (!['Released', 'InProgress'].includes(orig.mo_status)) {
-        throw new Error(`ใบสั่งผลิตของ ${orig.item_code} ต้องอยู่สถานะ Released หรือ InProgress เท่านั้นจึงจะรับสินค้าเพิ่มได้`);
+    if (!['Released', 'InProgress', 'Completed'].includes(orig.mo_status)) {
+        throw new Error(`ใบสั่งผลิตของ ${orig.item_code} ต้องอยู่สถานะ ปล่อยแล้ว / กำลังผลิต / ผลิตครบแล้ว จึงจะรับสินค้าได้`);
     }
-    const remaining = Number(orig.planned_qty) - Number(orig.received);
-    if (qtyInLineUnit({ requestedQty, uomId, uomQty }, orig) > remaining + 0.0001) {
-        throw new Error(`จำนวนที่รับเกินกว่าที่วางแผนไว้ของ ${orig.item_code} (คงเหลือรับได้ ${remaining})`);
+    const remaining = Number(orig.planned_qty) - Number(orig.received) - (Number(pendingQty) || 0);
+    const lineQty = qtyInLineUnit({ requestedQty, uomId, uomQty }, orig);
+    if (lineQty > remaining + 0.0001 && !(overReason || '').trim()) {
+        const e = new Error(`จำนวนที่รับเกินแผนของ ${orig.item_code} (คงเหลือตามแผน ${Math.max(0, remaining)}) — ต้องระบุเหตุผลการรับเกินแผน`);
+        e.status = 400; e.code = 'OVER_PLAN';
+        throw e;
     }
-    return { moHeaderId: orig.header_id };
+    return { moHeaderId: orig.header_id, lineQty };
 };
 
 // เรียกหลัง Post ธุรกรรม '90'/'95' สำเร็จ (บรรทัดที่อ้างอิง MO) ในทรานแซกชันเดียวกัน — sync issued_qty/
@@ -1258,13 +1303,17 @@ const refreshMoStatus = async (client, moHeaderId) => {
 // STANDARD: ตีมูลค่าสต็อกด้วย im_item.standard_cost ที่ตรึงไว้แทน (unitCost!==actualUnitCost โดยทั่วไป) ส่วนต่าง
 // ระหว่างสองค่านี้โพสต์เข้า variance_account_id ทันทีที่ Receipt นี้เลย ไม่ต้องรอ Close MO (ต่างจากผลต่างของ
 // ต้นทุนแปรรูปที่ยังไม่มี GL leg เข้า WIP เลยและยังต้องรอ Close MO ไปเกลี่ยเสมอไม่ว่า costing_method จะเป็นอะไร)
-const computeMoReceiptUnitCost = async (client, { moHeader, outputDetail }) => {
+//
+// materialBasis (ไม่บังคับ) = ต้นทุนวัตถุดิบเทียบเต็มแผนที่ใช้แทนยอดเบิกสะสม — ใบสั่งผลิตแบบเบิกอัตโนมัติตามสูตร (Backflush)
+// ตัดวัตถุดิบตามสัดส่วนที่รับ ยอดเบิกสะสมจึงเป็นแค่สัดส่วนของแผน ต้องหารด้วยสัดส่วนที่รับแล้วก่อนปันตามแผน
+// (ดู moShopFloorController.planBackflush) — และใช้ประมาณต้นทุนก่อนยืนยันรับ (ยังไม่ได้ตัดวัตถุดิบจริง)
+const computeMoReceiptUnitCost = async (client, { moHeader, outputDetail, materialBasis = null }) => {
     const materialRes = await client.query(`
         SELECT COALESCE(SUM(ABS(imd.qty) * imd.unit_cost), 0) AS total
         FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
         WHERE imt.ref_mo_id = $1 AND imd.ref_mo_component_detail_id IS NOT NULL AND imt.status = 'Posted'
     `, [moHeader.id]);
-    const materialCost = Number(materialRes.rows[0].total);
+    const materialCost = materialBasis != null ? Number(materialBasis) || 0 : Number(materialRes.rows[0].total);
 
     let conversionCost = 0;
     if (moHeader.costing_mode === 'ROUTING') {
@@ -1392,25 +1441,6 @@ const logOperationTime = async (req, res) => {
     } finally { client.release(); }
 };
 
-// รายการบันทึกเวลาของใบสั่งผลิต (ทุกขั้นตอน) — ล่าสุดก่อน
-const fetchTimeLogs = async (req, res) => {
-    const { moId } = req.params;
-    const client = await req.dbPool.connect();
-    try {
-        await ensureMoHeaderTable(client);
-        const r = await client.query(`
-            SELECT l.*, l.log_date::text AS log_date, rg.doc_no AS reversal_gl_doc_no
-              FROM mo_operation_time_log l
-              LEFT JOIN gl_entry_header rg ON rg.id = l.reversal_gl_entry_id
-             WHERE l.header_id = $1
-             ORDER BY l.log_date DESC, l.id DESC`, [moId]);
-        res.status(200).json(r.rows);
-    } catch (error) {
-        console.error('Error fetching MO time logs:', error);
-        sendErr(res, 500, error.message || 'Internal server error');
-    } finally { client.release(); }
-};
-
 // กลับรายการบันทึกเวลา (ต้องมีเหตุผล) — หักชั่วโมงออกจากขั้นตอน และกลับรายการบัญชีปันค่าแรง/โสหุ้ย:
 // งวดของรายการเดิมยังเปิด = ลบรายการเดิม, ปิดแล้ว = ลงรายการกลับในวันนี้ จากนั้นคำนวณ WIP ของใบสั่งผลิตใหม่
 // ถ้ารับสินค้าจากการผลิตไปแล้ว ต้นทุนแปรรูปที่ตัดออกจาก WIP ไปแล้วจะเหลือเป็นผลต่างตอนปิดใบสั่งผลิต
@@ -1477,11 +1507,11 @@ const reverseTimeLog = async (req, res) => {
 };
 
 module.exports = {
-    fetchTimeLogs, reverseTimeLog,
+    reverseTimeLog,
     ensureMoHeaderTable, fetchRows, fetchRow, createTransaction, updateTransaction,
     releaseTransaction, submitTransaction, approveTransaction, rejectTransaction, fetchMyPending,
     cancelTransaction, closeTransaction, closePreview, deleteTransaction, reverseTransaction,
     validateMoComponentIssueQty, validateMoOutputReceiptQty, refreshMoStatus,
     computeMoReceiptUnitCost, logOperationTime, checkMaterialAvailability,
-    fetchExplosionCandidates, explodeSubAssembly, 
+    fetchExplosionCandidates, explodeSubAssembly, fetchRowById,
 };

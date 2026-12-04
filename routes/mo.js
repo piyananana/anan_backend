@@ -7,6 +7,7 @@ const moWorkCenterController = require('../controllers/mo/moWorkCenterController
 const moMasterToolsController = require('../controllers/mo/moMasterToolsController');
 const moHeaderController = require('../controllers/mo/moHeaderController');
 const moReportController = require('../controllers/mo/moReportController'); // รายงาน MO 5 ตัว (2026-12-04)
+const moShopFloorController = require('../controllers/mo/moShopFloorController'); // งานหน้าโรงงาน 5 หน้า (2026-12-04)
 const moGlAccountSetupController = require('../controllers/mo/moGlAccountSetupController');
 const { rejectHeaderAccounts } = require('../utils/glAccountGuard');
 
@@ -39,6 +40,8 @@ router.get('/mo_header/my_pending',  moHeaderController.fetchMyPending);
 router.get('/mo_header/report/status', moReportController.fetchStatusReport);
 router.get('/mo_header/report/cost_variance', moReportController.fetchCostVarianceReport);
 router.get('/mo_header/report/wip_valuation', moReportController.fetchWipValuationReport);
+router.get('/mo_header/report/availability', moShopFloorController.fetchAvailability);
+router.get('/mo_header/shop_floor/list',   moShopFloorController.fetchShopFloorList);
 router.get('/mo_header/:id',         moHeaderController.fetchRow);
 router.post('/mo_header',            moHeaderController.createTransaction);
 router.put('/mo_header/:id',         moHeaderController.updateTransaction);
@@ -50,13 +53,14 @@ router.put('/mo_header/:id/cancel',  moHeaderController.cancelTransaction);
 router.put('/mo_header/:id/close',   moHeaderController.closeTransaction);
 router.get('/mo_header/:id/close_preview', moHeaderController.closePreview);
 router.put('/mo_header/:id/reverse', moHeaderController.reverseTransaction);
-router.get('/mo_header/:id/availability', moHeaderController.checkMaterialAvailability);
+router.get('/mo_header/:id/availability', moHeaderController.checkMaterialAvailability); // ใช้ในหน้ารายละเอียดใบสั่งผลิต
+router.get('/mo_header/:id/shop_floor', moShopFloorController.fetchShopFloorDetail);
+router.post('/mo_header/:id/receipt_preview', moShopFloorController.receiptPreview);
 router.get('/mo_header/:id/explosion_candidates', moHeaderController.fetchExplosionCandidates);
 router.post('/mo_header/:id/explode', moHeaderController.explodeSubAssembly);
 router.delete('/mo_header/:id',      moHeaderController.deleteTransaction);
 // บันทึกเวลาปฏิบัติงาน (เฉพาะ MO costing_mode='ROUTING') — ไม่ใช่ im_transaction ไม่มีผล GL/สต็อก
 router.put('/mo_header/:moId/operations/:opId/log_time', moHeaderController.logOperationTime);
-router.get('/mo_header/:moId/time_logs', moHeaderController.fetchTimeLogs);
 router.put('/mo_header/:moId/time_logs/:logId/reverse', moHeaderController.reverseTimeLog);
 
 // mo_gl_account_setup (บัญชีของประเภทเอกสารใบสั่งผลิต — WIP/ผลต่าง/ค่าแรงและโสหุ้ยที่ปันเข้างาน)
