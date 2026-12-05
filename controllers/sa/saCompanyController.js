@@ -68,8 +68,9 @@ const createCompanyInfo = async (req, res) => {
     }
 
     try {
+        // คำสั่งเขียนคำสั่งเดียว — ไม่ต้องเปิด transaction (เดิมสั่ง BEGIN/COMMIT ผ่าน pool ซึ่งอาจไปคนละ connection
+        // ทิ้ง connection ค้างสถานะ BEGIN ไว้ให้คำขออื่น — user 2026-12-05, project_system_review_round2 ข้อ 3)
         const client = req.dbPool;
-        await client.query('BEGIN');
 
         const result = await client.query(
             'INSERT INTO sa_company ( '+
@@ -89,7 +90,6 @@ const createCompanyInfo = async (req, res) => {
                 parsed_ui_font
             ]
         );
-        await client.query('COMMIT');
 
         res.status(201).json({ message: 'Company information added successfully', company: result.rows[0] });
     } catch (error) {
@@ -133,8 +133,8 @@ const updateCompanyInfo = async (req, res) => {
 
     try {
         // ดึง logo_url เก่ามาเพื่อลบถ้ามีการอัปโหลดรูปใหม่
+        // อ่านโลโก้เดิม + UPDATE คำสั่งเดียว — ไม่ต้องเปิด transaction (ดูหมายเหตุใน createCompanyInfo)
         const client = req.dbPool;
-        await client.query('BEGIN');
 
         const oldCompany = await client.query('SELECT logo_url FROM sa_company WHERE id = $1', [companyId]);
         let oldLogoPath = null;
@@ -171,8 +171,6 @@ const updateCompanyInfo = async (req, res) => {
             `UPDATE sa_company SET ${updateFields.join(', ')} WHERE id = $${queryParams.length} RETURNING *`,
             queryParams
         );
-
-        await client.query('COMMIT');
 
         if (result.rows.length > 0) {
             // ถ้ามีการอัปโหลดรูปใหม่ และมีรูปเก่าอยู่ ให้ลบรูปเก่าทิ้ง

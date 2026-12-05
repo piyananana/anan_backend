@@ -17,6 +17,9 @@ const imItemImportController   = require('../controllers/im/imItemImportControll
 const imLocationController     = require('../controllers/im/imLocationController');
 const imLocationImportController = require('../controllers/im/imLocationImportController');
 const imStockBalanceController = require('../controllers/im/imStockBalanceController');
+const imLotController = require('../controllers/im/imLotController');
+const imSerialController = require('../controllers/im/imSerialController');
+const imLotReportController = require('../controllers/im/imLotReportController');
 const imStockLayerController   = require('../controllers/im/imStockLayerController');
 const imTransactionController  = require('../controllers/im/imTransactionController');
 const imStockCountController   = require('../controllers/im/imStockCountController');
@@ -102,6 +105,18 @@ router.post('/im_location/import/confirm',          imLocationImportController.c
 
 // im_stock_balance / im_stock_layer (sub-ledger — อ่านอย่างเดียว เขียนโดยการ Post ใบนับสต็อกเท่านั้น)
 router.get('/im_stock_balance', imStockBalanceController.fetchRows);
+// ทะเบียนล็อต (ImLotScreen) — ล็อตสร้างอัตโนมัติตอนรับเข้า หน้านี้แก้วันหมดอายุ/สถานะ
+router.get('/im_lot', imLotController.fetchRows);
+router.get('/im_lot/available', imLotController.fetchAvailable); // ก่อน /:id
+router.get('/im_lot/:id', imLotController.fetchRow);
+router.put('/im_lot/:id', imLotController.updateRow);
+// ทะเบียนซีเรียล (ImSerialScreen) — อ่านอย่างเดียว สถานะเปลี่ยนตอน Post เอกสาร
+router.get('/im_serial', imSerialController.fetchRows);
+router.get('/im_serial/available', imSerialController.fetchAvailable);
+router.get('/im_serial/:id', imSerialController.fetchRow);
+// รายงานล็อต/ซีเรียล (lot/serial ขั้นที่ 4)
+router.get('/im_lot_expiry_report', imLotReportController.getExpiryReport);
+router.get('/im_lot_trace_report', imLotReportController.getTraceReport);
 router.get('/im_stock_layer',   imStockLayerController.fetchRows);
 
 // im_transaction (v1: doc_code='AJS' — ตั้งยอดสินค้าด้วยการนับสต็อค; ISS/TRF/GRN/DLN family เพิ่มทีหลังในหน้าจอเดียวกัน)

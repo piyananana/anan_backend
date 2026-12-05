@@ -368,10 +368,11 @@ const recordFee = async (req, res) => {
             ref_no: l.reference || null, created_by: req.headers.username || null,
         };
     } catch (err) {
-        client.release();
         return res.status(500).json({ error: err.message });
+    } finally {
+        // คืน connection ทุกทาง รวมถึงตอบกลับกลางทางเมื่อตรวจไม่ผ่าน (user 2026-12-05, project_system_review_round2 ข้อ 2)
+        client.release();
     }
-    client.release();
 
     // สร้างผ่าน createTransaction เดิม (เลขที่เอกสาร/งวด/ยอด ตามกติกาเดียวกับหน้าธุรกรรม CM)
     const { createTransaction } = require('./cmTransactionController');

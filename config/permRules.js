@@ -9,6 +9,7 @@
 const EXEMPT = new Set([
   'POST /api/sa/auth/change_password/:id', // เปลี่ยนรหัสผ่านตัวเอง (ใช้ req.authUser)
   'PUT /api/sa/sa_favorite_menu',          // เมนูโปรดของตัวเอง
+  'PUT /api/sa/sa_menu_help_note/:target', // หมายเหตุคู่มือหน้าจอ — controller ตรวจสิทธิ์แก้ไขของเมนูนั้นเอง
   'POST /api/sa/auth/login',               // PUBLIC อยู่แล้ว ใส่ไว้ให้ตารางครบ
   'POST /api/sa/auth/login/confirm',
   'POST /api/sa/auth/check_token',

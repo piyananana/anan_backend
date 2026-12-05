@@ -21,7 +21,8 @@ const upload = multer({ storage: multer.memoryStorage() });
 const { ensureImStockBalanceTable } = require('./imStockBalanceController');
 const { ensureImStockLayerTable } = require('./imStockLayerController');
 const { checkDecimals } = require('../../utils/uom');
-const { ymd } = require('../../utils/dateUtil');
+const { ymd, excelDate } = require('../../utils/dateUtil');
+const LOT = require('../../utils/imLot'); // ลงทะเบียนล็อต + วันผลิต/วันหมดอายุ (lot/serial ขั้นที่ 1, 2026-12-05)
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 
 const BASE_UOM_SQL = `SELECT i.id, COALESCE(u.uom_code, '') AS base_uom_code, COALESCE(u.decimal_places, 0) AS base_decimals
@@ -86,6 +87,8 @@ const TEMPLATE_SHEETS = [
             { key: 'location_code',  label: 'รหัสตำแหน่งจัดเก็บ (ว่าง = ตำแหน่งหลักของคลัง)',        required: false, example: 'A-01-01' },
             { key: 'lot_no',         label: 'เลขที่ล็อต (บังคับถ้าสินค้าติดตามล็อต)',                required: false, example: 'LOT202601' },
             { key: 'serial_no',      label: 'Serial No. (บังคับถ้า costing เป็น SPECIFIC)',          required: false, example: 'SN00001' },
+            { key: 'lot_mfg_date',   label: 'วันผลิตของล็อต (YYYY-MM-DD หรือ DD/MM/YYYY)',          required: false, example: '2026-01-15', allowMissing: true },
+            { key: 'lot_expiry_date', label: 'วันหมดอายุของล็อต (บังคับถ้าสินค้าควบคุมวันหมดอายุ และไม่ได้ใส่วันผลิตหรือสินค้าไม่มีอายุสินค้า)', required: false, example: '2027-01-15', allowMissing: true },
             { key: 'qty',            label: 'จำนวน (หน่วยนับหลักของสินค้า, ทศนิยมไม่เกินที่หน่วยกำหนด, สินค้า Serial = 1)', required: true, example: '100' },
             { key: 'unit_cost',      label: 'ต้นทุนต่อหน่วย (บังคับ ยกเว้น costing=STANDARD)',       required: false, example: '25.50' },
         ],
@@ -141,7 +144,8 @@ const readSheet = (workbook, sheetDef) => {
         const key = cell(row, 'item_code') || cell(row, 'old_item_code') || cell(row, 'warehouse_code');
         if (key && !key.startsWith('(')) { rows.push(row); rowNums.push(i + 2); }
     });
-    return { present: true, colIdx, rows, rowNums, cell };
+    const raw = (row, k) => (colIdx[k] === undefined ? '' : row[colIdx[k]]); // วันที่: ตัวเลข serial ของ Excel หรือข้อความ
+    return { present: true, colIdx, rows, rowNums, cell, raw };
 };
 
 const up = (s) => String(s ?? '').trim().toUpperCase();
@@ -250,8 +254,10 @@ const reconcileWithGl = async (db, rows, date) => {
 
 // ตรวจแถวของไฟล์ → { errors, data }
 const validateRows = async (db, sheet) => {
+    await LOT.ensureLotSchema(db);
     const [itemsR, warehousesR, locationsR, defaultsR] = await Promise.all([
         db.query(`SELECT i.id, i.item_code, i.old_item_code, i.item_name_th, i.item_name_en, i.costing_method, i.is_lot_tracked, i.standard_cost,
+                         i.is_expiry_controlled, i.shelf_life_days,
                          i.is_active, i.item_type, COALESCE(u.uom_code, '') AS base_uom_code, COALESCE(u.decimal_places, 0) AS base_decimals
                     FROM im_item i LEFT JOIN im_uom u ON u.id = i.base_uom_id`),
         db.query(`SELECT id, warehouse_code FROM im_warehouse WHERE is_active = true`),
@@ -323,6 +329,16 @@ const validateRows = async (db, sheet) => {
         else if (!costStr || Number.isNaN(unitCost) || unitCost < 0) rowErrors.push({ column: 'unit_cost', message: 'ต้นทุนต่อหน่วยต้องเป็นตัวเลข (บังคับ ยกเว้นสินค้าต้นทุนมาตรฐาน)' });
 
         if (item && item.is_lot_tracked && !lotNo) rowErrors.push({ column: 'lot_no', message: 'สินค้านี้ติดตามล็อต ต้องระบุเลขที่ล็อต' });
+        // วันผลิต/วันหมดอายุของล็อต — สินค้าควบคุมวันหมดอายุต้องได้วันหมดอายุ (กรอก หรือวันผลิต + อายุสินค้า หรือมีในทะเบียนล็อตแล้ว)
+        const mfgRaw = sheet.raw ? sheet.raw(row, 'lot_mfg_date') : '', expRaw = sheet.raw ? sheet.raw(row, 'lot_expiry_date') : '';
+        const lotMfg = mfgRaw === '' ? null : excelDate(mfgRaw), lotExp = expRaw === '' ? null : excelDate(expRaw);
+        if (mfgRaw !== '' && !lotMfg) rowErrors.push({ column: 'lot_mfg_date', message: 'วันผลิตไม่ถูกต้อง' });
+        if (expRaw !== '' && !lotExp) rowErrors.push({ column: 'lot_expiry_date', message: 'วันหมดอายุไม่ถูกต้อง' });
+        if (lotMfg && lotExp && lotExp < lotMfg) rowErrors.push({ column: 'lot_expiry_date', message: 'วันหมดอายุก่อนวันผลิต' });
+        if (item && item.is_lot_tracked && lotNo && item.is_expiry_controlled && !lotExp && !(lotMfg && Number(item.shelf_life_days) > 0)) {
+            const reg = (await db.query(`SELECT expiry_date FROM im_lot WHERE item_id = $1 AND lot_no = $2`, [item.id, lotNo]).catch(() => ({ rows: [] }))).rows[0];
+            if (!reg?.expiry_date) rowErrors.push({ column: 'lot_expiry_date', message: 'สินค้านี้ควบคุมวันหมดอายุ ต้องระบุวันหมดอายุของล็อต (หรือวันผลิต ถ้าสินค้ากำหนดอายุสินค้าไว้)' });
+        }
         const specific = item && item.costing_method === 'SPECIFIC';
         if (specific && !serialNo) rowErrors.push({ column: 'serial_no', message: 'สินค้าระบุตัว (SPECIFIC) ต้องระบุ Serial No.' });
         const serial = specific ? serialNo : '';
@@ -344,6 +360,7 @@ const validateRows = async (db, sheet) => {
             warehouse_id: wh.id, warehouse_code: wh.warehouse_code,
             location_id: loc ? loc.id : null, location_code: loc ? loc.location_code : null, location_defaulted: locDefaulted,
             lot_no: lotNo || null, serial_no: serial || null, qty, unit_cost: unitCost,
+            lot_mfg_date: lotMfg, lot_expiry_date: lotExp,
         });
     }
     return { errors, data };
@@ -493,6 +510,7 @@ const confirmImport = async (req, res) => {
         await ensureImOpeningBalanceBatchTable(client);
         await ensureImStockBalanceTable(client);
         await ensureImStockLayerTable(client);
+        await LOT.ensureLotSchema(client);
         const period = await periodOf(client, date);
         if (!period || period.im_status !== 'OPEN') throw Object.assign(new Error(`งวด IM ของวันที่ ${date} ยังไม่เปิด ตั้งยอดไม่ได้`), { status: 400 });
         await require('../../utils/imClosingLock').assertImNotClosed(client, date);
@@ -517,6 +535,12 @@ const confirmImport = async (req, res) => {
                 replaced += await withdrawOpeningRows(client, r, batchId, userName);
             }
             await applyRow(client, { batchId, docNo, date, userName }, r);
+            if (r.lot_no) {
+                const it = (await client.query(`SELECT * FROM im_item WHERE id = $1`, [r.item_id])).rows[0];
+                if (it?.is_lot_tracked) {
+                    await LOT.registerLotReceipt(client, { item: it, lotNo: r.lot_no, mfgDate: r.lot_mfg_date, expiryDate: r.lot_expiry_date, docNo, userName });
+                }
+            }
             imported++;
         }
         if (imported === 0) throw Object.assign(new Error('ไม่มีแถวที่ตั้งยอด (ข้ามทั้งหมด)'), { status: 400 });

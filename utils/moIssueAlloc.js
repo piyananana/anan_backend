@@ -20,6 +20,7 @@ const sourceKey = (s) => (s.serial_no ? `S|${s.serial_no}` : `${s.location_id ||
  * preferLocationId = ตำแหน่งของบรรทัดส่วนประกอบ (ตัดก่อน)
  */
 const stockSources = async (client, itemId, warehouseId, preferLocationId = null) => {
+    await require('./imLot').ensureLotSchema(client);
     const item = (await client.query(`SELECT costing_method FROM im_item WHERE id = $1`, [itemId])).rows[0];
     let rows;
     if (item?.costing_method === 'SPECIFIC') {
@@ -36,8 +37,11 @@ const stockSources = async (client, itemId, warehouseId, preferLocationId = null
                      WHERE l.item_id = b.item_id AND l.warehouse_id = b.warehouse_id AND l.remaining_qty > 0
                        AND COALESCE(l.location_id, 0) = COALESCE(b.location_id, 0) AND COALESCE(l.lot_no, '') = COALESCE(b.lot_no, '')) AS first_date
               FROM im_stock_balance b LEFT JOIN im_location lc ON lc.id = b.location_id
+              LEFT JOIN im_lot lt ON lt.item_id = b.item_id AND lt.lot_no = b.lot_no
              WHERE b.item_id = $1 AND b.warehouse_id = $2 AND b.qty_on_hand > 0
-             ORDER BY (b.location_id IS NOT DISTINCT FROM $3::int) DESC, first_date NULLS LAST, b.lot_no NULLS FIRST, b.location_id NULLS FIRST`,
+               -- ล็อตกักกัน/ระงับ/หมดอายุ เบิกเข้าผลิตไม่ได้ (lot/serial ขั้นที่ 1) — ล็อตที่ใกล้หมดอายุตัดก่อน (FEFO)
+               AND COALESCE(lt.status, 'NORMAL') = 'NORMAL' AND (lt.expiry_date IS NULL OR lt.expiry_date >= CURRENT_DATE)
+             ORDER BY (b.location_id IS NOT DISTINCT FROM $3::int) DESC, lt.expiry_date NULLS LAST, first_date NULLS LAST, b.lot_no NULLS FIRST, b.location_id NULLS FIRST`,
         [itemId, warehouseId, preferLocationId])).rows;
     }
     return rows.map((r) => ({ ...r, qty: Number(r.qty), avg_unit_cost: Number(r.avg_unit_cost) || 0, key: sourceKey(r) }));

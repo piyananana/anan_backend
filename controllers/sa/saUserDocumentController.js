@@ -19,11 +19,14 @@ const updateRowsByUserId = async (req, res) => {
         return res.status(400).json({ message: 'Invalid docIds array provided' });
     }
 
+    // ลบของเดิม + ใส่ใหม่ต้องอยู่ใน transaction เดียวบน client เดียว — เดิมสั่ง BEGIN/COMMIT ผ่าน pool ซึ่งแต่ละคำสั่ง
+    // อาจไปคนละ connection: ลบสำเร็จแต่ใส่ใหม่ล้ม = สิทธิ์หาย (user 2026-12-05, project_system_review_round2 ข้อ 3)
+    const client = await req.dbPool.connect();
     try {
-        await req.dbPool.query('BEGIN');
+        await client.query('BEGIN');
 
         // ขั้นตอนที่ 1: ลบสิทธิ์เก่าทั้งหมดของผู้ใช้คนนี้
-        await req.dbPool.query(
+        await client.query(
             'DELETE FROM sa_user_document WHERE user_id = $1',
             [userId]
         );
@@ -40,34 +43,33 @@ const updateRowsByUserId = async (req, res) => {
                 queryParamsForInsert.push(docIds[i]); // เพิ่ม doc_id เข้าไปใน queryParams
             }
             const insertQuery = 'INSERT INTO sa_user_document (user_id, doc_id) VALUES ' + valuePlaceholders.join(', ');
-            await req.dbPool.query(insertQuery, queryParamsForInsert);
-            // console.error('insert value: ', insertQuery, queryParamsForInsert);
+            await client.query(insertQuery, queryParamsForInsert);
         }
 
-        await req.dbPool.query('COMMIT'); // Commit Transaction
+        await client.query('COMMIT');
 
         // ต้องมั่นใจว่าส่ง Status 200 และมี body ที่เหมาะสม
         return res.status(200).json({ message: 'User doc updated successfully' });
 
     } catch (error) {
-        await req.dbPool.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         console.error('Error updating user doc:', error);
         // ต้องส่ง Status 500 กลับไปเมื่อเกิดข้อผิดพลาด
         return res.status(500).json({ message: 'Failed to update user doc', error: error.message });
+    } finally {
+        client.release();
     }
 };
 
 const deleteRowsByUserId = async (req, res) => {
     const { userId } = req.params;
     try {
-        await req.dbPool.query('BEGIN');
+        // DELETE คำสั่งเดียว — ไม่ต้องเปิด transaction (เดิม BEGIN/COMMIT ผ่าน pool, ดู updateRowsByUserId)
         const result = await req.dbPool.query('DELETE FROM sa_user_document WHERE user_id = $1 RETURNING *', [userId]);
 
         if (result.rows.length === 0) {
-            await req.dbPool.query('ROLLBACK');
             return res.status(404).json({ message: 'User doc not found.' });
         }
-        await req.dbPool.query('COMMIT'); // Commit Transaction
         res.status(204).send(); // No Content
     } catch (err) {
         console.error('Error deleting user doc:', err);

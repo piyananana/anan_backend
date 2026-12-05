@@ -22,6 +22,7 @@ const saModuleApproverController = require('../controllers/sa/saModuleApproverCo
 const saSmtpConfigController     = require('../controllers/sa/saSmtpConfigController');
 const saDashboardController      = require('../controllers/sa/saDashboardController');
 const saFavoriteMenuController   = require('../controllers/sa/saFavoriteMenuController');
+const saMenuHelpNoteController   = require('../controllers/sa/saMenuHelpNoteController');
 const saLoginBrandingController  = require('../controllers/sa/saLoginBrandingController');
 const saUserAuditLogController   = require('../controllers/sa/saUserAuditLogController');
 const saSystemResetController = require('../controllers/sa/saSystemResetController');
@@ -227,6 +228,9 @@ router.get('/dashboard/home_kpi', saDashboardController.getHomeKpi);
 // เมนูโปรดของผู้ใช้ (หน้าหลัก)
 router.get('/sa_favorite_menu', saFavoriteMenuController.getFavorites);
 router.put('/sa_favorite_menu', saFavoriteMenuController.saveFavorites);
+// หมายเหตุบริษัทในแผงคู่มือหน้าจอ (controller ตรวจสิทธิ์แก้ไขของเมนูนั้นเอง)
+router.get('/sa_menu_help_note/:target', saMenuHelpNoteController.getNote);
+router.put('/sa_menu_help_note/:target', saMenuHelpNoteController.saveNote);
 
 // ตั้งค่าหน้าล็อกอิน (ใช้ร่วมทุกฐานข้อมูล) — GET สาธารณะ, PUT เฉพาะผู้พัฒนาระบบ; โลโก้ ≤ 1MB (ตรวจใน controller), พื้นหลัง ≤ 3MB
 saLoginBrandingController.ensureDirs();

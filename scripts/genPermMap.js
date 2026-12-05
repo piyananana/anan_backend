@@ -225,7 +225,8 @@ for (const sc of screens) {
 // ── 7. รวมกฎที่เขียนเอง แล้วเขียนผล (เฉพาะเส้นเขียนข้อมูล + GET อ่อนไหว) ──────
 const { EXEMPT, EXTRA, SENSITIVE_GET } = require('../config/permRules');
 const result = {};
-const wanted = routes.filter(r => WRITE.includes(r.method.toLowerCase()) || SENSITIVE_GET[r.key]);
+// เส้นใน EXEMPT ไม่ต้องจับคู่ (middleware ปล่อยผ่านก่อนดูตาราง) — ไม่ใส่ในตารางเพื่อไม่ให้ดูเหมือนผูกกับทุกหน้าจอ
+const wanted = routes.filter(r => (WRITE.includes(r.method.toLowerCase()) && !EXEMPT.has(r.key)) || SENSITIVE_GET[r.key]);
 for (const r of wanted) if (map[r.key]) result[r.key] = new Set(map[r.key]);
 for (const [k, v] of Object.entries(EXTRA)) {
   if (!routes.some(r => r.key === k)) { console.warn('EXTRA: no such route', k); continue; }

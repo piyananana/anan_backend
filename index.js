@@ -101,6 +101,7 @@ const saPasswordPolicyController = require('./controllers/sa/saPasswordPolicyCon
 const saBackupService = require('./services/saBackupService');
 const saDatabaseService = require('./services/saDatabaseService');
 const { dropLegacyTables } = require('./utils/legacyCleanup');
+const { ensureChildIndexes } = require('./utils/ensureIndexes');
 mountApi('/api/sa', saRoutes);
 // ----------------
 
@@ -135,6 +136,11 @@ const startServer = async (databaseName) => {
                 const dropped = await dropLegacyTables(await saDatabaseService.getPool(dbName));
                 if (dropped.length) console.log(`  dropped legacy tables in ${dbName}: ${dropped.join(', ')}`);
             } catch (e) { console.error(`legacyCleanup ${dbName}:`, e.message); }
+            // index ของคอลัมน์ที่โยงรายการลูกกับเอกสารแม่ (utils/ensureIndexes.js) — สร้างเฉพาะที่ยังไม่มี
+            try {
+                const created = await ensureChildIndexes(await saDatabaseService.getPool(dbName));
+                if (created.length) console.log(`  created indexes in ${dbName}: ${created.length}`);
+            } catch (e) { console.error(`ensureIndexes ${dbName}:`, e.message); }
         })
         app.listen(port, host, () => {
             console.log(`Server for ANAN is running on http://${host}:${port}`);

@@ -18,6 +18,8 @@ const { fetchMode } = require('./imAccountingSettingController');
 const { resolveItemModes } = require('../../utils/imAccountingMode');
 const { fetchMoGlSetup } = require('../mo/moGlAccountSetupController');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
+const LOT = require('../../utils/imLot'); // ทะเบียนล็อต + ควบคุมล็อต (lot/serial ขั้นที่ 1, 2026-12-05)
+const SER = require('../../utils/imSerial'); // ทะเบียนซีเรียล + หลายซีเรียลต่อบรรทัด (lot/serial ขั้นที่ 3, 2026-12-05)
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { imClosedPeriodName, imClosedMessage, assertImNotClosed } = require('../../utils/imClosingLock');
 const { branchCodeSql } = require('../../utils/taxBranch');
@@ -84,7 +86,9 @@ const imPurchaseDiscountLine = (apSetup, apDocCode, discLc, discFc, description,
 const sendImError = (res, error) => res.status(error.status || 500).json({
     message: error.message || 'Internal server error',
     ...(error.code === 'CREDIT_LIMIT' ? { code: error.code, credit: error.credit } : {}),
-    ...(['OVER_PLAN', 'SHORT', 'BACKFLUSH_SHORT'].includes(error.code) ? { code: error.code } : {}),
+    ...(['OVER_PLAN', 'SHORT', 'BACKFLUSH_SHORT', 'LOT_REQUIRED', 'LOT_EXPIRY_REQUIRED', 'LOT_BLOCKED', 'LOT_EXPIRED',
+        'SERIAL_DUP', 'SERIAL_COUNT', 'SERIAL_IN_STOCK', 'SERIAL_NOT_IN_STOCK', 'SERIAL_LOT_MISMATCH', 'SERIAL_USED_LATER'].includes(error.code) ? { code: error.code } : {}),
+    ...(error.code === 'LOT_NEAR_EXPIRY' ? { code: error.code, lots: error.lots, can_confirm: error.can_confirm } : {}),
 });
 const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons, copySalespersons } = require('../../utils/docSalesperson');
 
@@ -357,6 +361,8 @@ const ensureImTransactionTable = async (client) => {
     ]) {
         await client.query(`ALTER TABLE im_transaction ADD COLUMN IF NOT EXISTS ${col}`).catch(() => {});
     }
+    await LOT.ensureLotSchema(client); // ทะเบียนล็อต + คอลัมน์วันผลิต/วันหมดอายุของบรรทัด (lot/serial ขั้นที่ 1)
+    await SER.ensureSerialSchema(client); // ทะเบียนซีเรียล (lot/serial ขั้นที่ 3)
 };
 
 // --- Helper: Generate Document Number (copied from apTransactionController.js — same per-module duplication convention as ap/ar/cm/gl) ---
@@ -823,6 +829,7 @@ const reverseBalanceDelta = async (client, { itemId, itemCode, warehouseId, loca
 // voidDate (ยกเลิกแบบลงรายการกลับ): FIFO/SPECIFIC ไม่ลบประวัติ — ชั้นที่เอกสารสร้างเหลือ 0 พร้อม voided_date และการตัดชั้น
 // ถูกทำเครื่องหมาย reversed_date (รายงานอายุสินค้า ณ วันที่ก่อนวันยกเลิกยังเห็นยอดเดิม) — ถอยเป็นร่างยังลบทิ้งเหมือนเดิม
 const reverseStockMovement = async (client, headerId, { voidDate = null } = {}) => {
+    await SER.reverseSerialMovements(client, headerId); // คืนสถานะซีเรียลของเอกสารนี้ (lot/serial ขั้นที่ 3)
     const detailsRes = await client.query(`
         SELECT dt.*, i.costing_method, i.item_code
         FROM im_transaction_detail dt
@@ -2233,6 +2240,11 @@ const postDetailLines = async (client, headerId, header, docNo) => {
     await assertImNotClosed(client, ymd(header.doc_date)); // งวดที่ปิดงวดสต็อกแล้ว (2026-12-03)
 
     const detailsRes = await client.query(`SELECT * FROM im_transaction_detail WHERE header_id = $1 ORDER BY line_no`, [headerId]);
+    await LOT.ensureLotSchema(client);
+    await LOT.assertLotsOnLines(client, headerId, sysDocType);
+    await SER.ensureSerialSchema(client);
+    await SER.assertSerialsOnLines(client, headerId, sysDocType);
+    const nearLots = []; // ล็อตใกล้หมดอายุที่ส่งลูกค้า — ต้องยืนยันก่อน (ตรวจหลังวนครบทุกบรรทัด)
     const updatedDetails = [];
     const touchedPoIds = new Set();
     const touchedSoIds = new Set();
@@ -2270,6 +2282,8 @@ const postDetailLines = async (client, headerId, header, docNo) => {
                 lotNo: d.lot_no, serialNo: d.serial_no, countedQty,
                 docDate: header.doc_date, docCode: header.doc_code, headerId, docNo, detailId: d.id, updatedBy,
             });
+            await SER.applySerialMovement(client, { headerId, sysDocType, item, d, warehouseId: header.warehouse_id,
+                direction: Math.sign(Number(srcResult.varianceQty) || 0), transfer: { toWarehouseId: header.to_warehouse_id, toLocationId: d.to_location_id } });
             const valueLc = srcResult.varianceQty * srcResult.actualUnitCost;
             await client.query(`
                 UPDATE im_transaction_detail
@@ -2284,6 +2298,12 @@ const postDetailLines = async (client, headerId, header, docNo) => {
             continue;
         }
 
+        // ล็อตที่จ่ายออก: ส่งลูกค้า/เบิกเข้าผลิต ใช้ล็อตหมดอายุ/กักกันไม่ได้ ใกล้หมดอายุต้องยืนยัน
+        const lotOut = item.is_lot_tracked && !d.is_non_stock && d.lot_no && Number(countedQty) < Number(d.system_qty) - 0.00005;
+        if (lotOut) {
+            const near = await LOT.checkLotIssue(client, { sysDocType, item, lotNo: d.lot_no, docDate: header.doc_date });
+            if (near) nearLots.push(near);
+        }
         // บรรทัดไม่นับสต็อก: จำนวน = ที่กรอก (counted_qty, system_qty = 0) ไม่ตัดสต็อก ต้นทุน 0
         const { actualUnitCost, balanceQtyBefore, balanceAvgCostBefore, varianceQty } = d.is_non_stock
             ? { actualUnitCost: 0, balanceQtyBefore: null, balanceAvgCostBefore: null, varianceQty: Number(d.counted_qty) || 0 }
@@ -2294,6 +2314,13 @@ const postDetailLines = async (client, headerId, header, docNo) => {
                 outbound: sysDocType !== '80' && Number(d.counted_qty) < Number(d.system_qty) - 0.00005,
                 consignReceiptId: sysDocType === '16' ? header.ref_im_transaction_id : null,
             });
+        // ซีเรียล: รับเข้า/จ่ายออกตามทิศทางที่ขยับจริง (ทะเบียนซีเรียล — lot/serial ขั้นที่ 3)
+        await SER.applySerialMovement(client, { headerId, sysDocType, item, d, warehouseId: header.warehouse_id, direction: Math.sign(Number(varianceQty) || 0) });
+        // รับเข้าล็อต: ลงทะเบียนล็อตใหม่ / เติมวันผลิต-วันหมดอายุ (สินค้าควบคุมวันหมดอายุต้องมีวันหมดอายุ)
+        if (item.is_lot_tracked && !d.is_non_stock && d.lot_no && Number(varianceQty) > 0) {
+            await LOT.registerLotReceipt(client, { item, lotNo: d.lot_no, mfgDate: d.lot_mfg_date, expiryDate: d.lot_expiry_date,
+                docNo, userName: updatedBy, requireExpiry: sysDocType !== '80' });
+        }
         // '15'/'35' (คืนสินค้าผู้ขาย/รับคืนจากลูกค้า) ที่อ้างอิงบรรทัดต้นฉบับ — ตรวจคงเหลือที่คืนได้ *หลัง* ทราบ
         // จำนวนจริงที่เคลื่อนไหว (varianceQty) เพื่อเลี่ยงคำนวณ balance-before ซ้ำ ยัง throw ก่อน COMMIT ได้ทันเวลา
         // เพราะทั้งหมดอยู่ใน client transaction เดียวกัน (rollback ทั้งหมดถ้า error)
@@ -2350,6 +2377,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
         // entered_unit_cost = ราคาที่ผู้ใช้กรอก (LC) ก่อนถูกเขียนทับด้วยต้นทุนสต็อกจริง — '11' ใช้ตั้งหนี้ AP
         updatedDetails.push({ ...d, qty: varianceQty, unit_cost: actualUnitCost, entered_unit_cost: d.unit_cost, total_value_lc: valueLc });
     }
+    await LOT.assertNearExpiryConfirmed(client, { headerId, nearLots, lotCtx: header.lot_ctx });
     // โหมดบัญชีสินค้าของแต่ละบรรทัด (สินค้า → หมวดสินค้า → คลัง → ค่าเริ่มต้น) — บันทึกไว้ที่บรรทัดเพื่อให้ Post AP/GL
     // ภายหลัง ('12') ปิดงวด และการตรวจย้อนหลังใช้โหมดเดียวกับตอนนี้ แม้ภายหลังจะเปลี่ยนโหมดที่ master
     await applyLineModes(client, sysDocType, header, updatedDetails);
@@ -2813,8 +2841,11 @@ const fetchRowById = async (pool, id) => {
         LEFT JOIN gl_dimension_value dim5 ON dim5.id = t.dim5_id
         WHERE t.id = $1`, [id]);
     if (hRes.rows.length === 0) return null;
+    await SER.ensureSerialSchema(pool);
+    const hasSer = (await pool.query(`SELECT to_regclass('im_transaction_detail_serial') IS NOT NULL AS ok`)).rows[0].ok;
     const dRes = await pool.query(`
         SELECT dt.*, u.uom_code, u.uom_name_th, u.uom_name_en, l.location_code, tl.location_code AS to_location_code,
+               ${hasSer ? `COALESCE((SELECT array_agg(s.serial_no ORDER BY s.id) FROM im_transaction_detail_serial s WHERE s.detail_id = dt.id), '{}')` : `'{}'::text[]`} AS serials,
                -- ราคาใบสั่งซื้อ/ใบสั่งขายหลังส่วนลด ก่อน VAT (เทียบกับราคาสุทธิของใบรับ/ใบส่งสินค้า)
                ${netUnitPriceSql('pod.unit_price_fc', 'pod', 'poh')} AS ref_po_unit_price_fc,
                ${netUnitPriceSql('sod.unit_price_fc', 'sod', 'soh')} AS ref_so_unit_price_fc
@@ -3066,7 +3097,7 @@ const insertAndPostAdjustment = async (client, {
     currencyId, currencyCode, exchangeRate,
     dim1Id, dim2Id, dim3Id, dim4Id, dim5Id, branchId, createdBy,
     lines, action, glDocNo, salespersons, customerPoNo, customerPoDate, priceIncludesVat = false, vendorInvoiceDate = null, advances,
-    billDiscountPercent = 0, cashDiscountAmount = 0, cashSale,
+    billDiscountPercent = 0, cashDiscountAmount = 0, cashSale, lotCtx = null,
 }) => {
     // ไม่ได้ระบุสาขา + อ้างอิงเอกสารต้นทาง → ใช้สาขาของเอกสารต้นทาง (ก่อนออกเลขที่ตามสาขา)
     if (!branchId) branchId = await refBranch(client, { refMoId, refPoId, refSoId });
@@ -3269,6 +3300,10 @@ const insertAndPostAdjustment = async (client, {
     }
 
     await markNonStockLines(client, newHeaderId);
+    await LOT.saveLineLotDates(client, newHeaderId, lines);
+    await LOT.assertLotsOnLines(client, newHeaderId, resolvedSysDocType);
+    await SER.saveLineSerials(client, newHeaderId, lines);
+    await SER.assertSerialsOnLines(client, newHeaderId, resolvedSysDocType);
 
     // พนักงานขาย — บันทึกก่อน Post เพื่อให้ใบแจ้งหนี้ AR อัตโนมัติคัดลอกไปได้
     await saveImSalespersons(client, newHeaderId, salespersons);
@@ -3287,11 +3322,23 @@ const insertAndPostAdjustment = async (client, {
             branch_id: branchId, created_by: createdBy, updated_by: createdBy,
             gl_doc_no: glDocNo || null, ref_mo_id: refMoId || null, price_includes_vat: priceIncludesVat === true,
             ref_im_transaction_id: refImTransactionId || null,
+            lot_ctx: lotCtx,
         };
         await postDetailLines(client, newHeaderId, headerForPost, finalDocNo);
     }
 
     return newHeaderId;
+};
+
+// ยืนยันส่งล็อตใกล้หมดอายุ: body.confirm_near_expiry + ผู้ใช้มีสิทธิ์อนุมัติในเมนูเอกสารสินค้า (developer ได้เสมอ)
+const lotCtxOf = async (req) => {
+    let canConfirm = false;
+    try {
+        const { loadUser } = require('../../middlewares/permMiddleware');
+        const u = req.authUser ? await loadUser(req.dbPool, req.header('X-Database-Name'), req.authUser.id) : null;
+        canConfirm = !!u && (u.type === 'developer' || !!u.perms.get('ImTransactionScreen')?.approve);
+    } catch (e) { canConfirm = false; }
+    return { confirmNearExpiry: req.body?.confirm_near_expiry === true, canConfirm, userName: req.headers.username || null };
 };
 
 const createTransaction = async (req, res) => {
@@ -3333,6 +3380,7 @@ const createTransaction = async (req, res) => {
             advances: req.body.advances, vendorInvoiceDate: header.vendor_invoice_date || null,
             billDiscountPercent: header.bill_discount_percent, cashDiscountAmount: header.cash_discount_amount,
             cashSale: { header, payments: req.body.payments, whts: req.body.whts },
+            lotCtx: await lotCtxOf(req),
         });
 
         await client.query('COMMIT');
@@ -3729,6 +3777,10 @@ const updateTransaction = async (req, res) => {
             ]);
         }
         await markNonStockLines(client, id);
+        await LOT.saveLineLotDates(client, id, details);
+        await LOT.assertLotsOnLines(client, id);
+        await SER.saveLineSerials(client, id, details);
+        await SER.assertSerialsOnLines(client, id);
 
         await client.query('COMMIT');
         const full = await fetchRowById(req.dbPool, id);
@@ -3761,7 +3813,7 @@ const postTransaction = async (req, res) => {
         const draftLines = (await client.query(`SELECT * FROM im_transaction_detail WHERE header_id=$1`, [id])).rows;
         await checkImCreditForPost(client, { docId: tx.doc_id, customerId: tx.customer_id, details: draftLines, id: Number(id), row: tx, exchangeRate: tx.exchange_rate,
             priceIncludesVat: tx.price_includes_vat });
-        const headerForPost = { ...tx, doc_code: tx.doc_code || tx.d_doc_code, updated_by: userName };
+        const headerForPost = { ...tx, doc_code: tx.doc_code || tx.d_doc_code, updated_by: userName, lot_ctx: await lotCtxOf(req) };
         await postDetailLines(client, id, headerForPost, tx.doc_no);
 
         await client.query('COMMIT');

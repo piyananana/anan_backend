@@ -206,4 +206,4 @@ const permMiddleware = async (req, res, next) => {
     }
 };
 
-module.exports = { permMiddleware, register, resolve, allRoutes, ensurePermSchema, clearDb, getMode, _caches: { userCache, modeCache } };
+module.exports = { permMiddleware, register, resolve, allRoutes, ensurePermSchema, clearDb, getMode, loadUser, _caches: { userCache, modeCache } };

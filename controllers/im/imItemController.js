@@ -229,6 +229,16 @@ const fetchRow = async (req, res) => {
     } finally { client.release(); }
 };
 
+// ควบคุมวันหมดอายุ + อายุคงเหลือขั้นต่ำเมื่อส่งลูกค้า (lot/serial ขั้นที่ 1, 2026-12-05) — ต้องติดตามล็อตด้วย
+const saveLotControl = async (client, id, b) => {
+    const LOT = require('../../utils/imLot');
+    await LOT.ensureLotSchema(client);
+    const lot = !!b.is_lot_tracked;
+    const expiry = lot && b.is_expiry_controlled === true;
+    const minDays = expiry && Number(b.min_remaining_shelf_days) > 0 ? Math.floor(Number(b.min_remaining_shelf_days)) : null;
+    await client.query(`UPDATE im_item SET is_expiry_controlled = $1, min_remaining_shelf_days = $2 WHERE id = $3`, [expiry, minDays, id]);
+};
+
 const addRow = async (req, res) => {
     const client = await req.dbPool.connect();
     const b = req.body;
@@ -283,6 +293,7 @@ const addRow = async (req, res) => {
             ]
         );
         const newId = result.rows[0].id;
+        await saveLotControl(client, newId, b);
         await logModeChange(client, { level: 'ITEM', refId: newId, oldMode: null, newMode: normalizeMode(b.accounting_mode), changedBy: userName });
         await imUomConversion.replaceForItem(client, newId, b.uom_conversions);
         await imItemWarehouse.replaceForItem(client, newId, b.item_warehouses);
@@ -312,13 +323,21 @@ const updateRow = async (req, res) => {
         if (enumErr) { await client.query('ROLLBACK'); return res.status(400).json({ message: enumErr }); }
 
         const currentResult = await client.query(
-            `SELECT category_id, is_code_auto_generated, accounting_mode, base_uom_id FROM im_item WHERE id = $1`, [id]
+            `SELECT category_id, is_code_auto_generated, accounting_mode, base_uom_id, is_lot_tracked, is_serial_tracked FROM im_item WHERE id = $1`, [id]
         );
         if (currentResult.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ message: 'ไม่พบสินค้า' });
         }
         const current = currentResult.rows[0];
+        // เปิด/ปิดติดตามล็อต/ซีเรียลได้เฉพาะเมื่อยอดคงเหลือเป็น 0 ทุกคลัง (lot/serial ข้อ 5ก, 2026-12-05)
+        try {
+            await require('../../utils/imLot').assertTrackingChangeAllowed(client, id, current,
+                { is_lot_tracked: b.is_lot_tracked ?? false, is_serial_tracked: resolveIsSerialTracked(b.costing_method, b.is_serial_tracked) });
+        } catch (e) {
+            await client.query('ROLLBACK');
+            return res.status(e.status || 409).json({ message: e.message, code: e.code });
+        }
         // หน่วยหลักล็อกเมื่อสินค้าถูกใช้แล้ว (ข้อตัดสินใจ 2026-11-20)
         if (Number(b.base_uom_id || 0) !== Number(current.base_uom_id || 0)) {
             const usedIn = await findBaseUomUsage(client, id);
@@ -393,6 +412,7 @@ const updateRow = async (req, res) => {
             ]
         );
         if (result.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'ไม่พบสินค้า' }); }
+        await saveLotControl(client, id, b);
         await logModeChange(client, { level: 'ITEM', refId: Number(id), oldMode: current.accounting_mode, newMode: normalizeMode(b.accounting_mode), changedBy: userName });
         await imUomConversion.replaceForItem(client, id, b.uom_conversions);
         await imItemWarehouse.replaceForItem(client, id, b.item_warehouses);
