@@ -45,6 +45,8 @@ const EXTRA = {
   'PUT /api/cm/cm_receipt/:id/unclear': ['CmBankReconcileScreen'],
   'PUT /api/cm/cm_payment/:id/clear': ['CmBankReconcileScreen'],
   'PUT /api/cm/cm_payment/:id/unclear': ['CmBankReconcileScreen'],
+  // รายงานทบทวนสิทธิ์ผู้ใช้ (service เรียก Uri.parse(_base) ไม่มี path ต่อท้าย)
+  'GET /api/sa/access_review': ['SaAccessReviewReportScreen'],
   // สมุดรายวัน GL (เลือก http.post/http.put เก็บในตัวแปร)
   'POST /api/gl/gl_entry': { sameAs: 'DELETE /api/gl/gl_entry/:id' },
   'PUT /api/gl/gl_entry/:id': { sameAs: 'DELETE /api/gl/gl_entry/:id' },
@@ -93,6 +95,7 @@ const SENSITIVE_GET = {
   'GET /api/sa/user_audit_log': {}, 'GET /api/sa/user_audit_log/stats': {},
   'GET /api/sa/user_audit_log/users': {}, 'GET /api/sa/user_audit_log/counts': {},
   'GET /api/sa/system_reset/counts': {},
+  'GET /api/sa/access_review': {}, 'GET /api/sa/access_review/changes': {},
 };
 
 // เส้นที่ยังเก็บไว้แต่ไม่มีหน้าจอใดเรียก — ไม่จับคู่ = ปฏิเสธผู้ใช้ทุกคนยกเว้น developer

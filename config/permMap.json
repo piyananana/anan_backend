@@ -259,6 +259,9 @@
   "SoBulkCloseScreen",
   "SoPendingDeliveryReportScreen"
  ],
+ "DELETE /api/sa/access_review/sod_rule/:id": [
+  "SaAccessReviewReportScreen"
+ ],
  "DELETE /api/sa/attachment/:id": [
   "MoCostVarianceReportScreen",
   "MoMaterialAvailabilityScreen",
@@ -337,6 +340,12 @@
   "SoBulkCloseScreen",
   "SoPendingDeliveryReportScreen",
   "SoTransactionScreen"
+ ],
+ "GET /api/sa/access_review": [
+  "SaAccessReviewReportScreen"
+ ],
+ "GET /api/sa/access_review/changes": [
+  "SaAccessReviewReportScreen"
  ],
  "GET /api/sa/backup/files/:scheduleType": [
   "ApResetScreen",
@@ -1080,6 +1089,9 @@
   "QuoteSoStatusReportScreen",
   "SoBulkCloseScreen",
   "SoPendingDeliveryReportScreen"
+ ],
+ "POST /api/sa/access_review/sod_rule": [
+  "SaAccessReviewReportScreen"
  ],
  "POST /api/sa/attachment": [
   "MoCostVarianceReportScreen",
@@ -2215,6 +2227,9 @@
   "QuoteSoStatusReportScreen",
   "SoBulkCloseScreen",
   "SoPendingDeliveryReportScreen"
+ ],
+ "PUT /api/sa/access_review/sod_rule/:id": [
+  "SaAccessReviewReportScreen"
  ],
  "PUT /api/sa/login_branding": [
   "LoginBrandingScreen"

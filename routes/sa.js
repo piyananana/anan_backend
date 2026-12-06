@@ -8,6 +8,7 @@ const saDatabaseController = require('../controllers/sa/saDatabaseController');
 const saGroupController = require('../controllers/sa/saGroupController');
 const saGroupMenuController = require('../controllers/sa/saGroupMenuController');
 const saPermToolsController = require('../controllers/sa/saPermToolsController');
+const saAccessReviewController = require('../controllers/sa/saAccessReviewController');
 const saGroupUserController = require('../controllers/sa/saGroupUserController');
 const saMenuController = require('../controllers/sa/saMenuController');
 const saModuleDocumentController = require('../controllers/sa/saModuleDocumentController');
@@ -125,6 +126,13 @@ router.get('/sa_group/:id', saGroupController.getGroupById);
 router.post('/sa_group', saGroupController.createGroup);
 router.put('/sa_group/:id', saGroupController.updateGroup);
 router.delete('/sa_group/:id', saGroupController.deleteGroup);
+
+// รายงานทบทวนสิทธิ์ผู้ใช้ (ผู้ตรวจสอบระบบ) + กฎแบ่งแยกหน้าที่
+router.get('/access_review', saAccessReviewController.getAccessReview);
+router.get('/access_review/changes', saAccessReviewController.getChanges);
+router.post('/access_review/sod_rule', saAccessReviewController.createSodRule);
+router.put('/access_review/sod_rule/:id', saAccessReviewController.updateSodRule);
+router.delete('/access_review/sod_rule/:id', saAccessReviewController.deleteSodRule);
 
 // For saGroupMenuController
 router.get('/sa_group_menu/overview', saPermToolsController.groupMenuOverview);

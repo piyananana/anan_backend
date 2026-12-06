@@ -23,6 +23,7 @@ app.use(express.static(flutterWebPath));
 app.use(dbMiddleware);
 app.use(authMiddleware); // ตรวจ token ทุก /api ยกเว้นล็อกอิน/รายชื่อฐานข้อมูล/หน้าล็อกอิน — ผู้ใช้มาจาก token เท่านั้น
 app.use(perm.permMiddleware); // ตรวจสิทธิ์ตามเมนู (config/permMap.json) — router ต้อง mount ผ่าน mountApi ด้านล่าง
+app.use(require('./utils/permAudit').permAuditMiddleware); // คำขอเขียนสิทธิ์/ผู้ใช้ของ SA: ตั้งผู้เปลี่ยนให้ trigger บันทึก sa_perm_change_log
 
 // *** เพิ่ม Middleware 'history' ก่อนการให้บริการไฟล์ static ***
 // โดยให้แน่ใจว่าไฟล์ที่ถูกเรียกใช้ไม่ใช่เส้นทาง API
