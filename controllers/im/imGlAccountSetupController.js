@@ -68,6 +68,8 @@ const ensureImGlAccountSetupTable = async (client) => {
     await client.query(`ALTER TABLE im_gl_account_setup ADD COLUMN IF NOT EXISTS default_customer_id INTEGER REFERENCES ar_customer(id)`).catch(() => {});
     // ซื้อเงินสด ('14'): ใบจ่ายชำระ AP ใช้ receipt_target_doc_id ช่องเดียวกัน + ผู้ขายเงินสดตั้งต้นของเอกสารใหม่
     await client.query(`ALTER TABLE im_gl_account_setup ADD COLUMN IF NOT EXISTS default_vendor_id INTEGER REFERENCES ap_vendor(id)`).catch(() => {});
+    // บัญชีซื้อสินค้าของบรรทัด Periodic ต่อประเภทเอกสาร (user decision 2026-12-07): คลัง → สินค้า → หมวด → ประเภทเอกสาร → บริษัท
+    await client.query(`ALTER TABLE im_gl_account_setup ADD COLUMN IF NOT EXISTS purchases_account_id INTEGER REFERENCES gl_account(id)`).catch(() => {});
 };
 
 // Driven by sa_module_document (sys_module='31') so the left panel always reflects the
@@ -88,6 +90,7 @@ const SETUP_SELECT = `
         s.vat_output_account_id, vato.account_code AS vat_output_account_code, vato.account_name_thai AS vat_output_account_name,
         s.vat_input_account_id,  vati.account_code AS vat_input_account_code,  vati.account_name_thai AS vat_input_account_name,
         s.consignment_payable_account_id, consp.account_code AS consignment_payable_account_code, consp.account_name_thai AS consignment_payable_account_name,
+        s.purchases_account_id,  pur.account_code AS purchases_account_code,  pur.account_name_thai AS purchases_account_name,
         s.gl_doc_id,             gl_d.doc_code AS gl_doc_code,               gl_d.doc_name_thai AS gl_doc_name,
         s.target_doc_id,         tg_d.doc_code AS target_doc_code_sel,       tg_d.doc_name_thai AS target_doc_name_th, tg_d.doc_name_eng AS target_doc_name_en,
         s.receipt_target_doc_id, rc_d.doc_code AS receipt_target_doc_code,   rc_d.doc_name_thai AS receipt_target_doc_name_th, rc_d.doc_name_eng AS receipt_target_doc_name_en,
@@ -104,6 +107,7 @@ const SETUP_SELECT = `
     LEFT JOIN gl_account vato        ON vato.id = s.vat_output_account_id
     LEFT JOIN gl_account vati        ON vati.id = s.vat_input_account_id
     LEFT JOIN gl_account consp       ON consp.id = s.consignment_payable_account_id
+    LEFT JOIN gl_account pur         ON pur.id  = s.purchases_account_id
     LEFT JOIN sa_module_document gl_d ON gl_d.id = s.gl_doc_id
     LEFT JOIN sa_module_document tg_d ON tg_d.id = s.target_doc_id
     LEFT JOIN sa_module_document rc_d ON rc_d.id = s.receipt_target_doc_id
@@ -156,7 +160,7 @@ const upsertRow = async (req, res) => {
     const {
         inventory_account_id, cogs_account_id, variance_account_id, wip_account_id, grir_account_id,
         vat_output_account_id, vat_input_account_id, consignment_payable_account_id, gl_doc_id, target_doc_id,
-        receipt_target_doc_id, default_customer_id, default_vendor_id,
+        receipt_target_doc_id, default_customer_id, default_vendor_id, purchases_account_id,
     } = req.body;
     const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
@@ -210,8 +214,8 @@ const upsertRow = async (req, res) => {
             `INSERT INTO im_gl_account_setup
                 (doc_code, inventory_account_id, cogs_account_id, variance_account_id, wip_account_id, grir_account_id,
                  vat_output_account_id, vat_input_account_id, consignment_payable_account_id, gl_doc_id, created_by, updated_by, target_doc_id,
-                 receipt_target_doc_id, default_customer_id, default_vendor_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15)
+                 receipt_target_doc_id, default_customer_id, default_vendor_id, purchases_account_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16)
              ON CONFLICT (doc_code) DO UPDATE SET
                 inventory_account_id  = EXCLUDED.inventory_account_id,
                 cogs_account_id       = EXCLUDED.cogs_account_id,
@@ -226,11 +230,13 @@ const upsertRow = async (req, res) => {
                 receipt_target_doc_id = EXCLUDED.receipt_target_doc_id,
                 default_customer_id   = EXCLUDED.default_customer_id,
                 default_vendor_id     = EXCLUDED.default_vendor_id,
+                purchases_account_id  = EXCLUDED.purchases_account_id,
                 updated_by            = EXCLUDED.updated_by,
                 updated_at            = NOW()`,
             [doc_code, inventory_account_id || null, cogs_account_id || null, variance_account_id || null,
              wip_account_id || null, grir_account_id || null, vat_output_account_id || null, vat_input_account_id || null,
-             consignment_payable_account_id || null, gl_doc_id || null, userName, targetDocId, receiptDocId, defaultCustomerId, defaultVendorId]
+             consignment_payable_account_id || null, gl_doc_id || null, userName, targetDocId, receiptDocId, defaultCustomerId, defaultVendorId,
+             purchases_account_id || null]
         );
 
         const updated = await client.query(`${SETUP_SELECT} AND d.doc_code = $1`, [doc_code]);
@@ -319,7 +325,7 @@ const fetchSummary = async (req, res) => {
         }
 
         const company = (await exists('im_accounting_setting'))
-            ? (await client.query(`SELECT inventory_account_id, cogs_account_id FROM im_accounting_setting ORDER BY id LIMIT 1`)).rows[0] || {}
+            ? (await client.query(`SELECT inventory_account_id, cogs_account_id, purchases_account_id FROM im_accounting_setting ORDER BY id LIMIT 1`)).rows[0] || {}
             : {};
 
         let targetVat = null;
@@ -341,6 +347,7 @@ const fetchSummary = async (req, res) => {
             fallback: {
                 inventory: await acct(company.inventory_account_id),
                 cogs: await acct(company.cogs_account_id),
+                purchases: await acct(company.purchases_account_id),
                 target_vat: targetVat,
             },
         });

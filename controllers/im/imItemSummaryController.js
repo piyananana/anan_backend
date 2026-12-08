@@ -79,7 +79,7 @@ const accountInfo = async (client, ids) => {
 
 // บัญชีแต่ละชั้นต่อชนิด — ลำดับเดียวกับ imTransactionController (fetchItemAccountRow/resolve*):
 // สต็อก/ต้นทุนขาย: สินค้า → หมวด → ค่าตั้งต้นประเภทเอกสาร IM → ค่าเริ่มต้นบริษัท
-// รายได้: สินค้า → หมวด → ค่าตั้งต้นประเภทเอกสาร AR; ซื้อสินค้า (Periodic): สินค้า → หมวด → ค่าเริ่มต้นบริษัท
+// รายได้: สินค้า → หมวด → ค่าตั้งต้นประเภทเอกสาร AR; ซื้อสินค้า (Periodic): สินค้า → หมวด → ค่าตั้งต้นประเภทเอกสาร IM → ค่าเริ่มต้นบริษัท
 // ค่าใช้จ่าย: สินค้า → หมวด (ยังไม่ใช้ลงบัญชี); บัญชีสต็อก/ซื้อสินค้าที่ตั้งที่คลังจะใช้ก่อนเสมอ (warehouse_override)
 // ส่งทุกชั้นแยกกัน ให้หน้าจอคำนวณ "มาจาก" ใหม่ได้ทันทีเมื่อผู้ใช้แก้บัญชี/เปลี่ยนหมวดก่อนบันทึก; itemId = 0 → เฉพาะค่าตั้งต้น
 const fetchGlSources = async (client, itemId) => {
@@ -94,8 +94,9 @@ const fetchGlSources = async (client, itemId) => {
     const company = (await tableExists(client, 'im_accounting_setting'))
         ? (await client.query(`SELECT inventory_account_id, cogs_account_id, purchases_account_id FROM im_accounting_setting ORDER BY id LIMIT 1`)).rows[0] || {}
         : {};
+    // ตาราง/คอลัมน์ยังไม่ถูกสร้าง (ยังไม่เคยเปิดหน้าตั้งค่า) = ไม่มีค่าตั้งต้น
     const docTypeHas = async (table, col) => (await tableExists(client, table))
-        ? (await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE ${col} IS NOT NULL`)).rows[0].n > 0
+        ? (await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE ${col} IS NOT NULL`).then(r => r.rows[0].n > 0, () => false))
         : false;
 
     // คลังที่ตั้งบัญชีสต็อก/ซื้อสินค้าเอง (เฉพาะคลังที่สินค้านี้มียอดหรือมีการตั้งค่า)
@@ -119,7 +120,7 @@ const fetchGlSources = async (client, itemId) => {
         { key: 'inventory', item: it.i_inv, category: it.c_inv, doc_type: await docTypeHas('im_gl_account_setup', 'inventory_account_id'), company: company.inventory_account_id, warehouse_override: await whOverride('inventory_account_id') },
         { key: 'cogs', item: it.i_cogs, category: it.c_cogs, doc_type: await docTypeHas('im_gl_account_setup', 'cogs_account_id'), company: company.cogs_account_id, warehouse_override: [] },
         { key: 'revenue', item: it.i_rev, category: it.c_rev, doc_type: await docTypeHas('ar_gl_account_setup', 'revenue_account_id'), company: null, warehouse_override: [] },
-        { key: 'purchases', item: it.i_pur, category: it.c_pur, doc_type: false, company: company.purchases_account_id, warehouse_override: await whOverride('purchases_account_id') },
+        { key: 'purchases', item: it.i_pur, category: it.c_pur, doc_type: await docTypeHas('im_gl_account_setup', 'purchases_account_id'), company: company.purchases_account_id, warehouse_override: await whOverride('purchases_account_id') },
         { key: 'expense', item: it.i_exp, category: it.c_exp, doc_type: false, company: null, warehouse_override: [] },
     ];
     const acc = await accountInfo(client, rows.flatMap(r => [r.item, r.category, r.company]));

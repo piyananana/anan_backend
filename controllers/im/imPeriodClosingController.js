@@ -45,10 +45,15 @@ const ensureImPeriodClosingTable = async (client) => {
         ADD COLUMN IF NOT EXISTS gl_doc_no   VARCHAR(50),
         ADD COLUMN IF NOT EXISTS reversed_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS reversed_by VARCHAR(100)`).catch(() => {});
+    // เบิกสินค้า Periodic ที่ลงบัญชีตอน Post แล้ว (imTransactionController เพิ่มคอลัมน์เดียวกัน) — ใช้ตอนคิดต้นทุนขาย
+    await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS periodic_gl_posted BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
 };
 
 const POSTED_STATUSES = `('Posted','Received','Delivered')`; // เอกสารที่ขยับสต็อกแล้ว
 const COGS_TYPES = ['30', '31', '32', '33', '35', '40', '45', '60'];
+// คอลัมน์บัญชีซื้อต่อประเภทเอกสาร (เพิ่ม 2026-12-07) — ฐานข้อมูลที่ยังไม่เปิดหน้าตั้งค่าบัญชี IM อาจยังไม่มี
+const hasSetupPurchases = async (client) => (await client.query(
+    `SELECT 1 FROM information_schema.columns WHERE table_name = 'im_gl_account_setup' AND column_name = 'purchases_account_id'`)).rows.length > 0;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const unitKey = (itemId, whId) => `${itemId}|${whId}`;
 // คีย์ (บัญชี × สาขา) — สาขาว่าง = ''
@@ -90,6 +95,7 @@ const computeClosing = async (client, periodId) => {
     // บรรทัดที่มีผลในงวด (รวมรายการกลับของการยกเลิกที่ลงวันที่ในงวด, sign = -1)
     const lines = (await client.query(`
         SELECT d.item_id, d.gl_mode, d.to_gl_mode, d.total_value_lc * t.sign AS total_value_lc, t.warehouse_id, t.to_warehouse_id,
+               COALESCE(d.periodic_gl_posted, FALSE) AS periodic_gl_posted,
                t.doc_code, t.doc_no, t.status, t.is_reversal, md.sys_doc_type, t.branch_id
           FROM ${IM_EFFECTIVE_TX} t
           JOIN im_transaction_detail d ON d.header_id = t.id
@@ -174,7 +180,8 @@ const computeClosing = async (client, periodId) => {
         SELECT purchases_account_id AS id FROM im_warehouse WHERE purchases_account_id IS NOT NULL
         UNION SELECT purchases_account_id FROM im_item WHERE purchases_account_id IS NOT NULL
         UNION SELECT purchases_account_id FROM im_item_category WHERE purchases_account_id IS NOT NULL
-        UNION SELECT purchases_account_id FROM im_accounting_setting WHERE purchases_account_id IS NOT NULL`)).rows.map(r => r.id);
+        UNION SELECT purchases_account_id FROM im_accounting_setting WHERE purchases_account_id IS NOT NULL${await hasSetupPurchases(client)
+            ? ' UNION SELECT purchases_account_id FROM im_gl_account_setup WHERE purchases_account_id IS NOT NULL' : ''}`)).rows.map(r => r.id);
     const purBal = purIds.length ? (await client.query(`
         SELECT d.account_id, COALESCE(d.branch_id, h.branch_id) AS branch_id, SUM(d.debit_lc - d.credit_lc) AS bal
           FROM gl_entry_detail d JOIN gl_entry_header h ON h.id = d.header_id
@@ -190,7 +197,8 @@ const computeClosing = async (client, periodId) => {
     const subCogs = {};
     const missCogs = new Set();
     for (const l of lines) {
-        if (l.eff_mode !== 'PERIODIC' || !COGS_TYPES.includes(l.sys_doc_type)) continue;
+        // เบิกสินค้า Periodic ที่ลงบัญชีตอน Post แล้ว (Dr เบิกใช้ / Cr ซื้อ) — ยอดซื้อสุทธิลดลงแล้ว ไม่คิดเป็นต้นทุนขายซ้ำ
+        if (l.eff_mode !== 'PERIODIC' || !COGS_TYPES.includes(l.sys_doc_type) || l.periodic_gl_posted) continue;
         const it = itemMap[l.item_id] || {};
         const acc = pick(it.i_cogs, it.c_cogs, setupCogs[l.doc_code], setting.cogs_account_id);
         if (!acc) { missCogs.add(it.item_code || l.item_id); continue; }

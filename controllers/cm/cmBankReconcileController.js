@@ -4,6 +4,7 @@
 //   (ฝาก ↔ เงินเข้า, ถอน ↔ เงินออก) บัญชีเงินตราต่างประเทศเทียบยอดสกุลเงินของบัญชี
 // - จับคู่แล้วเอกสารที่รอเคลียร์เปลี่ยนเป็นเคลียร์แล้ว (วันที่เคลียร์ = วันที่ใน Statement, ถ้างวด CM ของวันนั้นเปิดอยู่)
 //   ยกเลิกจับคู่ → กลับเป็นรอเคลียร์เฉพาะรายการที่เคลียร์โดยการจับคู่ (user-approved 2026-12-02)
+//   เคลียร์ / กลับเป็นรอเคลียร์ลงบัญชีผ่านเช็คเหมือนกดเคลียร์เอง (utils/cmCheckClearGl.js, user 2026-12-07)
 // - งบกระทบยอด: ยอดตาม Statement + เงินฝากระหว่างทาง − เช็คจ่ายค้าง − ฝากที่ยังไม่บันทึก + ถอนที่ยังไม่บันทึก = ยอดตามบัญชี
 // รายการก่อน/ตรงวันยกมาไม่นับ (ยอดคงเหลือฝั่ง CM เริ่มจากยอดยกมา — utils/cmBankBalance.js)
 'use strict';
@@ -13,6 +14,8 @@ const { ensureReconcileColumns, acctAmountSql } = require('../../utils/cmBankIte
 const { ensureTables: ensureStatementTables } = require('./cmBankStatementController');
 const { ensureTable: ensureOpeningTable } = require('./cmBankOpeningBalanceController');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
+const { ensureClearGlColumns, postCheckClearGl, reverseCheckClearGl } = require('../../utils/cmCheckClearGl');
+const { today } = require('../../utils/dateUtil');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const LIVE = `NOT IN ('Voided', 'Bounced')`; // รายการที่ยังมีผลกับยอดธนาคาร
@@ -21,7 +24,9 @@ const prepare = async (db) => {
     await ensureStatementTables(db);
     await ensureReconcileColumns(db);
     await ensureOpeningTable(db);
+    await ensureClearGlColumns(db);
 };
+const userIdOf = (req) => req.headers['userid'] || null;
 
 const accountInfo = async (db, id) => {
     const a = (await db.query(`
@@ -196,7 +201,7 @@ const TABLE = { RECEIPT: 'cm_receipt', PAYMENT: 'cm_payment' };
 const DOC_COL = { RECEIPT: 'ar_doc_no', PAYMENT: 'ap_doc_no' };
 
 // จับคู่หนึ่งบรรทัด (อยู่ใน transaction ของผู้เรียก) — คืนจำนวนเอกสารที่เคลียร์อัตโนมัติ / ที่เคลียร์ไม่ได้เพราะงวดปิด
-const matchOne = async (client, lineId, docs, periodCache) => {
+const matchOne = async (client, lineId, docs, periodCache, userId) => {
     const l = (await client.query(`
         SELECT l.*, to_char(l.line_date, 'YYYY-MM-DD') AS d, s.status AS stmt_status, s.bank_account_id
           FROM cm_bank_statement_line l JOIN cm_bank_statement s ON s.id = l.statement_id
@@ -217,8 +222,7 @@ const matchOne = async (client, lineId, docs, periodCache) => {
         if (seen.has(key)) throw new MatchError('DOC_REPEATED');
         seen.add(key);
         const d = (await client.query(`
-            SELECT t.id, t.bank_account_id, t.status, t.is_reconciled, t.${DOC_COL[type]} AS doc_no, t.check_no,
-                   ${acctAmountSql('t', acc.isBase)} AS amount
+            SELECT t.*, t.${DOC_COL[type]} AS doc_no, ${acctAmountSql('t', acc.isBase)} AS amount
               FROM ${TABLE[type]} t WHERE t.id = $1 FOR UPDATE`, [x.id])).rows[0];
         if (!d) throw new MatchError('DOC_NOT_FOUND', `${type} ${x.id}`);
         const ref = d.check_no || d.doc_no || String(d.id);
@@ -245,6 +249,7 @@ const matchOne = async (client, lineId, docs, periodCache) => {
                    ${clear ? `status = 'Cleared', clearing_date = $2::date, clearing_note = $4, cleared_by_reconcile = TRUE,` : ''}
                    updated_at = NOW()
              WHERE id = $1`, clear ? [d.id, l.d, l.id, 'กระทบยอด Bank Statement'] : [d.id, l.d, l.id]);
+        if (clear) await postCheckClearGl(client, d.type, d, l.d, userId);
     }
     return { cleared, notCleared };
 };
@@ -261,7 +266,7 @@ const match = async (req, res) => {
         const cache = {};
         let cleared = 0, notCleared = 0;
         for (const m of matches) {
-            const r = await matchOne(client, m.statement_line_id, m.docs, cache);
+            const r = await matchOne(client, m.statement_line_id, m.docs, cache, userIdOf(req));
             cleared += r.cleared; notCleared += r.notCleared;
         }
         await client.query('COMMIT');
@@ -269,7 +274,7 @@ const match = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         if (err instanceof MatchError) return res.status(400).json({ error: err.message, code: err.code, ref: err.ref });
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -285,7 +290,7 @@ const unreconcileStatementLine = async (req, res) => {
         if (!l.is_reconciled) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'บรรทัดนี้ยังไม่ได้จับคู่', code: 'NOT_RECONCILED' }); }
         for (const t of ['cm_receipt', 'cm_payment']) {
             const docs = (await client.query(`
-                SELECT id, status, cleared_by_reconcile, to_char(clearing_date, 'YYYY-MM-DD') AS cd
+                SELECT id, status, cleared_by_reconcile, clear_gl_entry_id, to_char(clearing_date, 'YYYY-MM-DD') AS cd
                   FROM ${t} WHERE statement_line_id = $1 OR (id = $2 AND $3 = '${t === 'cm_receipt' ? 'RECEIPT' : 'PAYMENT'}')
                  FOR UPDATE`, [id, l.cm_record_id || 0, l.cm_record_type || ''])).rows;
             for (const d of docs) {
@@ -302,6 +307,7 @@ const unreconcileStatementLine = async (req, res) => {
                            ${revert ? `status = 'Pending', clearing_date = NULL, clearing_note = NULL,` : ''}
                            cleared_by_reconcile = FALSE, updated_at = NOW()
                      WHERE id = $1`, [d.id]);
+                if (revert) await reverseCheckClearGl(client, t === 'cm_receipt' ? 'RECEIPT' : 'PAYMENT', d, today(), userIdOf(req), 'ยกเลิกจับคู่ Bank Statement');
             }
         }
         await client.query(`
@@ -311,7 +317,7 @@ const unreconcileStatementLine = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 

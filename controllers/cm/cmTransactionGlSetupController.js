@@ -1,6 +1,9 @@
 // controllers/cm/cmTransactionGlSetupController.js
 // ตั้งค่าบัญชี GL ต่อประเภทเอกสารของ cm_transaction — โครงสร้างเดียวกับ apGlAccountSetupController.js
 // (คีย์ด้วย doc_code ผูกกับ sa_module_document, sys_module='81')
+// แถวพิเศษ CHECK_CLEAR (sys_doc_type 'CHK' ไม่ใช่ประเภทเอกสาร CM): ประเภทเอกสาร GL ของรายการผ่านเช็ค / ยกเลิกผ่านเช็ค
+// (utils/cmCheckClearGl.js, user 2026-12-07 ใช้ CMV ตัวเดียว) — เก็บแถวเดียวกันในตารางนี้ มีเฉพาะ gl_doc_id
+const { CHECK_CLEAR_CODE } = require('../../utils/cmCheckClearGl');
 
 const ensureTable = async (pool) => {
     await pool.query(`
@@ -63,6 +66,20 @@ const SETUP_SELECT = `
       AND d.sys_doc_type NOT IN ('15','25')
 `;
 
+const checkClearRow = async (db) => {
+    const s = (await db.query(`
+        SELECT s.id, s.gl_doc_id, gl_d.doc_code AS gl_doc_code, gl_d.doc_name_thai AS gl_doc_name,
+               s.created_at, s.updated_at, s.created_by, s.updated_by
+          FROM cm_transaction_gl_setup s LEFT JOIN sa_module_document gl_d ON gl_d.id = s.gl_doc_id
+         WHERE s.doc_code = $1`, [CHECK_CLEAR_CODE])).rows[0] || {};
+    return {
+        doc_code: CHECK_CLEAR_CODE, doc_name_thai: 'ผ่านเช็ค / ยกเลิกผ่านเช็ค', doc_name_eng: 'Cheque clearing / unclearing',
+        sys_doc_type: 'CHK', doc_is_active: true, id: s.id || null,
+        gl_doc_id: s.gl_doc_id || null, gl_doc_code: s.gl_doc_code || null, gl_doc_name: s.gl_doc_name || null,
+        created_at: s.created_at || null, updated_at: s.updated_at || null, created_by: s.created_by || null, updated_by: s.updated_by || null,
+    };
+};
+
 // GET all CM doc_codes with setup data (excludes 15/25 — read-only mirrors, never post)
 const fetchRows = async (req, res) => {
     try {
@@ -70,7 +87,7 @@ const fetchRows = async (req, res) => {
         const result = await req.dbPool.query(
             SETUP_SELECT + ` ORDER BY d.sys_doc_type, d.sort_order, d.doc_code`
         );
-        res.status(200).json(result.rows);
+        res.status(200).json([...result.rows, await checkClearRow(req.dbPool)]);
     } catch (error) {
         console.error('Error fetching cm_transaction_gl_setup:', error);
         res.status(500).json({ message: 'Internal server error' });
@@ -82,6 +99,7 @@ const fetchRow = async (req, res) => {
     const { doc_code } = req.params;
     try {
         await ensureTable(req.dbPool);
+        if (doc_code === CHECK_CLEAR_CODE) return res.status(200).json(await checkClearRow(req.dbPool));
         const result = await req.dbPool.query(
             SETUP_SELECT + ` AND d.doc_code = $1`, [doc_code]
         );
@@ -105,6 +123,13 @@ const upsertRow = async (req, res) => {
 
     try {
         await ensureTable(req.dbPool);
+        if (doc_code === CHECK_CLEAR_CODE) {
+            await req.dbPool.query(`
+                INSERT INTO cm_transaction_gl_setup (doc_code, gl_doc_id, created_by, updated_by) VALUES ($1, $2, $3, $3)
+                ON CONFLICT (doc_code) DO UPDATE SET gl_doc_id = EXCLUDED.gl_doc_id, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+                [doc_code, gl_doc_id || null, userName]);
+            return res.status(200).json(await checkClearRow(req.dbPool));
+        }
         const docCheck = await req.dbPool.query(
             `SELECT doc_code FROM sa_module_document WHERE doc_code = $1 AND sys_module = '81' AND is_doc_type = true`,
             [doc_code]

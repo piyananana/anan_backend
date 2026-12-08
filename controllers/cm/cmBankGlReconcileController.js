@@ -2,6 +2,7 @@ const { cmFilteredAccounts } = require('../../utils/cmReportFilter');
 // controllers/cm/cmBankGlReconcileController.js
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { ymd } = require('../../utils/dateUtil');
+const { checksInTransitLc } = require('../../utils/cmCheckClearGl');
 'use strict';
 
 const tableExists = async (client, name) => {
@@ -54,7 +55,9 @@ const getReport = async (req, res) => {
             glBalance += parseFloat(glRes.rows[0].gl_bal);
             glBalance = Math.round(glBalance * 100) / 100;
 
-            const difference = Math.round((cmBalance - glBalance) * 100) / 100;
+            // เช็คที่ยังพักอยู่ในบัญชีพัก (ฝั่ง CM นับเข้าธนาคารแล้ว ฝั่ง GL ย้ายเข้าธนาคารตอนผ่านเช็ค) — ไม่ใช่ผลต่าง
+            const inTransit = await checksInTransitLc(client, acc.id, as_of_date);
+            const difference = Math.round((cmBalance - inTransit - glBalance) * 100) / 100;
 
             rows.push({
                 bank_account_id:   acc.id,
@@ -69,6 +72,7 @@ const getReport = async (req, res) => {
                 gl_account_name_en: acc.gl_account_name_en,
                 cm_balance:        cmBalance,
                 gl_balance:        glBalance,
+                checks_in_transit: inTransit,
                 difference:        difference,
                 is_matched:        Math.abs(difference) < 0.01,
             });

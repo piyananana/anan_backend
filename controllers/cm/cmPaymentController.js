@@ -2,6 +2,7 @@
 const { today } = require('../../utils/dateUtil');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
+const { ensureClearGlColumns, postCheckClearGl, reverseCheckClearGl } = require('../../utils/cmCheckClearGl');
 'use strict';
 
 const ensureCmPaymentTable = async (client) => {
@@ -52,7 +53,8 @@ const BASE_SELECT = `
            v.vendor_name_en    AS payee_name_en,
            (SELECT COALESCE(gp.cm_status, 'OPEN') FROM gl_posting_period gp
              WHERE p.clearing_date BETWEEN gp.period_start_date AND gp.period_end_date
-             ORDER BY gp.period_start_date DESC LIMIT 1) AS clear_period_status
+             ORDER BY gp.period_start_date DESC LIMIT 1) AS clear_period_status,
+           (SELECT g.doc_no FROM gl_entry_header g WHERE g.id = (to_jsonb(p)->>'clear_gl_entry_id')::int) AS clear_gl_doc_no
     FROM cm_payment p
     LEFT JOIN cm_bank_account   ba ON ba.id = p.bank_account_id
     LEFT JOIN cd_bank           cb ON cb.id = ba.bank_id
@@ -62,7 +64,8 @@ const BASE_SELECT = `
 `;
 
 // รายการจ่ายเงินผ่านธนาคาร: ส่วนใหญ่สร้างโดยใบจ่ายเงิน AP / จ่ายชำระแบบกลุ่ม ตอนโพสต์ (ใช้รายการบัญชีของต้นทาง)
-// - เคลียร์ / ยกเลิกการเคลียร์: เปลี่ยนสถานะอย่างเดียว ไม่กระทบบัญชี — ยกเลิกการเคลียร์ไม่ได้เมื่อกระทบยอดแล้ว
+// - เคลียร์: ถ้าเอกสารต้นทางลงบัญชีพักของวิธีชำระ (เช่น เช็คจ่าย 211400) ลงบัญชี Dr บัญชีพัก / Cr ธนาคาร
+//   ยกเลิกการเคลียร์ลงรายการกลับ (utils/cmCheckClearGl.js, user 2026-12-07) — ยกเลิกการเคลียร์ไม่ได้เมื่อกระทบยอดแล้ว
 //   หรืองวด CM ของวันที่เคลียร์ปิดแล้ว
 // - เคลียร์ / ยกเลิกการเคลียร์ใช้จากหน้ากระทบยอดธนาคาร, GET list ใช้ที่หน้าใบแจ้งการชำระเงิน AP (user 2026-12-04)
 const getUnclearBlock = (p) => {
@@ -121,6 +124,7 @@ const fetchRows = async (req, res) => {
     } finally { client.release(); }
 };
 
+// PUT /clear — เคลียร์ + ลงบัญชีผ่านเช็ค (ถ้าต้องลง) ใน transaction เดียว
 const clearPayment = async (req, res) => {
     const { id } = req.params;
     const { clearing_date, clearing_note } = req.body;
@@ -128,22 +132,24 @@ const clearPayment = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureCmPaymentTable(client);
+        await ensureClearGlColumns(client);
         const pc = await checkCmPeriodOpen(client, clearDate);
         if (!pc.allowed) return res.status(400).json({ error: pc.message });
-        const result = await client.query(`
-            UPDATE cm_payment
-            SET status        = 'Cleared',
-                clearing_date = $1,
-                clearing_note = $2,
-                updated_at    = NOW()
-            WHERE id = $3 AND status = 'Pending'
-            RETURNING *`,
-            [clearDate, clearing_note || null, id]);
-        if (result.rows.length === 0)
+        await client.query('BEGIN');
+        const row = await lockById(client, id);
+        if (!row || row.status !== 'Pending') {
+            await client.query('ROLLBACK');
             return res.status(400).json({ error: 'ไม่สามารถเคลียร์ได้ หรือสถานะไม่ใช่ Pending' });
+        }
+        await client.query(`
+            UPDATE cm_payment SET status = 'Cleared', clearing_date = $1, clearing_note = $2, updated_at = NOW()
+             WHERE id = $3`, [clearDate, clearing_note || null, id]);
+        await postCheckClearGl(client, 'PAYMENT', row, clearDate, userIdOf(req));
+        await client.query('COMMIT');
         res.json(await fetchById(client, id));
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        await client.query('ROLLBACK').catch(() => {});
+        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -154,6 +160,7 @@ const unclearPayment = async (req, res) => {
     if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผล' });
     const client = await req.dbPool.connect();
     try {
+        await ensureClearGlColumns(client);
         await client.query('BEGIN');
         const p = await lockById(client, id);
         if (!p) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
@@ -162,6 +169,7 @@ const unclearPayment = async (req, res) => {
         await client.query(`
             UPDATE cm_payment SET status = 'Pending', clearing_date = NULL, clearing_note = NULL, updated_at = NOW()
              WHERE id = $1`, [id]);
+        await reverseCheckClearGl(client, 'PAYMENT', p, today(), userIdOf(req), reason);
         await logReverse(client, {
             sysModule: '81', tableName: 'cm_payment', recordId: Number(id), docNo: p.check_no || p.ap_doc_no,
             fromStatus: 'Cleared', toStatus: 'Pending', reason, userId: userIdOf(req),
@@ -170,7 +178,7 @@ const unclearPayment = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 

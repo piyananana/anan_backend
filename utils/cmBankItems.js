@@ -11,6 +11,7 @@
 // เลขที่เอกสารต้นทางเก็บที่ ar_doc_no (เงินเข้า) / ap_doc_no (เงินออก) ตามชื่อคอลัมน์เดิมที่รายงานทุกตัวใช้แสดง
 // สถานะเริ่มต้น Pending เหมือนรายการของ AR/AP (เคลียร์ภายหลังในหน้ารายการรับ/จ่ายเงิน)
 const { getBaseCurrencyCode } = require('./baseCurrency');
+const { ensureClearGlColumns } = require('./cmCheckClearGl');
 
 const { makeEnsureOnce } = require('./schemaOnce');
 const ensureBankItemColumns = makeEnsureOnce(
@@ -62,9 +63,9 @@ const backfillBankItems = async (db) => {
            AND NOT EXISTS (SELECT 1 FROM cm_receipt r WHERE r.${SOURCE_COL[module]} = t.id)
            AND NOT EXISTS (SELECT 1 FROM cm_payment p WHERE p.${SOURCE_COL[module]} = t.id)`, types ? [types] : [])
         .then(r => r.rows).catch(e => { if (e.code === '42P01') return []; throw e; });
-    for (const r of await missing('CM', 'cm_transaction', null)) await syncCmBankItems(db, r.id, r.gl_entry_id);
-    for (const r of await missing('AR', 'ar_transaction', ['60', '65'])) await syncPartyBankItems(db, 'AR', r.id, r.gl_entry_id);
-    for (const r of await missing('AP', 'ap_transaction', ['60', '65'])) await syncPartyBankItems(db, 'AP', r.id, r.gl_entry_id);
+    for (const r of await missing('CM', 'cm_transaction', null)) await syncCmBankItems(db, r.id, r.gl_entry_id, { backfill: true });
+    for (const r of await missing('AR', 'ar_transaction', ['60', '65'])) await syncPartyBankItems(db, 'AR', r.id, r.gl_entry_id, { backfill: true });
+    for (const r of await missing('AP', 'ap_transaction', ['60', '65'])) await syncPartyBankItems(db, 'AP', r.id, r.gl_entry_id, { backfill: true });
 };
 
 const SOURCE_COL = { AR: 'ar_transaction_id', AP: 'ap_transaction_id', CM: 'cm_transaction_id' };
@@ -75,13 +76,13 @@ const insertReceipt = (client, r) => client.query(`
          ar_transaction_id, ap_transaction_id, cm_transaction_id, source_type, ar_doc_no,
          customer_id, customer_code, customer_name_th,
          amount_lc, amount_fc, currency_code, exchange_rate,
-         check_no, check_date, drawer_bank, gl_entry_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, [
+         check_no, check_date, drawer_bank, gl_entry_id, posted_gl_account_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, [
     r.date, r.bankAccountId, r.paymentMethodId || null, r.methodType || 'TRANSFER',
     r.arId || null, r.apId || null, r.cmId || null, r.sourceType, r.docNo || null,
     r.partyId || null, r.partyCode || null, r.partyName || null,
     r.amountLc || 0, r.amountFc || 0, r.currencyCode, r.exchangeRate || 1,
-    r.checkNo || null, r.checkDate || null, r.drawerBank || null, r.glEntryId || null,
+    r.checkNo || null, r.checkDate || null, r.drawerBank || null, r.glEntryId || null, r.postedGlAccountId || null,
 ]);
 
 const insertPayment = (client, r) => client.query(`
@@ -90,13 +91,14 @@ const insertPayment = (client, r) => client.query(`
          ar_transaction_id, ap_transaction_id, cm_transaction_id, source_type, ap_doc_no,
          payee_type, payee_id, payee_code, payee_name_th,
          amount_lc, amount_fc, currency_code, exchange_rate,
-         check_no, check_date, drawer_bank, gl_entry_id, checkbook_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, [
+         check_no, check_date, drawer_bank, gl_entry_id, checkbook_id, posted_gl_account_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, [
     r.date, r.bankAccountId, r.paymentMethodId || null, r.methodType || 'TRANSFER',
     r.arId || null, r.apId || null, r.cmId || null, r.sourceType, r.docNo || null,
     r.payeeType || 'OTHER', r.partyId || null, r.partyCode || null, r.partyName || null,
     r.amountLc || 0, r.amountFc || 0, r.currencyCode, r.exchangeRate || 1,
     r.checkNo || null, r.checkDate || null, r.drawerBank || null, r.glEntryId || null, r.checkbookId || null,
+    r.postedGlAccountId || null,
 ]);
 
 const deleteBankItems = async (client, module, id) => {
@@ -126,9 +128,26 @@ const bankItemsClearedSql = (module, alias) => {
                 WHERE c.${col} = ${alias}.id AND (c.status NOT IN ('Pending', 'Voided') OR c.is_reconciled IS TRUE)) x)`;
 };
 
+// รับ/จ่ายเป็นเช็คต้องเลือกบัญชีธนาคาร (user 2026-12-07) — ไม่มีบัญชีธนาคารจะไม่มีรายการให้ผ่านเช็ค/ลงบัญชีผ่านเช็ค
+// ตรวจตอนโพสต์เท่านั้น (backfill ของเอกสารเก่าข้าม)
+const assertCheckLinesHaveBank = async (client, payTable, id) => {
+    const bad = (await client.query(`
+        SELECT string_agg(COALESCE(NULLIF(ref_no, ''), line_no::text), ', ' ORDER BY line_no) AS refs FROM ${payTable}
+         WHERE header_id = $1 AND payment_method_type = 'CHECK' AND cm_bank_account_id IS NULL`, [id])).rows[0]?.refs;
+    if (bad) {
+        const e = new Error(`รายการเช็คต้องเลือกบัญชีธนาคาร (เช็ค ${bad})`);
+        e.status = 400; e.code = 'CHECK_NO_BANK';
+        throw e;
+    }
+};
+
 // AR 60/65/80 และ AP 60/65/80: หนึ่งรายการต่อช่องทางรับ/จ่ายที่ผูกบัญชีธนาคาร
-const syncPartyBankItems = async (client, module, id, glEntryId) => {
+// posted_gl_account_id = บัญชีที่เอกสารลงฝั่งเงินไว้ (resolvePaymentGlAccount: บัญชีในแถววิธีชำระ ก่อนบัญชีธนาคาร)
+// — ต่างจากบัญชีธนาคาร = บัญชีพัก ลงบัญชีย้ายเข้าธนาคารตอนผ่านเช็ค (utils/cmCheckClearGl.js)
+const syncPartyBankItems = async (client, module, id, glEntryId, { backfill = false } = {}) => {
     await ensureBankItemColumns(client);
+    await ensureClearGlColumns(client);
+    if (!backfill) await assertCheckLinesHaveBank(client, module === 'AR' ? 'ar_transaction_payment' : 'ap_transaction_payment', id);
     await deleteBankItems(client, module, id);
     const isAr = module === 'AR';
     const h = (await client.query(isAr ? `
@@ -144,7 +163,7 @@ const syncPartyBankItems = async (client, module, id, glEntryId) => {
     // เงินเข้า: AR 60/80, AP 65 — เงินออก: AR 65, AP 60/80
     const inflow = isAr ? h.sys_doc_type !== '65' : h.sys_doc_type === '65';
     const pms = (await client.query(`
-        SELECT payment_method_id, payment_method_type, cm_bank_account_id, amount_lc, amount_fc,
+        SELECT payment_method_id, payment_method_type, cm_bank_account_id, amount_lc, amount_fc, gl_account_id,
                ref_no, payment_date, drawer_bank_name, (to_jsonb(p)->>'checkbook_id')::int AS checkbook_id
           FROM ${isAr ? 'ar_transaction_payment' : 'ap_transaction_payment'} p
          WHERE header_id = $1 AND cm_bank_account_id IS NOT NULL ORDER BY line_no`, [id])).rows;
@@ -159,6 +178,7 @@ const syncPartyBankItems = async (client, module, id, glEntryId) => {
             amountLc: pm.amount_lc, amountFc: pm.amount_fc, currencyCode, exchangeRate: h.exchange_rate,
             checkNo: isCheck ? pm.ref_no : null, checkDate: isCheck ? (pm.payment_date || h.doc_date) : null,
             drawerBank: pm.drawer_bank_name, glEntryId, checkbookId: isCheck ? pm.checkbook_id : null,
+            postedGlAccountId: pm.gl_account_id,
         };
         // รายการเดิมของ 80 ไม่มี source_type (รายงานถือว่าเป็นรับ/จ่ายชำระปกติ) — ใส่ให้ครบสำหรับรายการใหม่
         await (inflow ? insertReceipt(client, row) : insertPayment(client, row));
@@ -166,8 +186,11 @@ const syncPartyBankItems = async (client, module, id, glEntryId) => {
 };
 
 // CM: ตามประเภทเอกสาร — ยอดใช้ยอดที่บันทึกแล้ว (normalizeAmounts ปัดเศษไว้แล้ว)
-const syncCmBankItems = async (client, id, glEntryId) => {
+// posted_gl_account_id ของแถววิธีชำระ = บัญชีของวิธีชำระ (cmTransactionController.resolvePaymentGlAccount อ่านสดเหมือนกัน)
+const syncCmBankItems = async (client, id, glEntryId, { backfill = false } = {}) => {
     await ensureBankItemColumns(client);
+    await ensureClearGlColumns(client);
+    if (!backfill) await assertCheckLinesHaveBank(client, 'cm_transaction_payment', id);
     await deleteBankItems(client, 'CM', id);
     const h = (await client.query(`
         SELECT t.*, d.sys_doc_type FROM cm_transaction t JOIN sa_module_document d ON d.id = t.doc_id WHERE t.id = $1`, [id])).rows[0];
@@ -180,7 +203,8 @@ const syncCmBankItems = async (client, id, glEntryId) => {
     const whole = { amountLc: h.total_amount_lc, amountFc: h.total_amount_fc };
     const pms = (await client.query(`
         SELECT payment_method_id, payment_method_type, cm_bank_account_id, amount_lc, amount_fc,
-               ref_no, payment_date, drawer_bank_name, (to_jsonb(p)->>'checkbook_id')::int AS checkbook_id
+               ref_no, payment_date, drawer_bank_name, (to_jsonb(p)->>'checkbook_id')::int AS checkbook_id,
+               (SELECT m.gl_account_id FROM cm_payment_method m WHERE m.id = p.payment_method_id) AS method_gl_account_id
           FROM cm_transaction_payment p WHERE header_id = $1 AND cm_bank_account_id IS NOT NULL ORDER BY line_no`, [id])).rows;
     const fromPayments = async (inflow) => {
         for (const pm of pms) {
@@ -190,6 +214,7 @@ const syncCmBankItems = async (client, id, glEntryId) => {
                 methodType: pm.payment_method_type, amountLc: pm.amount_lc, amountFc: pm.amount_fc,
                 checkNo: isCheck ? pm.ref_no : null, checkDate: isCheck ? (pm.payment_date || h.doc_date) : null,
                 drawerBank: pm.drawer_bank_name, checkbookId: isCheck ? pm.checkbook_id : null,
+                postedGlAccountId: pm.method_gl_account_id,
             };
             await (inflow ? insertReceipt(client, row) : insertPayment(client, row));
         }

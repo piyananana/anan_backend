@@ -187,6 +187,8 @@ const ensureImTransactionTable = async (client) => {
     // ปิดงวด และตรวจย้อนหลัง (ดู utils/imAccountingMode.js, project_im_mixed_accounting_mode)
     await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS gl_mode    VARCHAR(10)`).catch(() => {});
     await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS to_gl_mode VARCHAR(10)`).catch(() => {});
+    // บรรทัด Periodic ของเบิกสินค้า ('60') ที่ลงบัญชีตอน Post แล้ว (Dr เบิกใช้ / Cr ซื้อ) — ปิดงวดไม่คิดต้นทุนซ้ำ (2026-12-07)
+    await client.query(`ALTER TABLE im_transaction_detail ADD COLUMN IF NOT EXISTS periodic_gl_posted BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
 
     // สำหรับ GRN ('10' รับสินค้า / '11' รับสินค้า+ตั้งหนี้อัตโนมัติ) — ผู้ขาย + ลิงก์ไปยัง ap_transaction ที่สร้างให้
     await client.query(`ALTER TABLE im_transaction ADD COLUMN IF NOT EXISTS vendor_id               INTEGER REFERENCES ap_vendor(id)`).catch(() => {});
@@ -437,21 +439,23 @@ const resolveInventoryAccount = async (client, itemId, warehouseId, fallbackAcco
     return accountId;
 };
 
-// บัญชีซื้อสินค้า (บรรทัดที่เป็น Periodic): คลัง → สินค้า → หมวดสินค้า → บัญชีเริ่มต้นของบริษัท
-const resolvePurchasesAccount = async (client, itemId, warehouseId) => {
+// บัญชีซื้อสินค้า (บรรทัดที่เป็น Periodic): คลัง → สินค้า → หมวดสินค้า → ประเภทเอกสาร IM → บัญชีเริ่มต้นของบริษัท
+// (ระดับประเภทเอกสาร user decision 2026-12-07 — ซื้อสด/ซื้อเชื่อ/ซื้อต่างประเทศ/ส่งคืน แยกบัญชีได้แบบระบบเดิม)
+const resolvePurchasesAccount = async (client, itemId, warehouseId, docTypeAccountId = null) => {
     const row = await fetchItemAccountRow(client, itemId, warehouseId);
     const company = await fetchCompanyAccounts(client);
-    const accountId = pickAccount(row.warehouse_purchases, row.item_purchases, row.category_purchases, company.purchases_account_id);
-    if (!accountId) throw new Error(`ไม่พบบัญชีซื้อสินค้าสำหรับ ${row.item_code} (Periodic) — ตั้งค่าที่คลัง สินค้า หมวดสินค้า หรือหน้าโหมดบัญชีสินค้าคงคลัง`);
+    const accountId = pickAccount(row.warehouse_purchases, row.item_purchases, row.category_purchases, docTypeAccountId, company.purchases_account_id);
+    if (!accountId) throw new Error(`ไม่พบบัญชีซื้อสินค้าสำหรับ ${row.item_code} (Periodic) — ตั้งค่าที่คลัง สินค้า หมวดสินค้า ประเภทเอกสาร หรือหน้าโหมดบัญชีสินค้าคงคลัง`);
     return accountId;
 };
 
 // บัญชีฝั่งสต็อกของบรรทัด: Perpetual = บัญชีสต็อก, Periodic = บัญชีซื้อสินค้า (สต็อก Periodic ไม่มีบัญชีสต็อกเคลื่อนไหว
-// ระหว่างงวด — ปิดงวดปรับยอดให้ตรงครั้งเดียว) ใช้กับเอกสารที่ต้องลงบัญชีทุกโหมด (รับ, AP, MOI/MOR, TRF ข้ามโหมด)
-const resolveStockSideAccount = async (client, itemId, warehouseId, mode, fallbackAccountId, lastResortAccountId = null) =>
+// ระหว่างงวด — ปิดงวดปรับยอดให้ตรงครั้งเดียว) ใช้กับเอกสารที่ต้องลงบัญชีทุกโหมด (รับ, AP, MOI/MOR, TRF ข้ามโหมด, ISS Periodic)
+// setup = แถว im_gl_account_setup ของประเภทเอกสาร (inventory_account_id / purchases_account_id)
+const resolveStockSideAccount = async (client, itemId, warehouseId, mode, setup, lastResortAccountId = null) =>
     mode === 'PERIODIC'
-        ? resolvePurchasesAccount(client, itemId, warehouseId)
-        : resolveInventoryAccount(client, itemId, warehouseId, fallbackAccountId, lastResortAccountId);
+        ? resolvePurchasesAccount(client, itemId, warehouseId, setup?.purchases_account_id)
+        : resolveInventoryAccount(client, itemId, warehouseId, setup?.inventory_account_id, lastResortAccountId);
 
 // บัญชีต้นทุนขาย/เบิกใช้ ('30'-'45', '60'): สินค้า → หมวดสินค้า → default ของ im_gl_account_setup → บัญชีเริ่มต้นของบริษัท
 const resolveCogsAccount = async (client, itemId, fallbackAccountId) => {
@@ -592,13 +596,23 @@ const applyImArDueDate = async (client, imId, arId) => {
          WHERE t.id = $1 AND a.id = $2`, [imId, arId]);
 };
 
+// เบิกสินค้า ('60') บรรทัด Periodic: เป็นผู้สมัครลงบัญชี — postGlEntry คัดเหลือเฉพาะบรรทัดที่พบบัญชีเบิกใช้ (periodicIssueAccount)
 const lineNeedsImGl = (sysDocType, d) => {
     if (d.is_non_stock) return false; // ไม่มีต้นทุน/สต็อก — รายได้ลงในเอกสาร AR อัตโนมัติ
-    if (ALWAYS_POST_TYPES.includes(sysDocType)) return true;
+    if (ALWAYS_POST_TYPES.includes(sysDocType) || sysDocType === '60') return true;
     if (sysDocType === '70') return d.gl_mode !== 'PERIODIC' || d.to_gl_mode !== 'PERIODIC';
     return d.gl_mode !== 'PERIODIC';
 };
 const needsImGl = (sysDocType, details) => details.some(d => lineNeedsImGl(sysDocType, d));
+
+// บัญชีเบิกใช้ของบรรทัด Periodic ของเบิกสินค้า ('60') (user decision 2026-12-07): บัญชีที่เลือกในบรรทัด → สินค้า → หมวดสินค้า →
+// ประเภทเอกสาร (cogs_account_id ของ im_gl_account_setup) — ไม่ใช้ค่าเริ่มต้นบริษัท; ไม่พบ = บรรทัดนั้นไม่ลงบัญชี (ผู้ใช้บันทึกเอง)
+// ประเภทเอกสารที่ยังไม่ตั้งประเภทเอกสาร GL ถือว่ายังไม่ได้ตั้งค่า — ไม่ลงบัญชีเช่นกัน
+const periodicIssueAccount = async (client, d, setup) => {
+    if (!setup?.gl_doc_id) return null;
+    const row = await fetchItemAccountRow(client, d.item_id);
+    return pickAccount(d.gl_account_id, row.item_cogs, row.category_cogs, setup?.cogs_account_id);
+};
 
 // countedQty คือยอดที่นับได้จริง (ไม่ใช่ variance) — varianceQty คำนวณสดจากยอดคงเหลือ ณ ตอน Post เสมอ
 // เพื่อรับประกันว่า qty_on_hand หลัง Post จะเท่ากับ countedQty เป๊ะ ไม่ผูกกับ system_qty ที่ผู้ใช้เห็นตอนเพิ่มบรรทัด (อาจ stale)
@@ -949,7 +963,19 @@ const resolveCounterAccount = (sysDocType, setup) => {
 
 const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocType) => {
     // บรรทัดที่ต้องลงบัญชีตามโหมดของแต่ละบรรทัด (ดู lineNeedsImGl) — ไม่มีเลย = ไม่ต้องโพสต์
-    const details = allDetails.filter(d => lineNeedsImGl(sysDocType, d));
+    let details = allDetails.filter(d => lineNeedsImGl(sysDocType, d));
+    let setup = await fetchSetupByDocCode(client, header.doc_code);
+    let periodicIssueIds = [];
+    if (sysDocType === '60') {
+        // เบิกสินค้าบรรทัด Periodic: ลงบัญชีเฉพาะบรรทัดที่พบบัญชีเบิกใช้ (Dr เบิกใช้ / Cr ซื้อ) — ไม่พบ = ไม่ลงบัญชี
+        await client.query(`UPDATE im_transaction_detail SET periodic_gl_posted = FALSE WHERE header_id = $1`, [headerId]);
+        const kept = [];
+        for (const d of details) {
+            if (d.gl_mode !== 'PERIODIC') { kept.push(d); continue; }
+            if (await periodicIssueAccount(client, d, setup)) { kept.push(d); periodicIssueIds.push(d.id); }
+        }
+        details = kept;
+    }
     if (details.length === 0) return null;
     const periodRes = await client.query(
         `SELECT id FROM gl_posting_period WHERE $1::date BETWEEN period_start_date AND period_end_date AND gl_status = 'OPEN' AND im_status = 'OPEN' LIMIT 1`,
@@ -958,7 +984,6 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
     if (periodRes.rows.length === 0) throw new Error(`ไม่พบงวดบัญชีที่เปิดใช้งาน สำหรับวันที่ ${header.doc_date}`);
     const periodId = periodRes.rows[0].id;
 
-    let setup = await fetchSetupByDocCode(client, header.doc_code);
     if (!setup) throw new Error(`ยังไม่ได้ตั้งค่าบัญชีใน im_gl_account_setup สำหรับ ${header.doc_code}`);
     if (!setup.gl_doc_id) throw new Error('ยังไม่ได้ตั้งค่า GL Document Type ใน im_gl_account_setup สำหรับประเภทเอกสารนี้');
     // MOI/MOR ที่อ้างอิงใบสั่งผลิต: WIP/ผลต่าง/โสหุ้ยที่ปันเข้างาน ใช้ชุดบัญชีของประเภทเอกสารใบสั่งผลิต (mo_gl_account_setup)
@@ -978,8 +1003,8 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
         // ทั้งสองฝั่ง Periodic ถูกกรองออกไปแล้วด้านบน (lineNeedsImGl)
         for (const d of details) {
             const value = round2(Number(d.qty) * Number(d.unit_cost)); // ติดลบเสมอ — มูลค่าที่ออกจากต้นทาง (qty ของ TRF คือฝั่งต้นทาง)
-            const srcAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup.inventory_account_id);
-            const dstAcc = await resolveStockSideAccount(client, d.item_id, header.to_warehouse_id, d.to_gl_mode, setup.inventory_account_id);
+            const srcAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup);
+            const dstAcc = await resolveStockSideAccount(client, d.item_id, header.to_warehouse_id, d.to_gl_mode, setup);
             invDebitByAccount[srcAcc] = (invDebitByAccount[srcAcc] || 0) + value;
             invDebitByAccount[dstAcc] = (invDebitByAccount[dstAcc] || 0) - value;
         }
@@ -1000,7 +1025,7 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
         let totalValue = 0, grirVarianceLc = 0;
         for (const d of details) {
             const periodic = d.gl_mode === 'PERIODIC';
-            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup.inventory_account_id);
+            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup);
             // ราคาซื้อที่กรอกในสกุลเงินเอกสาร: ยอดก่อนส่วนลด ก่อน VAT คิดทั้งบรรทัด (ไม่ใช่จำนวน × ราคาต่อหน่วยที่ปัด 4 ตำแหน่ง)
             // ส่วนลดรับไม่ลงที่นี่ — ลงบัญชีส่วนลดรับตอนตั้งหนี้ AP (Dr GR/IR ยอดก่อนส่วนลด / Cr ส่วนลดรับ) เหมือนใบตั้งหนี้ AP
             // เอกสารเก่าที่ไม่มีราคาสกุลเงินเอกสารใช้ราคาต่อหน่วย LC เหมือนเดิม
@@ -1044,7 +1069,7 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
         let totalInvValue = 0, totalWipValue = 0;
         for (const d of details) {
             // บรรทัด Periodic: Dr บัญชีซื้อ (สินค้าสำเร็จรูปเข้าสต็อก Periodic เหมือนซื้อมา — ปิดงวดคิดต้นทุนขายจากยอดนี้)
-            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup.inventory_account_id);
+            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup);
             const qty = Number(d.qty);
             const unitCost = Number(d.unit_cost);
             const actualUnitCost = d.mo_actual_unit_cost != null ? Number(d.mo_actual_unit_cost) : unitCost;
@@ -1102,8 +1127,8 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
         const counterByAccount = {};
         const hDims = headerDims(header);
         for (const d of details) {
-            // เหลือบรรทัด Periodic เฉพาะ '90' (MOI): Cr บัญชีซื้อ — วัตถุดิบที่ออกไปผลิตไม่ใช่ต้นทุนขายของงวด
-            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup.inventory_account_id);
+            // เหลือบรรทัด Periodic เฉพาะ '90' (MOI) และ '60' ที่พบบัญชีเบิกใช้: Cr บัญชีซื้อ — ไม่ใช่ต้นทุนขายที่ปิดงวดคิด
+            const invAcc = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode, setup);
             const value = round2(Number(d.qty) * Number(d.unit_cost));
             invDebitByAccount[invAcc] = (invDebitByAccount[invAcc] || 0) + value;
             const lineAcc = sysDocType === '60' ? Number(d.gl_account_id) || null : null;
@@ -1160,6 +1185,9 @@ const postGlEntry = async (client, headerId, header, allDetails, docNo, sysDocTy
         header.branch_id || null,
     ]);
     const glEntryId = glHeaderRes.rows[0].id;
+    if (periodicIssueIds.length) {
+        await client.query(`UPDATE im_transaction_detail SET periodic_gl_posted = TRUE WHERE id = ANY($1::int[])`, [periodicIssueIds]);
+    }
 
     let lineNo = 1;
     for (const l of glDetails) {
@@ -1293,12 +1321,11 @@ const postApBillFromGrn = async (client, { header, details, docNo, vendorInvoice
 
     // บัญชี VAT ซื้อ — ดูที่ im_gl_account_setup ของ doc_code เอกสาร IM นี้ก่อน (ให้ override ได้ต่อ doc_code
     // เหมือน resolveInventoryAccount) แล้วค่อย fallback ไปที่บัญชี VAT ของใบกำกับสินค้า AP เอง
-    const imSetupVatRes = await client.query(`SELECT vat_input_account_id, inventory_account_id FROM im_gl_account_setup WHERE doc_code = $1`, [header.doc_code]);
+    const imSetupVatRes = await client.query(`SELECT vat_input_account_id, inventory_account_id, purchases_account_id FROM im_gl_account_setup WHERE doc_code = $1`, [header.doc_code]);
     const vatAccountId = Number(imSetupVatRes.rows[0]?.vat_input_account_id) || Number(apSetup.vat_input_account_id) || null;
     // บัญชีฝั่งสินค้าต่อบรรทัดตามโหมดของบรรทัด (d.gl_mode): Perpetual = คลัง → สินค้า → หมวดสินค้า → บัญชีสินค้าคงคลัง
     // ของ im_gl_account_setup (doc_code นี้) → บัญชีค่าใช้จ่ายของเอกสาร AP → บัญชีเริ่มต้นของบริษัท;
-    // Periodic = บัญชีซื้อสินค้า (คลัง → สินค้า → หมวดสินค้า → บัญชีเริ่มต้นของบริษัท)
-    const imSetupInventoryId = Number(imSetupVatRes.rows[0]?.inventory_account_id) || null;
+    // Periodic = บัญชีซื้อสินค้า (คลัง → สินค้า → หมวดสินค้า → ประเภทเอกสาร IM → บัญชีเริ่มต้นของบริษัท)
 
     const vendorRow = await client.query(`SELECT vendor_code, vendor_name_th, tax_id, credit_term_months, credit_term_days FROM ap_vendor WHERE id = $1`, [header.vendor_id]);
     const vendorCode = vendorRow.rows[0]?.vendor_code || null;
@@ -1354,7 +1381,7 @@ const postApBillFromGrn = async (client, { header, details, docNo, vendorInvoice
     for (const d of details) {
         const periodic = d.gl_mode === 'PERIODIC';
         const expenseAccountId = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode,
-            imSetupInventoryId, apSetup.expense_account_id);
+            imSetupVatRes.rows[0], apSetup.expense_account_id);
         const qty = Number(d.qty);
         const amt = apLineAmounts(d, header, qty, docExchangeRate);
         const amountLc = amt.netLc;
@@ -1763,12 +1790,11 @@ const postApCreditDebitNoteFromIm = async (client, { header, details, docNo, isC
 
     // บัญชี VAT ซื้อ — ดูที่ im_gl_account_setup ของ doc_code เอกสาร IM นี้ก่อน แล้วค่อย fallback ไปที่
     // บัญชี VAT ของ AP เอง (มิเรอร์ postApBillFromGrn ทุกประการ)
-    const imSetupVatRes = await client.query(`SELECT vat_input_account_id, inventory_account_id FROM im_gl_account_setup WHERE doc_code = $1`, [header.doc_code]);
+    const imSetupVatRes = await client.query(`SELECT vat_input_account_id, inventory_account_id, purchases_account_id FROM im_gl_account_setup WHERE doc_code = $1`, [header.doc_code]);
     const vatAccountId = Number(imSetupVatRes.rows[0]?.vat_input_account_id) || Number(apSetup.vat_input_account_id) || null;
     // บัญชีฝั่งสินค้าต่อบรรทัดตามโหมดของบรรทัด (d.gl_mode): Perpetual = คลัง → สินค้า → หมวดสินค้า → บัญชีสินค้าคงคลัง
     // ของ im_gl_account_setup (doc_code นี้) → บัญชีค่าใช้จ่ายของเอกสาร AP → บัญชีเริ่มต้นของบริษัท;
-    // Periodic = บัญชีซื้อสินค้า (คลัง → สินค้า → หมวดสินค้า → บัญชีเริ่มต้นของบริษัท)
-    const imSetupInventoryId = Number(imSetupVatRes.rows[0]?.inventory_account_id) || null;
+    // Periodic = บัญชีซื้อสินค้า (คลัง → สินค้า → หมวดสินค้า → ประเภทเอกสาร IM → บัญชีเริ่มต้นของบริษัท)
 
     const vendorRow = await client.query(`SELECT vendor_code, vendor_name_th, tax_id FROM ap_vendor WHERE id = $1`, [header.vendor_id]);
     const vendorCode = vendorRow.rows[0]?.vendor_code || null;
@@ -1802,7 +1828,7 @@ const postApCreditDebitNoteFromIm = async (client, { header, details, docNo, isC
     for (const d of details) {
         const periodic = d.gl_mode === 'PERIODIC';
         const expenseAccountId = await resolveStockSideAccount(client, d.item_id, header.warehouse_id, d.gl_mode,
-            imSetupInventoryId, apSetup.expense_account_id);
+            imSetupVatRes.rows[0], apSetup.expense_account_id);
         const qty = Math.abs(Number(d.qty) || 0); // qty ติดลบสำหรับ CN (สต็อกลด) บวกสำหรับ DN — เอกสาร AP ต้องเป็นจำนวนบวกเสมอ
         // ยอดใบลดหนี้/เพิ่มหนี้ = ราคาที่ผู้ใช้กรอก (unit_cost_fc × อัตราแลกเปลี่ยน) ไม่ใช่ต้นทุนที่ตัดจากสต็อก —
         // d.unit_cost ถูก postDetailLines เขียนทับเป็นต้นทุนสต็อกจริงแล้ว (ใช้เป็นมูลค่าสินค้าคงคลังด้านล่าง)
@@ -4422,7 +4448,7 @@ const fetchGlAccounts = async (req, res) => {
         const apSetup = await setupOf('ap_gl_account_setup', !!AP_DOC_FOR_IM[sysDocType]);
         // บัญชีสต็อก fallback: ประเภทเอกสาร IM → (เอกสาร AP อัตโนมัติ: บัญชีค่าใช้จ่ายของเอกสาร AP) → บัญชีเริ่มต้นของบริษัท
         const invFallback = pickAccount(setup.inventory_account_id, apSetup?.expense_account_id, company.inventory_account_id);
-        const purFallback = pickAccount(company.purchases_account_id);
+        const purFallback = pickAccount(setup.purchases_account_id, company.purchases_account_id);
 
         const items = {};
         const ids = new Set();
@@ -4436,6 +4462,9 @@ const fetchGlAccounts = async (req, res) => {
                 to_purchases: dst ? pickAccount(dst.warehouse_purchases, dst.item_purchases, dst.category_purchases, purFallback) : null,
                 cogs: pickAccount(row.item_cogs, row.category_cogs, setup.cogs_account_id, company.cogs_account_id),
                 revenue: pickAccount(row.item_revenue, row.category_revenue, arSetup?.revenue_account_id),
+                // เบิกสินค้าบรรทัด Periodic: บัญชีเบิกใช้ (ไม่รวมบัญชีที่เลือกในบรรทัด — หน้าจอใช้ของบรรทัดก่อน) ว่าง = ไม่ลงบัญชี
+                periodic_issue: sysDocType === '60' && setup.gl_doc_id
+                    ? pickAccount(row.item_cogs, row.category_cogs, setup.cogs_account_id) : null,
             };
             Object.values(a).forEach(v => v && ids.add(v));
             items[itemId] = a;
