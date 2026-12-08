@@ -20,7 +20,10 @@ const TARGET_RE = /^[A-Za-z][A-Za-z0-9_]{0,99}$/;
 const canEdit = async (req, target) => {
     if (!req.authUser) return false;
     const u = await loadUser(req.dbPool, req.header('X-Database-Name'), req.authUser.id);
-    return u.type === 'developer' || !!u.perms.get(target)?.edit;
+    if (u.type === 'developer') return true;
+    // หน้าแรก (HomeScreen) ไม่ใช่เมนู ไม่มีใครมีสิทธิ์แก้ไข — ให้ผู้ดูแลระบบแก้หมายเหตุได้ (user 2026-12-08)
+    if (target === 'HomeScreen') return u.type === 'administrator';
+    return !!u.perms.get(target)?.edit;
 };
 
 // GET /api/sa/sa_menu_help_note/:target → { note_th, note_en, updated_by, updated_at, can_edit }
