@@ -1014,6 +1014,7 @@
   "ImPrintFormDesignerScreen"
  ],
  "POST /api/im/print_form_source/:key/data": [
+  "ArPrintBillingNoteScreen",
   "ImPrintFormDesignerScreen",
   "ImPrintGoodsReceiptScreen",
   "ImPrintPaymentVoucherScreen",

@@ -1114,6 +1114,150 @@ const IM_SOURCES = require('./printSourcesIm')({
   amountWords, totalsFields, headerVatRate, docCond, limitSql, withCurrency, salesListDocs, SALES_INVOICE,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, ...IM_SOURCES };
+// ── ใบวางบิล: AR ใบวางบิล (sys_doc_type 70) — รายการ = ใบแจ้งหนี้ที่วางบิล (ar_transaction_apply 'bc_invoice') ──
+// ยอดคงค้าง = ยอดใบแจ้งหนี้ หักรับชำระ/ลดหนี้ที่บันทึกผ่านรายการแล้ว ณ วันที่ใบวางบิล (ไม่นับใบวางบิลเอง) — user 2026-12-09
+const BILLING_NOTE = {
+  key: 'BILLING_NOTE',
+  name_th: 'ใบวางบิล',
+  name_en: 'Billing Note',
+  party: 'customer',
+  menu: 'ArPrintBillingNoteScreen',
+  docTypes: [{ module: 'AR', sys_module: '11', sys_doc_types: ['70'] }],
+  fields: [
+    ...COMPANY_FIELDS,
+    f('customer_code', 'รหัสลูกค้า', 'Customer code', 'customer'),
+    f('customer_name', 'ชื่อลูกค้า', 'Customer name', 'customer'),
+    f('customer_name_en', 'ชื่อลูกค้า (อังกฤษ)', 'Customer name (EN)', 'customer'),
+    f('customer_address', 'ที่อยู่ลูกค้า', 'Customer address', 'customer'),
+    f('customer_address1', 'ที่อยู่ลูกค้า บรรทัด 1', 'Customer address line 1', 'customer'),
+    f('customer_address2', 'ที่อยู่ลูกค้า บรรทัด 2', 'Customer address line 2', 'customer'),
+    f('customer_address3', 'ที่อยู่ลูกค้า บรรทัด 3 (โทร. โทรศัพท์, มือถือ)', 'Customer address line 3 (Tel.)', 'customer'),
+    f('customer_phones', 'โทรศัพท์ + มือถือลูกค้า', 'Customer phone + mobile', 'customer'),
+    f('customer_contact_name', 'ชื่อผู้ติดต่อ (ลูกค้า)', 'Customer contact name', 'customer'),
+    f('customer_tax_id', 'เลขประจำตัวผู้เสียภาษีลูกค้า', 'Customer tax ID', 'customer'),
+    f('customer_branch_label', 'สำนักงานใหญ่/สาขาที่ xxxxx (ลูกค้า)', 'Head office/Branch xxxxx (customer)', 'customer'),
+    f('customer_branch_label_en', 'สำนักงานใหญ่/สาขาที่ (ลูกค้า) อังกฤษ', 'Head office/Branch (customer, EN)', 'customer'),
+    f('customer_tax_id_branch', 'เลขผู้เสียภาษี + สาขา (ลูกค้า)', 'Tax ID + branch (customer)', 'customer'),
+    f('doc_no', 'เลขที่ใบวางบิล', 'Billing note no.', 'document'),
+    f('doc_date', 'วันที่ใบวางบิล', 'Billing note date', 'document', 'date'),
+    f('due_date', 'วันครบกำหนด', 'Due date', 'document', 'date'),
+    f('expected_payment_date', 'วันที่นัดชำระ', 'Expected payment date', 'document', 'date'),
+    f('doc_type_code', 'รหัสประเภทเอกสาร', 'Doc type code', 'document'),
+    f('doc_type_name', 'ชื่อประเภทเอกสาร', 'Doc type name', 'document'),
+    f('doc_type_name_en', 'ชื่อประเภทเอกสาร (อังกฤษ)', 'Doc type name (EN)', 'document'),
+    f('ref_no', 'เลขที่อ้างอิง', 'Reference no.', 'document'),
+    f('description', 'หมายเหตุ', 'Remark', 'document'),
+    f('salespersons', 'พนักงานขาย', 'Salespersons', 'document'),
+    f('salespersons_en', 'พนักงานขาย (อังกฤษ)', 'Salespersons (EN)', 'document'),
+    f('prepared_by', 'ผู้จัดทำ', 'Prepared by', 'document'),
+    f('currency_code', 'สกุลเงิน', 'Currency', 'document'),
+    f('currency_name', 'ชื่อสกุลเงิน', 'Currency name', 'document'),
+    f('currency_name_en', 'ชื่อสกุลเงิน (อังกฤษ)', 'Currency name (EN)', 'document'),
+    f('bill_count', 'จำนวนบิล', 'Number of bills', 'total', 'number'),
+    f('line_count', 'จำนวนรายการ', 'Line count', 'total', 'number'),
+    f('total_bill_amount', 'รวมยอดบิล', 'Total bill amount', 'total', 'money'),
+    f('total_outstanding', 'รวมยอดคงค้าง', 'Total outstanding', 'total', 'money'),
+    f('total_amount', 'รวมยอดวางบิล', 'Total billed', 'total', 'money'),
+    f('amount_text', 'ยอดวางบิลตัวอักษร (บาทถ้วน)', 'Total billed in words (Thai)', 'total'),
+    f('amount_text_en', 'ยอดวางบิลตัวอักษร (อังกฤษ)', 'Total billed in words (EN)', 'total'),
+    f('base_currency_code', 'สกุลเงินหลัก', 'Base currency', 'total'),
+    f('total_amount_lc', 'รวมยอดวางบิล (สกุลเงินหลัก)', 'Total billed (base currency)', 'total', 'money'),
+    ...PRINT_FIELDS,
+    f('line_no', 'ลำดับ', 'No.', 'line', 'number', 'L'),
+    f('bill_no', 'เลขที่บิล', 'Bill no.', 'line', 'text', 'L'),
+    f('bill_date', 'วันที่บิล', 'Bill date', 'line', 'date', 'L'),
+    f('bill_due_date', 'วันที่ครบกำหนด', 'Due date', 'line', 'date', 'L'),
+    f('bill_type_code', 'รหัสประเภทบิล', 'Bill type code', 'line', 'text', 'L'),
+    f('bill_type_name', 'ประเภทบิล', 'Bill type', 'line', 'text', 'L'),
+    f('bill_type_name_en', 'ประเภทบิล (อังกฤษ)', 'Bill type (EN)', 'line', 'text', 'L'),
+    f('bill_ref_no', 'เลขที่อ้างอิงของบิล', 'Bill reference no.', 'line', 'text', 'L'),
+    f('bill_po_no', 'เลขที่ใบสั่งซื้อลูกค้าของบิล', 'Customer PO no. of bill', 'line', 'text', 'L'),
+    f('bill_amount', 'ยอดบิล', 'Bill amount', 'line', 'money', 'L'),
+    f('outstanding_amount', 'ยอดคงค้าง', 'Outstanding', 'line', 'money', 'L'),
+    f('billed_amount', 'ยอดวางบิล', 'Billed amount', 'line', 'money', 'L'),
+  ],
+
+  listDocs: async (db, opts) => {
+    const p = [opts.docIds];
+    return withCurrency(db, (await db.query(`
+        SELECT 'AR:' || t.id AS key, 'AR' AS module, t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status,
+               t.customer_code, t.customer_name_th AS customer_name, COALESCE(NULLIF(c.customer_name_en, ''), t.customer_name_th) AS customer_name_en,
+               t.total_amount_fc::float AS total_amount, t.currency_code
+          FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+          LEFT JOIN ar_customer c ON c.id = t.customer_id
+         WHERE t.doc_id = ANY($1::int[]) AND t.status = 'Posted' ${docCond(p, 't', 'AR', opts)}
+         ORDER BY t.doc_date, t.doc_no${limitSql(opts.keys, opts.limit)}`, p)).rows);
+  },
+
+  loadDocs: async (db, keys) => {
+    const ids = keys.filter(k => k.startsWith('AR:')).map(k => Number(k.split(':')[1])).filter(Boolean);
+    const out = new Map();
+    if (!ids.length) return out;
+    const heads = (await db.query(`
+        SELECT t.id, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, ${ymdSql('t.due_date')} AS due_date,
+               ${ymdSql('t.expected_payment_date')} AS expected_payment_date, t.ref_no, t.description, t.currency_code,
+               t.total_amount_fc::float AS total_fc, t.total_amount_lc::float AS total_lc, t.customer_id, t.customer_code, t.customer_name_th,
+               t.branch_id, t.created_by, d.doc_code, d.doc_name_thai, d.doc_name_eng
+          FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+         WHERE t.id = ANY($1::int[])`, [ids])).rows;
+    // ยอดคงค้าง ณ วันที่ใบวางบิล: รับชำระ/ลดหนี้ที่ผ่านรายการแล้ว ลงวันที่ไม่เกินวันที่ใบวางบิล (ไม่รวมใบวางบิลอื่น)
+    const lines = (await db.query(`
+        SELECT a.transaction_id AS hid, a.id AS apply_id, i.doc_no, ${ymdSql('i.doc_date')} AS doc_date, ${ymdSql('i.due_date')} AS due_date,
+               i.ref_no, to_jsonb(i)->>'customer_po_no' AS po_no, d.doc_code, d.doc_name_thai, d.doc_name_eng,
+               i.total_amount_fc::float AS bill_fc, a.applied_amount_fc::float AS billed_fc,
+               (SELECT COALESCE(SUM(x.applied_amount_fc), 0) FROM ar_transaction_apply x JOIN ar_transaction p ON p.id = x.transaction_id
+                 WHERE x.applied_to_id = i.id AND x.apply_type <> 'bc_invoice' AND p.status = 'Posted' AND p.doc_date <= b.doc_date)::float AS settled_fc
+          FROM ar_transaction_apply a
+          JOIN ar_transaction b ON b.id = a.transaction_id
+          JOIN ar_transaction i ON i.id = a.applied_to_id
+          JOIN sa_module_document d ON d.id = i.doc_id
+         WHERE a.transaction_id = ANY($1::int[]) AND a.apply_type = 'bc_invoice'
+         ORDER BY a.transaction_id, i.doc_date, i.doc_no, a.id`, [ids])).rows;
+    const customers = await loadCustomers(db, heads.map(h => h.customer_id));
+    const branches = await loadBranches(db, heads.map(h => h.branch_id));
+    const companyTaxId = s((await db.query(`SELECT tax_id_number FROM sa_company ORDER BY is_active DESC NULLS LAST, id LIMIT 1`)).rows[0]?.tax_id_number);
+    const sps = await loadSalespersonNames(db, 'ar_transaction_salesperson', ids);
+    const base = await loadBaseCurrency(db);
+    const curOf = (h) => s(h.currency_code) || base;
+    const currencies = await loadCurrencies(db, heads.map(curOf));
+    // created_by เก็บเป็น id ผู้ใช้หรือชื่อผู้ใช้ก็ได้
+    const creators = [...new Set(heads.map(h => s(h.created_by)).filter(Boolean))];
+    const users = (await db.query(`SELECT id, user_name, first_name, last_name FROM sa_user WHERE user_name = ANY($1::text[]) OR id::text = ANY($1::text[])`,
+      [creators])).rows;
+    const userOf = (v) => { const u = users.find(x => x.user_name === v || String(x.id) === v); return u ? userDisplayName(u) : v; };
+
+    for (const h of heads) {
+      const ls = lines.filter(l => l.hid === h.id).map((l, i) => ({
+        line_no: i + 1, bill_no: s(l.doc_no), bill_date: l.doc_date, bill_due_date: l.due_date || l.doc_date,
+        bill_type_code: s(l.doc_code), bill_type_name: s(l.doc_name_thai), bill_type_name_en: s(l.doc_name_eng) || s(l.doc_name_thai),
+        bill_ref_no: s(l.ref_no), bill_po_no: s(l.po_no),
+        bill_amount: round2(num(l.bill_fc)), outstanding_amount: round2(num(l.bill_fc) - num(l.settled_fc)), billed_amount: round2(num(l.billed_fc)),
+      }));
+      const total = round2(ls.reduce((t, l) => t + l.billed_amount, 0) || num(h.total_fc));
+      const br = branches.get(h.branch_id) || branches.get(0);
+      const sp = sps.get(h.id);
+      out.set(`AR:${h.id}`, {
+        header: {
+          ...br, ...companyTaxFields(companyTaxId, br),
+          ...customerFields(customers.get(h.customer_id), h),
+          doc_no: s(h.doc_no), doc_date: h.doc_date, due_date: h.due_date || h.doc_date, expected_payment_date: h.expected_payment_date || '',
+          doc_type_code: s(h.doc_code), doc_type_name: s(h.doc_name_thai), doc_type_name_en: s(h.doc_name_eng) || s(h.doc_name_thai),
+          ref_no: s(h.ref_no), description: s(h.description),
+          salespersons: s(sp?.th), salespersons_en: s(sp?.en), prepared_by: userOf(s(h.created_by)),
+          ...currencyFields(currencies, curOf(h)), currency_code: curOf(h),
+          bill_count: new Set(ls.map(l => l.bill_no)).size, line_count: ls.length,
+          total_bill_amount: round2(ls.reduce((t, l) => t + l.bill_amount, 0)),
+          total_outstanding: round2(ls.reduce((t, l) => t + l.outstanding_amount, 0)),
+          total_amount: total, amount_text: amountWords(total, curOf(h)), amount_text_en: englishAmountText(total, curOf(h)),
+          base_currency_code: base, total_amount_lc: round2(num(h.total_lc)),
+        },
+        lines: ls,
+      });
+    }
+    return out;
+  },
+};
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };
