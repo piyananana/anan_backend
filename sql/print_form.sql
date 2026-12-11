@@ -69,3 +69,10 @@ CREATE TABLE IF NOT EXISTS im_print_form_doc_default (
     form_id          INTEGER      NOT NULL REFERENCES im_print_form(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_im_print_form_doc_default_form ON im_print_form_doc_default (form_id);
+
+-- โมดูลเจ้าของฟอร์ม (2026-12-10): แต่ละโมดูลมีหน้าจอสร้างฟอร์มของตัวเอง เห็นเฉพาะฟอร์มของโมดูลนั้น
+-- แหล่งข้อมูลที่รวมเอกสารหลายโมดูล (เช่น SALES_INVOICE = IM + AR) สร้างฟอร์มได้ทั้งสองโมดูล หน้าจอพิมพ์ใช้ได้ทุกฟอร์มของแหล่งข้อมูล
+-- ฟอร์มเริ่มต้นของแหล่งข้อมูล (is_default) มีได้ 1 ฟอร์มต่อแหล่งข้อมูลต่อโมดูล
+ALTER TABLE im_print_form ADD COLUMN IF NOT EXISTS module VARCHAR(4) NOT NULL DEFAULT 'IM';
+UPDATE im_print_form SET module = 'AR' WHERE data_source = 'BILLING_NOTE' AND module <> 'AR';  -- แหล่งข้อมูลของ AR อย่างเดียว
+CREATE INDEX IF NOT EXISTS idx_im_print_form_module ON im_print_form (module);

@@ -16,6 +16,7 @@
 
 const { today } = require('../../utils/dateUtil');
 const { ensureVtSchema } = require('../../utils/vtSchema');
+const { loadCompany } = require('../../utils/printDataSources');
 
 const n = (v) => Number(v) || 0;
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
@@ -138,7 +139,27 @@ const buildRows = async (client, lines, side) => {
         else if (r.base_amount < 0) r.flags.push('CREDIT');
     }
     rows.forEach((r, i) => { r.seq = i + 1; });
+    await attachDescriptions(client, rows);
     return rows;
+};
+
+// ช่อง "รายละเอียด" ของรายงานแบบฟอร์ม: ชื่อสินค้า/บริการในเอกสาร (ไม่ซ้ำ ตามลำดับบรรทัด) — ไม่มีบรรทัด = คำอธิบายหัวเอกสาร
+const attachDescriptions = async (client, rows) => {
+    const src = { AR: ['ar_transaction', 'ar_transaction_detail', 'COALESCE(NULLIF(TRIM(d.item_name), \'\'), NULLIF(TRIM(d.description), \'\'))'],
+        AP: ['ap_transaction', 'ap_transaction_detail', 'COALESCE(NULLIF(TRIM(d.item_name), \'\'), NULLIF(TRIM(d.description), \'\'))'],
+        CM: ['cm_transaction', 'cm_transaction_detail', 'NULLIF(TRIM(d.description), \'\')'] };
+    const desc = new Map();
+    for (const [mod, [head, det, name]] of Object.entries(src)) {
+        const ids = [...new Set(rows.filter((r) => r.module_code === mod).map((r) => Number(r.source_header_id)))];
+        if (!ids.length) continue;
+        const q = await client.query(`
+            SELECT h.id, COALESCE((SELECT string_agg(x.nm, ', ' ORDER BY x.ln) FROM (
+                       SELECT ${name} AS nm, MIN(d.id) AS ln FROM ${det} d WHERE d.header_id = h.id GROUP BY 1) x WHERE x.nm IS NOT NULL),
+                   NULLIF(TRIM(h.description), '')) AS d
+              FROM ${head} h WHERE h.id = ANY($1::int[])`, [ids]);
+        for (const x of q.rows) desc.set(`${mod}:${x.id}`, x.d || '');
+    }
+    for (const r of rows) r.description = desc.get(`${r.module_code}:${r.source_header_id}`) || '';
 };
 
 const sumBy = (rows, cat) => rows.filter((r) => !cat || r.category === cat).reduce((a, r) => ({
@@ -241,8 +262,10 @@ const getVatReport = async (req, res) => {
         if (kind !== 'SUMMARY') {
             const rows = await side(kind);
             const flagged = (f) => rows.filter((r) => r.flags.includes(f));
+            const c = await loadCompany(client);
             return res.json({
                 ...head, rows,
+                company: { name: c.company_name, name_en: c.company_name_en, address1: c.company_address1, address2: c.company_address2, tax_id: c.company_tax_id },
                 totals: { all: sumBy(rows), std: sumBy(rows, 'STD'), zero: sumBy(rows, 'ZERO'), exempt: sumBy(rows, 'EXEMPT') },
                 checks: {
                     no_tax_id: flagged('NO_TAX_ID').length, bad_tax_id: flagged('BAD_TAX_ID').length,

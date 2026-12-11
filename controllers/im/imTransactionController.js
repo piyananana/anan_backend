@@ -23,6 +23,7 @@ const SER = require('../../utils/imSerial'); // ทะเบียนซีเ�
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { imClosedPeriodName, imClosedMessage, assertImNotClosed } = require('../../utils/imClosingLock');
 const { branchCodeSql } = require('../../utils/taxBranch');
+const { ensureVtSchema, zeroRateCodes } = require('../../utils/vtSchema');
 const { IM_CHECK_TYPES, ensureCreditSchema, imDocAmount, assertCreditForPost, loadCreditApprovals } = require('../../utils/creditCheck');
 const { resolveArAccountId } = require('../../utils/arAccount');
 const { resolveApAccountId } = require('../../utils/apAccount');
@@ -233,6 +234,8 @@ const ensureImTransactionTable = async (client) => {
         ALTER TABLE im_transaction
             ADD COLUMN IF NOT EXISTS customer_po_no   VARCHAR(50),
             ADD COLUMN IF NOT EXISTS customer_po_date DATE`).catch(() => {});
+    // ข้อความท้ายรายการสินค้า (หลายบรรทัด) — พิมพ์ใต้รายการสุดท้ายในแบบฟอร์ม ไม่ใช่หมายเหตุหัว/ท้ายเอกสาร (user 2026-12-11)
+    await client.query(`ALTER TABLE im_transaction ADD COLUMN IF NOT EXISTS line_footer_text TEXT`).catch(() => {});
     // ใบแจ้งหนี้ AR ที่สร้างจากใบส่งสินค้า (postArBillFromDln) คัดลอกใบสั่งซื้อลูกค้าไปด้วย
     await client.query(`ALTER TABLE ar_transaction ADD COLUMN IF NOT EXISTS customer_po_no VARCHAR(50), ADD COLUMN IF NOT EXISTS customer_po_date DATE`).catch(() => {});
 
@@ -585,6 +588,12 @@ const saveImCreditTerm = async (client, id, h) => {
     const int = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.max(0, Math.trunc(Number(v))));
     await client.query(`UPDATE im_transaction SET credit_term_months=$1, credit_term_days=$2, due_date=$3 WHERE id=$4`,
         [int(h.credit_term_months), int(h.credit_term_days), h.due_date || null, id]);
+};
+// ข้อความท้ายรายการ — บันทึกเมื่อคำขอส่ง key line_footer_text มาเท่านั้น
+const saveImLineFooter = async (client, id, h) => {
+    if (!h || !Object.prototype.hasOwnProperty.call(h, 'line_footer_text')) return;
+    const v = String(h.line_footer_text ?? '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    await client.query(`UPDATE im_transaction SET line_footer_text=$1 WHERE id=$2`, [v || null, id]);
 };
 // วันครบกำหนดของใบแจ้งหนี้/ใบเพิ่มหนี้ AR อัตโนมัติ = วันครบกำหนดในเอกสาร IM; ไม่ได้ระบุ (เอกสารเก่า) = วันที่เอกสาร + เครดิตลูกค้า
 const applyImArDueDate = async (client, imId, arId) => {
@@ -1213,7 +1222,16 @@ const insertImVtLine = async (client, {
     baseFc = baseLc, vatFc = vatLc, currencyId = null, exchangeRate = 1, taxInvoiceNo = null, taxInvoiceDate = null,
     entityBranchCode, // ส่งมา = สาขาตามที่ระบุในเอกสาร (ผู้ซื้อขายเงินสด) แทนสาขาของลูกค้า
 }) => {
-    if (!vatType || vatType === 'NOVAT' || Number(vatLc) === 0) return;
+    if (!vatType || vatType === 'NOVAT') return;
+    await ensureVtSchema(client); // คอลัมน์ vat_code + แก้ข้อมูลเก่าครั้งเดียว
+    // ภาษี 0: บันทึกเฉพาะฝั่งขายที่อัตรา 0% / ยกเว้นภาษี (แบบ ภ.พ.30 แยกยอดขายสองกลุ่มนี้ — เหมือน insertVtRecords ของ AR)
+    let zero = false;
+    if (Number(vatLc) === 0) {
+        if (moduleCode !== 'AR' || Number(baseLc) === 0 || !(await zeroRateCodes(client)).has(vatType)) return;
+        zero = true;
+        // การย้อนสร้างครั้งแรกใน ensureVtSchema อาจสร้างบรรทัดนี้ไปแล้ว — ลบก่อน กันซ้ำ
+        await client.query(`DELETE FROM vt_transaction WHERE module_code = 'AR' AND source_detail_id = $1 AND created_by = 'system'`, [detailId]);
+    }
     const ownBranch = entityBranchCode !== undefined;
     await client.query(`
         INSERT INTO vt_transaction
@@ -1221,16 +1239,16 @@ const insertImVtLine = async (client, {
          doc_no, doc_date, vat_rate,
          base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc,
          currency_id, exchange_rate, ${entityIdField}, entity_name, entity_tax_id, entity_branch_code, created_by,
-         tax_invoice_no, tax_invoice_date)
+         tax_invoice_no, tax_invoice_date, vat_code)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$15,$16,$17,$18,$11,$12,$13,
-                ${ownBranch ? '$21' : branchCodeSql(entityIdField === 'customer_id' ? 'ar_customer' : 'ap_vendor', '$11')},$14,$19,$20)
+                ${ownBranch ? '$22' : branchCodeSql(entityIdField === 'customer_id' ? 'ar_customer' : 'ap_vendor', '$11')},$14,$19,$20,$21)
     `, [
-        moduleCode, vatType, docId, headerId, detailId,
-        docNo, docDate, vatRate,
+        moduleCode, moduleCode === 'AR' ? 'OUTPUT_VAT' : 'INPUT_VAT', docId, headerId, detailId,
+        docNo, docDate, zero ? 0 : vatRate,
         baseLc * vatSign, vatLc * vatSign,
         entityId, entityName || '', entityTaxId || null, createdByUserId,
         baseFc * vatSign, vatFc * vatSign, currencyId || 1, Number(exchangeRate) || 1,
-        taxInvoiceNo || null, taxInvoiceDate || null,
+        taxInvoiceNo || null, taxInvoiceDate || null, vatType,
         ...(ownBranch ? [entityBranchCode || null] : []),
     ]);
 };
@@ -3336,6 +3354,7 @@ const insertAndPostAdjustment = async (client, {
     await saveImAdvances(client, newHeaderId, advances);
     await saveImCashSale(client, newHeaderId, cashSale);
     await saveImCreditTerm(client, newHeaderId, cashSale?.header);
+    await saveImLineFooter(client, newHeaderId, cashSale?.header);
 
     if ((action || 'Post') === 'Post') {
         const headerForPost = {
@@ -3652,6 +3671,7 @@ const updateTransaction = async (req, res) => {
             }
             await resaveSalesDiscounts(client, id, details, header);
             await saveImCreditTerm(client, id, header);
+            await saveImLineFooter(client, id, header);
             await saveImSalespersons(client, id, req.body.salespersons);
             await saveImAdvances(client, id, req.body.advances);
             await client.query('COMMIT');
@@ -3774,6 +3794,7 @@ const updateTransaction = async (req, res) => {
         await saveImAdvances(client, id, req.body.advances);
         await saveImCashSale(client, id, { header, payments: req.body.payments, whts: req.body.whts });
         await saveImCreditTerm(client, id, header);
+        await saveImLineFooter(client, id, header);
         await client.query(`DELETE FROM im_transaction_detail WHERE header_id=$1`, [id]);
         await ensureImLineGlColumns(client);
         // unit_cost (LC) คำนวณจาก unit_cost_fc * exchange_rate ของเอกสารนี้ — มิเรอร์ insertAndPostAdjustment ทุกประการ
@@ -3988,6 +4009,7 @@ const postBillingForDln = async (req, res) => {
                 [tx.customer_po_no, tx.customer_po_date, id]);
         }
         await saveImCreditTerm(client, id, req.body || {});
+        await saveImLineFooter(client, id, req.body || {});
         // อัตราแลกเปลี่ยน ณ วันออกใบแจ้งหนี้ (เฉพาะสกุลเงินต่างประเทศ) — สกุลเงินคงเดิมตามที่ส่งสินค้า แก้ได้แค่อัตรา
         const bodyRate = Number(req.body?.exchange_rate);
         if (bodyRate > 0 && tx.currency_code) {

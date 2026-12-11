@@ -327,12 +327,101 @@ const PAYMENT_FIELDS = [
   f('wht_certificate_nos', 'เลขที่หนังสือรับรองการหักภาษี', 'WHT certificate nos.', 'payment'),
   f('cash_received', 'รับเงินมา', 'Cash received', 'payment', 'money'),
   f('change_amount', 'เงินทอน', 'Change', 'payment', 'money'),
+  // แยกต่อบรรทัดสำหรับแบบฟอร์มที่มีช่อง "เช็คธนาคาร ... สาขา ... เลขที่ ... วันที่ ... จำนวนเงิน" (เช็คใบที่ 1-4) — user 2026-12-11
+  ...[1, 2, 3, 4].flatMap(n => [
+    f(`check${n}_mark`, `เครื่องหมาย X เช็คใบที่ ${n}`, `X mark: cheque ${n}`, 'payment'),
+    f(`check${n}_bank`, `ธนาคารของเช็คใบที่ ${n}`, `Cheque ${n} bank`, 'payment'),
+    f(`check${n}_branch`, `สาขาของเช็คใบที่ ${n}`, `Cheque ${n} branch`, 'payment'),
+    f(`check${n}_no`, `เลขที่เช็คใบที่ ${n}`, `Cheque ${n} no.`, 'payment'),
+    f(`check${n}_date`, `วันที่เช็คใบที่ ${n}`, `Cheque ${n} date`, 'payment', 'date'),
+    f(`check${n}_amount`, `จำนวนเงินเช็คใบที่ ${n}`, `Cheque ${n} amount`, 'payment', 'money'),
+  ]),
+  f('transfer_bank', 'ธนาคารที่รับโอน', 'Transfer: receiving bank', 'payment'),
+  f('transfer_account_no', 'เลขที่บัญชีที่รับโอน', 'Transfer: receiving account no.', 'payment'),
+  f('transfer_branch', 'สาขาที่โอน', 'Transfer: branch', 'payment'),
+  f('transfer_date', 'วันที่โอน', 'Transfer date', 'payment', 'date'),
+  f('other_mark', 'เครื่องหมาย X อื่นๆ (บัตร/วิธีอื่น/ภาษีถูกหัก ณ ที่จ่าย)', 'X mark: other (card/other/WHT)', 'payment'),
+  f('other_desc', 'ระบุอื่นๆ (บัตร/วิธีอื่น/ภาษีถูกหัก ณ ที่จ่าย)', 'Other details (card/other/WHT)', 'payment'),
+  f('other_total', 'จำนวนเงินอื่นๆ (บัตร + วิธีอื่น + ภาษีถูกหัก ณ ที่จ่าย)', 'Other amount (card + other + WHT)', 'payment', 'money'),
+  // รายการชำระตามที่ป้อนจริง เรียงตามบรรทัด (ภาษีถูกหัก ณ ที่จ่ายต่อท้ายเป็นแถวของตัวเอง) — แบบฟอร์มที่ส่วน "ชำระโดย"
+  // เป็นพื้นที่ว่าง ไม่มีช่องติ๊ก (user 2026-12-11); เกิน 6 แถว แถวสุดท้ายรวมยอดที่เหลือเป็น "และอื่นๆ"
+  ...Array.from({ length: 6 }, (_, i) => i + 1).flatMap(n => [
+    f(`pay${n}_type`, `ประเภทการชำระแถวที่ ${n}`, `Payment ${n}: type`, 'payment'),
+    f(`pay${n}_detail`, `รายละเอียดการชำระแถวที่ ${n} (ธนาคาร สาขา เลขที่ วันที่)`, `Payment ${n}: details (bank, branch, no., date)`, 'payment'),
+    f(`pay${n}_text`, `ประเภท + รายละเอียดการชำระแถวที่ ${n}`, `Payment ${n}: type + details`, 'payment'),
+    f(`pay${n}_amount`, `จำนวนเงินการชำระแถวที่ ${n}`, `Payment ${n}: amount`, 'payment', 'money'),
+  ]),
+  // ชุดย่อ 3 แถว สำหรับแบบฟอร์มที่พื้นที่ "ชำระเงินโดย" เล็ก (ใบเสร็จรับเงิน/ใบกำกับภาษี IM) — เกิน 3 แถว แถวที่ 3 รวมเป็น "และอื่นๆ"
+  ...[1, 2, 3].flatMap(n => [
+    f(`payc${n}_text`, `ประเภท + รายละเอียดการชำระแถวที่ ${n} (แบบ 3 แถว)`, `Payment ${n} of 3: type + details`, 'payment'),
+    f(`payc${n}_amount`, `จำนวนเงินการชำระแถวที่ ${n} (แบบ 3 แถว)`, `Payment ${n} of 3: amount`, 'payment', 'money'),
+  ]),
+  f('payment_lines', 'รายการชำระทั้งหมด (บรรทัดละรายการ พร้อมจำนวนเงิน)', 'All payments (one per line, with amount)', 'payment'),
+  f('payment_total', 'รวมรายการชำระ (รวมภาษีถูกหัก ณ ที่จ่าย)', 'Payments total (incl. WHT)', 'payment', 'money'),
 ];
 const PAY_TYPE_TH = { CASH: 'เงินสด', CHECK: 'เช็ค', TRANSFER: 'เงินโอน', MOBILE_BANKING: 'เงินโอน', QR_CODE: 'QR/พร้อมเพย์',
   CREDIT_CARD: 'บัตรเครดิต', DEBIT_CARD: 'บัตรเดบิต', BILL_OF_EXCHANGE: 'ตั๋วแลกเงิน', OTHER: 'อื่นๆ' };
 const PAY_TYPE_EN = { CASH: 'Cash', CHECK: 'Cheque', TRANSFER: 'Transfer', MOBILE_BANKING: 'Transfer', QR_CODE: 'QR/PromptPay',
   CREDIT_CARD: 'Credit card', DEBIT_CARD: 'Debit card', BILL_OF_EXCHANGE: 'Bill of exchange', OTHER: 'Other' };
 const money2 = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+// 'YYYY-MM-DD' → '9 มี.ค. 2026' (แยกสตริงตรง ไม่ผ่าน Date — กันวันเลื่อนตามเขตเวลา)
+const thShortDate = (ymd) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s(ymd));
+  return m ? `${Number(m[3])} ${TH_MON[Number(m[2]) - 1]} ${m[1]}` : '';
+};
+// แถวรายการชำระ: ประเภทตามชื่อวิธีชำระที่ตั้งไว้ + รายละเอียดตามชนิด
+const paymentRows = (pays, whts, rate) => {
+  const join = (...a) => a.filter(Boolean).join(' ');
+  const rows = pays.map((x) => {
+    const type = s(x.payment_method_name) || PAY_TYPE_TH[x.payment_method_type] || 'อื่นๆ';
+    const d = thShortDate(x.pay_date);
+    let detail;
+    switch (x.payment_method_type) {
+      case 'CASH': detail = ''; break;
+      case 'CHECK': case 'BILL_OF_EXCHANGE':
+        detail = join(s(x.drawer_bank_name), s(x.drawer_bank_branch) && `สาขา${s(x.drawer_bank_branch)}`, s(x.ref_no) && `เลขที่ ${s(x.ref_no)}`, d && `ลว. ${d}`);
+        break;
+      case 'TRANSFER': case 'MOBILE_BANKING': case 'QR_CODE':
+        detail = join(s(x.deposit_bank_name) && `เข้า${s(x.deposit_bank_name)}`, s(x.deposit_account_no) && `บัญชี ${s(x.deposit_account_no)}`,
+          s(x.ref_no) && `อ้างอิง ${s(x.ref_no)}`, d && `วันที่ ${d}`);
+        break;
+      case 'CREDIT_CARD': case 'DEBIT_CARD':
+        detail = join(s(x.card_type), s(x.card_last4) && `xxxx${s(x.card_last4)}`, s(x.ref_no) && `อ้างอิง ${s(x.ref_no)}`);
+        break;
+      default: detail = join(s(x.ref_no) && `เลขที่ ${s(x.ref_no)}`, d && `วันที่ ${d}`);
+    }
+    return { type, detail, amount: round2(num(x.amount_fc)) };
+  });
+  for (const w of whts) {
+    const amt = round2(num(w.wht_amount_lc) / (rate || 1));
+    if (amt) rows.push({ type: 'ภาษีถูกหัก ณ ที่จ่าย', detail: s(w.certificate_no) && `เลขที่ ${s(w.certificate_no)}`, amount: amt });
+  }
+  return rows;
+};
+// เกินจำนวนแถว: แถวสุดท้ายรวมรายการที่เหลือ
+const fitRows = (rows, max) => (rows.length > max
+  ? [...rows.slice(0, max - 1), { type: 'และอื่นๆ', detail: `อีก ${rows.length - max + 1} รายการ`,
+      amount: round2(rows.slice(max - 1).reduce((a, r) => a + r.amount, 0)) }]
+  : rows);
+const rowText = (r) => (r ? [r.type, r.detail].filter(Boolean).join(' ') : '');
+const paymentRowFields = (rows) => {
+  const o = {};
+  const six = fitRows(rows, 6);
+  for (let n = 1; n <= 6; n++) {
+    const r = six[n - 1];
+    Object.assign(o, { [`pay${n}_type`]: r ? r.type : '', [`pay${n}_detail`]: r ? r.detail : '',
+      [`pay${n}_text`]: rowText(r), [`pay${n}_amount`]: r ? r.amount : 0 });
+  }
+  const three = fitRows(rows, 3);
+  for (let n = 1; n <= 3; n++) {
+    const r = three[n - 1];
+    Object.assign(o, { [`payc${n}_text`]: rowText(r), [`payc${n}_amount`]: r ? r.amount : 0 });
+  }
+  o.payment_lines = rows.map(r => `${rowText(r)}  ${money2(r.amount)}`).join('\n');
+  o.payment_total = round2(rows.reduce((a, r) => a + r.amount, 0));
+  return o;
+};
 // p = { pays, whts, rate, cash_received, change_amount, receipt_no, receipt_date } หรือ undefined
 const paymentFields = (p) => {
   const pays = p?.pays || [];
@@ -345,7 +434,26 @@ const paymentFields = (p) => {
   const card = sumOf(['CREDIT_CARD', 'DEBIT_CARD']), other = sumOf(['BILL_OF_EXCHANGE', 'OTHER']);
   const whts = p?.whts || [];
   const rate = num(p?.rate) || 1;
+  const wht = round2(whts.reduce((t, w) => t + num(w.wht_amount_lc), 0) / rate);
+  // เช็คใบที่ 1-4 / โอน (บรรทัดแรก) / อื่นๆ = บัตร + วิธีอื่น + ภาษีถูกหัก ณ ที่จ่าย (ให้ยอดในแบบฟอร์มรวมเท่ายอดรับชำระ)
+  const checkCols = {};
+  [1, 2, 3, 4].forEach((n) => {
+    const c = checks[n - 1];
+    Object.assign(checkCols, {
+      [`check${n}_mark`]: c ? 'X' : '', [`check${n}_bank`]: s(c?.drawer_bank_name), [`check${n}_branch`]: s(c?.drawer_bank_branch),
+      [`check${n}_no`]: s(c?.ref_no), [`check${n}_date`]: c?.pay_date || '', [`check${n}_amount`]: c ? round2(num(c.amount_fc)) : 0,
+    });
+  });
+  const tr = pays.find(x => ['TRANSFER', 'MOBILE_BANKING', 'QR_CODE'].includes(x.payment_method_type));
+  const others = pays.filter(x => ['CREDIT_CARD', 'DEBIT_CARD', 'BILL_OF_EXCHANGE', 'OTHER'].includes(x.payment_method_type));
+  const otherDesc = [...others.map(x => s(x.payment_method_name) || PAY_TYPE_TH[x.payment_method_type]), wht ? 'ภาษีถูกหัก ณ ที่จ่าย' : '']
+    .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
   return {
+    ...checkCols,
+    ...paymentRowFields(paymentRows(pays, whts, rate)),
+    transfer_bank: s(tr?.deposit_bank_name), transfer_account_no: s(tr?.deposit_account_no), transfer_branch: s(tr?.drawer_bank_branch),
+    transfer_date: tr?.pay_date || '',
+    other_mark: card || other || wht ? 'X' : '', other_desc: otherDesc, other_total: round2(card + other + wht),
     receipt_no: s(p?.receipt_no), receipt_date: p?.receipt_date || '',
     payment_methods: pays.map(x => label(x, PAY_TYPE_TH)).join(', '),
     payment_methods_en: pays.map(x => label(x, PAY_TYPE_EN)).join(', '),
@@ -356,11 +464,16 @@ const paymentFields = (p) => {
     payment_refs: pays.map(x => s(x.ref_no)).filter(Boolean).join(', '),
     card_details: pays.filter(x => ['CREDIT_CARD', 'DEBIT_CARD'].includes(x.payment_method_type))
       .map(x => [s(x.card_type), s(x.card_last4) && `xxxx${s(x.card_last4)}`].filter(Boolean).join(' ')).filter(Boolean).join(', '),
-    wht_amount: round2(whts.reduce((t, w) => t + num(w.wht_amount_lc), 0) / rate),
+    wht_amount: wht,
     wht_certificate_nos: whts.map(w => s(w.certificate_no)).filter(Boolean).join(', '),
     cash_received: round2(num(p?.cash_received)), change_amount: round2(num(p?.change_amount)),
   };
 };
+// ธนาคารที่รับเงิน (บัญชีของบริษัทในบรรทัดวิธีชำระ) — ใช้กับเงินโอน
+// ตัด "จำกัด (มหาชน)" ท้ายชื่อธนาคาร ให้พอช่องในแบบฟอร์ม
+const PAY_BANK_COLS = `regexp_replace(COALESCE(NULLIF(bk.bank_name_thai, ''), ba.account_name_th), '[[:space:]]*จำกัด[[:space:]]*([(]มหาชน[)])?[[:space:]]*$', '') AS deposit_bank_name,
+       ba.account_number AS deposit_account_no`;
+const PAY_BANK_JOIN = `LEFT JOIN cm_bank_account ba ON ba.id = p.cm_bank_account_id LEFT JOIN cd_bank bk ON bk.id = ba.bank_id`;
 // ข้อมูลรับชำระของเอกสาร IM (ขายเงินสด) — Map(im_id → p) ตาราง/คอลัมน์ยังไม่มี = ว่าง
 const loadCashSalePayments = async (db, imIds) => {
   const ids = [...new Set(imIds.filter(Boolean))];
@@ -372,7 +485,8 @@ const loadCashSalePayments = async (db, imIds) => {
         FROM im_transaction t
         LEFT JOIN ar_transaction rc ON rc.id = (to_jsonb(t)->>'linked_ar_receipt_id')::int AND rc.status = 'Posted'
        WHERE t.id = ANY($1::int[])`, [ids])).rows;
-  const pays = (await db.query(`SELECT * FROM im_transaction_payment WHERE header_id = ANY($1::int[]) ORDER BY header_id, line_no, id`, [ids])).rows;
+  const pays = (await db.query(`SELECT p.*, NULL AS pay_date, ${PAY_BANK_COLS} FROM im_transaction_payment p ${PAY_BANK_JOIN}
+       WHERE p.header_id = ANY($1::int[]) ORDER BY p.header_id, p.line_no, p.id`, [ids])).rows;
   const whts = (await db.query(`SELECT * FROM im_transaction_wht WHERE header_id = ANY($1::int[]) ORDER BY header_id, line_no, id`, [ids])).rows;
   for (const h of heads) {
     out.set(h.id, { ...h, pays: pays.filter(x => x.header_id === h.id), whts: whts.filter(x => x.header_id === h.id) });
@@ -482,6 +596,8 @@ const SALES_INVOICE = {
     f('so_doc_date', 'วันที่ใบสั่งขาย', 'Sales order date', 'document', 'date'),
     f('customer_po_no', 'เลขที่ใบสั่งซื้อลูกค้า', 'Customer PO no.', 'document'),
     f('customer_po_date', 'วันที่ใบสั่งซื้อลูกค้า', 'Customer PO date', 'document', 'date'),
+    // ข้อความท้ายรายการ (หลายบรรทัด) — ตารางที่ติ๊ก 'พิมพ์ข้อความท้ายรายการ' พิมพ์ต่อใต้รายการสุดท้ายให้เอง
+    f('line_footer_text', 'ข้อความท้ายรายการสินค้า', 'Text below the last item', 'document'),
     f('linked_doc_no', 'เลขที่ใบแจ้งหนี้/ใบส่งสินค้าที่เชื่อมกัน', 'Linked invoice / delivery no.', 'document'),
     f('linked_doc_date', 'วันที่ใบแจ้งหนี้/ใบส่งสินค้าที่เชื่อมกัน', 'Linked invoice / delivery date', 'document', 'date'),
     f('approver_code', 'รหัสผู้อนุมัติ (เอกสารนี้)', 'Approver code (this document)', 'document'),
@@ -559,6 +675,7 @@ const SALES_INVOICE = {
     f('discount_percent', 'ส่วนลด %', 'Discount %', 'line', 'number', 'L'),
     f('discount_amount', 'ส่วนลด', 'Discount', 'line', 'money', 'L'),
     f('discount_text', 'ส่วนลดขั้นบันได (เช่น 10+5)', 'Step discount (e.g. 10+5)', 'line', 'text', 'L'),
+    f('warehouse_code', 'รหัสคลัง', 'Warehouse code', 'line', 'text', 'C'), // คลังของเอกสาร (IM เก็บคลังที่หัวเอกสาร) user 2026-12-10 ใบลดหนี้มีคอลัมน์คลัง
     f('line_discount_amount', 'ส่วนลดเงินของรายการ', 'Line discount amount', 'line', 'money', 'L'),
     f('line_own_discount', 'ส่วนลดของรายการ (ขั้นบันได + เงิน)', 'Line discount (steps + amount)', 'line', 'money', 'L'),
     f('bill_discount_share', 'ส่วนลดท้ายบิลที่ปันส่วน', 'Allocated bill discount', 'line', 'money', 'L'),
@@ -596,9 +713,10 @@ const SALES_INVOICE = {
                so.id AS so_id, so.doc_no AS so_doc_no, ${ymdSql('so.doc_date')} AS so_doc_date,
                so.approved_by AS so_approved_by, ${ymdSql('so.approved_at')} AS so_approved_at,
                to_jsonb(t)->>'customer_po_no' AS po_no, to_jsonb(t)->>'customer_po_date' AS po_date,
+               to_jsonb(t)->>'line_footer_text' AS line_footer_text,
                to_jsonb(so)->>'customer_po_no' AS so_po_no, to_jsonb(so)->>'customer_po_date' AS so_po_date,
                ri.doc_no AS ref_im_doc_no, ${ymdSql('ri.doc_date')} AS ref_im_doc_date, ${ymdSql('ar.doc_date')} AS ar_doc_date,
-               w.warehouse_name_th, w.warehouse_name_en,
+               w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
                ${ymdSql('ar.due_date')} AS ar_due_date, ${ymdSql('t.doc_date + COALESCE(c.credit_term_days, 0)')} AS calc_due_date,
                c.credit_term_days, c.credit_term_months,
                to_jsonb(t)->>'due_date' AS im_due_date,
@@ -626,6 +744,7 @@ const SALES_INVOICE = {
                (t.due_date - t.doc_date) AS due_days,
                im.id AS im_id, im.doc_no AS im_doc_no, ${ymdSql('im.doc_date')} AS im_doc_date,
                to_jsonb(t)->>'customer_po_no' AS po_no, to_jsonb(t)->>'customer_po_date' AS po_date,
+               to_jsonb(im)->>'line_footer_text' AS line_footer_text,
                to_jsonb(im)->>'customer_po_no' AS im_po_no, to_jsonb(im)->>'customer_po_date' AS im_po_date,
                to_jsonb(so)->>'customer_po_no' AS so_po_no, to_jsonb(so)->>'customer_po_date' AS so_po_date,
                so.id AS so_id, so.doc_no AS so_doc_no, ${ymdSql('so.doc_date')} AS so_doc_date,
@@ -775,7 +894,7 @@ const SALES_INVOICE = {
         const amountLc = round2(amount * rate);
         const vatLc = incl ? round2(round2(a.total * rate) - amountLc) : round2(amountLc * vr / 100);
         return {
-          ...lineCommon(l, i), qty: l.qty, unit_price: incl ? round2(l.unit_price * 100 / (100 + vr)) : l.unit_price,
+          ...lineCommon(l, i), warehouse_code: s(h.warehouse_code), qty: l.qty, unit_price: incl ? round2(l.unit_price * 100 / (100 + vr)) : l.unit_price,
           net_unit_price: l.qty ? round2(amount / l.qty) : 0, // พิมพ์ 2 ตำแหน่ง (หน้าจอแสดง 4 ตำแหน่ง)
           discount_percent: l.discount_percent, discount_amount: a.discount, gross_amount: a.gross,
           discount_text: s(l.discount_text), line_discount_amount: exVat(l.line_discount_amount),
@@ -816,6 +935,7 @@ const SALES_INVOICE = {
           linked_doc_no: s(h.linked_ar_doc_no), linked_doc_date: h.ar_doc_date || '',
           ...docRefFields(h, imAppr.get(h.id)),
           description: s(h.description), salespersons: s(sp.th), salespersons_en: s(sp.en), salesperson_codes: s(sp.codes),
+          line_footer_text: s(h.line_footer_text),
           warehouse_name: s(h.warehouse_name_th), warehouse_name_en: s(h.warehouse_name_en) || s(h.warehouse_name_th),
           ...currencyFields(currencies, curOf(h)), currency_code: curOf(h), exchange_rate: rate,
           line_count: lines.length,
@@ -861,6 +981,7 @@ const SALES_INVOICE = {
           linked_doc_no: s(h.im_doc_no) || s(h.ref_doc_no), linked_doc_date: h.im_doc_date || '',
           ...docRefFields(h, arAppr.get(h.id)),
           description: s(h.description), salespersons: s(sp.th), salespersons_en: s(sp.en), salesperson_codes: s(sp.codes),
+          line_footer_text: s(h.line_footer_text), // ใบแจ้งหนี้ที่สร้างจากเอกสาร IM ใช้ข้อความของเอกสาร IM
           warehouse_name: '', warehouse_name_en: '',
           ...currencyFields(currencies, curOf(h)), currency_code: curOf(h), exchange_rate: h.exchange_rate || 1,
           line_count: lines.length,
@@ -1258,6 +1379,126 @@ const BILLING_NOTE = {
   },
 };
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, ...IM_SOURCES };
+// ── ใบเสร็จรับเงิน: AR ใบรับชำระ (sys_doc_type 80) — รายการ = เอกสารที่รับชำระ (ar_transaction_apply ไม่รวม 'bc_invoice') ──
+// ใบลดหนี้/มัดจำที่นำมาหักในใบรับชำระแสดงยอดติดลบ; วิธีรับชำระจาก ar_transaction_payment (เช็คใบที่ 1-4 / โอน / อื่นๆ) — user 2026-12-11
+const AR_RECEIPT = {
+  key: 'AR_RECEIPT',
+  name_th: 'ใบเสร็จรับเงิน (ลูกหนี้)',
+  name_en: 'Receipt (AR)',
+  party: 'customer',
+  menu: 'ArPrintReceiptScreen',
+  docTypes: [{ module: 'AR', sys_module: '11', sys_doc_types: ['80'] }],
+  fields: [
+    ...COMPANY_FIELDS,
+    ...BILLING_NOTE.fields.filter(x => x.group === 'customer'),
+    f('customer_name_branch', 'ชื่อลูกค้า (สำนักงานใหญ่/สาขาที่ xxxxx)', 'Customer name (head office/branch)', 'customer'),
+    f('doc_no', 'เลขที่ใบเสร็จ', 'Receipt no.', 'document'),
+    f('doc_date', 'วันที่ใบเสร็จ', 'Receipt date', 'document', 'date'),
+    f('doc_type_code', 'รหัสประเภทเอกสาร', 'Doc type code', 'document'),
+    f('doc_type_name', 'ชื่อประเภทเอกสาร', 'Doc type name', 'document'),
+    f('doc_type_name_en', 'ชื่อประเภทเอกสาร (อังกฤษ)', 'Doc type name (EN)', 'document'),
+    f('ref_no', 'เลขที่อ้างอิง', 'Reference no.', 'document'),
+    f('description', 'หมายเหตุ', 'Remark', 'document'),
+    f('salespersons', 'พนักงานขาย', 'Salespersons', 'document'),
+    f('salespersons_en', 'พนักงานขาย (อังกฤษ)', 'Salespersons (EN)', 'document'),
+    f('prepared_by', 'ผู้จัดทำ', 'Prepared by', 'document'),
+    f('currency_code', 'สกุลเงิน', 'Currency', 'document'),
+    f('currency_name', 'ชื่อสกุลเงิน', 'Currency name', 'document'),
+    f('currency_name_en', 'ชื่อสกุลเงิน (อังกฤษ)', 'Currency name (EN)', 'document'),
+    f('line_count', 'จำนวนรายการ', 'Line count', 'total', 'number'),
+    f('total_applied', 'รวมยอดตามรายการ', 'Total of listed documents', 'total', 'money'),
+    f('total_amount', 'ยอดรับชำระรวม', 'Total received', 'total', 'money'),
+    f('amount_text', 'ยอดรับชำระตัวอักษร (บาทถ้วน)', 'Total received in words (Thai)', 'total'),
+    f('amount_text_en', 'ยอดรับชำระตัวอักษร (อังกฤษ)', 'Total received in words (EN)', 'total'),
+    f('base_currency_code', 'สกุลเงินหลัก', 'Base currency', 'total'),
+    f('total_amount_lc', 'ยอดรับชำระรวม (สกุลเงินหลัก)', 'Total received (base currency)', 'total', 'money'),
+    ...PAYMENT_FIELDS.filter(x => !['receipt_no', 'receipt_date', 'cash_received', 'change_amount'].includes(x.key)),
+    ...PRINT_FIELDS,
+    f('line_no', 'ลำดับ', 'No.', 'line', 'number', 'L'),
+    f('inv_no', 'เลขที่เอกสารที่รับชำระ', 'Document no.', 'line', 'text', 'L'),
+    f('inv_date', 'วันที่เอกสาร', 'Document date', 'line', 'date', 'L'),
+    f('inv_due_date', 'วันที่ครบกำหนด', 'Due date', 'line', 'date', 'L'),
+    f('inv_type_code', 'รหัสประเภทเอกสาร', 'Document type code', 'line', 'text', 'L'),
+    f('inv_type_name', 'ประเภทเอกสาร', 'Document type', 'line', 'text', 'L'),
+    f('inv_type_name_en', 'ประเภทเอกสาร (อังกฤษ)', 'Document type (EN)', 'line', 'text', 'L'),
+    f('inv_ref_no', 'เลขที่อ้างอิงของเอกสาร', 'Document reference no.', 'line', 'text', 'L'),
+    f('inv_po_no', 'เลขที่ใบสั่งซื้อลูกค้า', 'Customer PO no.', 'line', 'text', 'L'),
+    f('inv_amount', 'ยอดเอกสาร', 'Document amount', 'line', 'money', 'L'),
+    f('paid_line_amount', 'ยอดรับชำระ', 'Amount received', 'line', 'money', 'L'),
+  ],
+
+  listDocs: (db, opts) => BILLING_NOTE.listDocs(db, opts),
+
+  loadDocs: async (db, keys) => {
+    const ids = keys.filter(k => k.startsWith('AR:')).map(k => Number(k.split(':')[1])).filter(Boolean);
+    const out = new Map();
+    if (!ids.length) return out;
+    const heads = (await db.query(`
+        SELECT t.id, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.ref_no, t.description, t.currency_code, t.exchange_rate::float AS rate,
+               t.total_amount_fc::float AS total_fc, t.total_amount_lc::float AS total_lc, t.customer_id, t.customer_code, t.customer_name_th,
+               t.branch_id, t.created_by, d.doc_code, d.doc_name_thai, d.doc_name_eng
+          FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+         WHERE t.id = ANY($1::int[])`, [ids])).rows;
+    const lines = (await db.query(`
+        SELECT a.transaction_id AS hid, i.doc_no, ${ymdSql('i.doc_date')} AS doc_date, ${ymdSql('i.due_date')} AS due_date,
+               i.ref_no, to_jsonb(i)->>'customer_po_no' AS po_no, d.doc_code, d.doc_name_thai, d.doc_name_eng, d.sys_doc_type,
+               i.total_amount_fc::float AS inv_fc, a.applied_amount_fc::float AS paid_fc
+          FROM ar_transaction_apply a
+          JOIN ar_transaction i ON i.id = a.applied_to_id
+          JOIN sa_module_document d ON d.id = i.doc_id
+         WHERE a.transaction_id = ANY($1::int[]) AND a.apply_type <> 'bc_invoice'
+         ORDER BY a.transaction_id, i.doc_date, i.doc_no, a.id`, [ids])).rows;
+    const pays = (await db.query(`SELECT p.*, ${ymdSql('p.payment_date')} AS pay_date, ${PAY_BANK_COLS} FROM ar_transaction_payment p ${PAY_BANK_JOIN}
+         WHERE p.header_id = ANY($1::int[]) ORDER BY p.header_id, p.line_no, p.id`, [ids])).rows;
+    const whts = (await db.query(`SELECT * FROM ar_transaction_wht WHERE header_id = ANY($1::int[]) ORDER BY header_id, line_no, id`, [ids])).rows;
+    const customers = await loadCustomers(db, heads.map(h => h.customer_id));
+    const branches = await loadBranches(db, heads.map(h => h.branch_id));
+    const companyTaxId = s((await db.query(`SELECT tax_id_number FROM sa_company ORDER BY is_active DESC NULLS LAST, id LIMIT 1`)).rows[0]?.tax_id_number);
+    const sps = await loadSalespersonNames(db, 'ar_transaction_salesperson', ids);
+    const base = await loadBaseCurrency(db);
+    const curOf = (h) => s(h.currency_code) || base;
+    const currencies = await loadCurrencies(db, heads.map(curOf));
+    const creators = [...new Set(heads.map(h => s(h.created_by)).filter(Boolean))];
+    const users = (await db.query(`SELECT id, user_name, first_name, last_name FROM sa_user WHERE user_name = ANY($1::text[]) OR id::text = ANY($1::text[])`,
+      [creators])).rows;
+    const userOf = (v) => { const u = users.find(x => x.user_name === v || String(x.id) === v); return u ? userDisplayName(u) : v; };
+    const NEG = ['50', '55', '60', '65']; // ลดหนี้/มัดจำที่หักในใบรับชำระ
+
+    for (const h of heads) {
+      const ls = lines.filter(l => l.hid === h.id).map((l, i) => {
+        const sign = NEG.includes(l.sys_doc_type) ? -1 : 1;
+        return {
+          line_no: i + 1, inv_no: s(l.doc_no), inv_date: l.doc_date, inv_due_date: l.due_date || l.doc_date,
+          inv_type_code: s(l.doc_code), inv_type_name: s(l.doc_name_thai), inv_type_name_en: s(l.doc_name_eng) || s(l.doc_name_thai),
+          inv_ref_no: s(l.ref_no), inv_po_no: s(l.po_no),
+          inv_amount: round2(sign * num(l.inv_fc)), paid_line_amount: round2(sign * num(l.paid_fc)),
+        };
+      });
+      const total = round2(num(h.total_fc));
+      const br = branches.get(h.branch_id) || branches.get(0);
+      const sp = sps.get(h.id);
+      const cf = customerFields(customers.get(h.customer_id), h);
+      out.set(`AR:${h.id}`, {
+        header: {
+          ...br, ...companyTaxFields(companyTaxId, br),
+          ...cf, customer_name_branch: [s(cf.customer_name), s(cf.customer_branch_label) && `(${s(cf.customer_branch_label)})`].filter(Boolean).join(' '),
+          doc_no: s(h.doc_no), doc_date: h.doc_date,
+          doc_type_code: s(h.doc_code), doc_type_name: s(h.doc_name_thai), doc_type_name_en: s(h.doc_name_eng) || s(h.doc_name_thai),
+          ref_no: s(h.ref_no), description: s(h.description),
+          salespersons: s(sp?.th), salespersons_en: s(sp?.en), prepared_by: userOf(s(h.created_by)),
+          ...currencyFields(currencies, curOf(h)), currency_code: curOf(h),
+          line_count: ls.length, total_applied: round2(ls.reduce((t, l) => t + l.paid_line_amount, 0)),
+          total_amount: total, amount_text: amountWords(total, curOf(h)), amount_text_en: englishAmountText(total, curOf(h)),
+          base_currency_code: base, total_amount_lc: round2(num(h.total_lc)),
+          ...paymentFields({ pays: pays.filter(x => x.header_id === h.id), whts: whts.filter(x => x.header_id === h.id), rate: h.rate }),
+        },
+        lines: ls,
+      });
+    }
+    return out;
+  },
+};
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };

@@ -58,6 +58,16 @@ const backfillZeroVat = async (client, mod) => {
 const tableExists = async (client, t) => (await client.query(`SELECT to_regclass($1) AS r`, [t])).rows[0].r != null;
 
 const MIGRATION_KEY = 'zero_vat_backfill_2026_12';
+// vt_transaction จากเอกสาร AR/AP ที่ IM สร้าง (DLN/GRN ตั้งหนี้, ขายเงินสด, ฝากขาย) เคยบันทึก vat_type เป็นรหัสอัตราภาษี
+// (เช่น VAT7) แทน OUTPUT_VAT / INPUT_VAT จึงไม่ขึ้นในรายงานภาษีขาย/ซื้อ — ย้ายรหัสไป vat_code แล้วแก้ vat_type
+const IM_TYPE_KEY = 'im_vat_type_fix_2026_12';
+// ยอดขายอัตรา 0% / ยกเว้นภาษีของใบแจ้งหนี้ที่ IM สร้าง เคยไม่ถูกบันทึก — ย้อนสร้างอีกรอบ (ข้ามบรรทัดที่มีแล้ว)
+const IM_ZERO_KEY = 'im_zero_vat_backfill_2026_12';
+const KEYS = [MIGRATION_KEY, IM_TYPE_KEY, IM_ZERO_KEY];
+const fixImVatType = (client) => client.query(`
+    UPDATE vt_transaction SET vat_code = COALESCE(vat_code, vat_type),
+           vat_type = CASE module_code WHEN 'AR' THEN 'OUTPUT_VAT' ELSE 'INPUT_VAT' END
+     WHERE module_code IN ('AR', 'AP') AND vat_type NOT IN ('OUTPUT_VAT', 'INPUT_VAT', 'VAT_DEFERRED')`).then((r) => r.rowCount || 0);
 
 /** สร้างคอลัมน์/ตารางที่ต้องใช้ + ย้อนสร้างยอดขายอัตรา 0 ครั้งเดียว (ปลอดภัยเรียกซ้ำ)
  *  ไม่จำผลไว้ใน process — เรียกในรายการที่ถูก ROLLBACK ได้ (ครั้งหน้าทำใหม่) ทางลัด = ตรวจ 1 query */
@@ -69,7 +79,7 @@ const ensureVtSchema = async (client) => {
                to_regclass('vt_transaction') IS NOT NULL AS vt`)).rows[0];
     if (!ready.vt) return;
     if (Number(ready.cols) === 4 && ready.mig
-        && (await client.query(`SELECT 1 FROM vt_migration WHERE key = $1`, [MIGRATION_KEY])).rows.length) return;
+        && (await client.query(`SELECT 1 FROM vt_migration WHERE key = ANY($1)`, [KEYS])).rows.length === KEYS.length) return;
     await client.query(`ALTER TABLE vt_transaction ADD COLUMN IF NOT EXISTS vat_code VARCHAR(10)`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_vt_type_date ON vt_transaction(vat_type, doc_date)`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_vt_module_detail ON vt_transaction(module_code, source_detail_id)`);
@@ -95,6 +105,15 @@ const ensureVtSchema = async (client) => {
             if (hasType) n += await backfillZeroVat(client, 'CM');
         }
         await client.query(`INSERT INTO vt_migration (key, info) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [k, `rows ${n}`]);
+    }
+    if (!(await client.query(`SELECT 1 FROM vt_migration WHERE key = $1`, [IM_TYPE_KEY])).rows.length) {
+        const n = await fixImVatType(client);
+        await client.query(`INSERT INTO vt_migration (key, info) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [IM_TYPE_KEY, `rows ${n}`]);
+    }
+    if (!(await client.query(`SELECT 1 FROM vt_migration WHERE key = $1`, [IM_ZERO_KEY])).rows.length) {
+        const ok = await tableExists(client, 'ar_transaction_detail') && await tableExists(client, 'cd_vat_rate');
+        const n = ok ? await backfillZeroVat(client, 'AR') : 0;
+        await client.query(`INSERT INTO vt_migration (key, info) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [IM_ZERO_KEY, `rows ${n}`]);
     }
 };
 

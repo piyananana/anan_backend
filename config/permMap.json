@@ -208,7 +208,13 @@
   "ImWarehouseScreen"
  ],
  "DELETE /api/im/print_form/:id": [
-  "ImPrintFormDesignerScreen"
+  "ApPrintFormDesignerScreen",
+  "ArPrintFormDesignerScreen",
+  "CmPrintFormDesignerScreen",
+  "ImPrintFormDesignerScreen",
+  "MoPrintFormDesignerScreen",
+  "PoPrintFormDesignerScreen",
+  "SoPrintFormDesignerScreen"
  ],
  "DELETE /api/mo/mo_bom/:id": [
   "MoBomScreen"
@@ -1008,13 +1014,29 @@
   "ImWarehouseScreen"
  ],
  "POST /api/im/print_form": [
-  "ImPrintFormDesignerScreen"
+  "ApPrintFormDesignerScreen",
+  "ArPrintFormDesignerScreen",
+  "CmPrintFormDesignerScreen",
+  "ImPrintFormDesignerScreen",
+  "MoPrintFormDesignerScreen",
+  "PoPrintFormDesignerScreen",
+  "SoPrintFormDesignerScreen"
  ],
  "POST /api/im/print_form/:id/duplicate": [
-  "ImPrintFormDesignerScreen"
+  "ApPrintFormDesignerScreen",
+  "ArPrintFormDesignerScreen",
+  "CmPrintFormDesignerScreen",
+  "ImPrintFormDesignerScreen",
+  "MoPrintFormDesignerScreen",
+  "PoPrintFormDesignerScreen",
+  "SoPrintFormDesignerScreen"
  ],
  "POST /api/im/print_form_source/:key/data": [
+  "ApPrintFormDesignerScreen",
   "ArPrintBillingNoteScreen",
+  "ArPrintFormDesignerScreen",
+  "ArPrintReceiptScreen",
+  "CmPrintFormDesignerScreen",
   "ImPrintFormDesignerScreen",
   "ImPrintGoodsReceiptScreen",
   "ImPrintPaymentVoucherScreen",
@@ -1027,7 +1049,10 @@
   "MoIssueScreen",
   "MoMaterialAvailabilityScreen",
   "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "MoPrintFormDesignerScreen",
+  "MoReceiptScreen",
+  "PoPrintFormDesignerScreen",
+  "SoPrintFormDesignerScreen"
  ],
  "POST /api/mo/mo_bom": [
   "MoBomScreen"
@@ -1901,7 +1926,13 @@
   "ImWarehouseScreen"
  ],
  "PUT /api/im/print_form/:id": [
-  "ImPrintFormDesignerScreen"
+  "ApPrintFormDesignerScreen",
+  "ArPrintFormDesignerScreen",
+  "CmPrintFormDesignerScreen",
+  "ImPrintFormDesignerScreen",
+  "MoPrintFormDesignerScreen",
+  "PoPrintFormDesignerScreen",
+  "SoPrintFormDesignerScreen"
  ],
  "PUT /api/mo/mo_bom/:id": [
   "MoBomScreen"

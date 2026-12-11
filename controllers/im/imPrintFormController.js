@@ -32,13 +32,29 @@ const getSource = (key) => {
 const MODES = ['LASER', 'PREPRINTED'];
 const numOr = (v, d) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? d : Number(v));
 
+// โมดูลเจ้าของฟอร์ม — แต่ละโมดูลมีหน้าจอสร้างฟอร์มของตัวเอง (user 2026-12-10)
+// แหล่งข้อมูลใช้ได้ในโมดูลที่มีประเภทเอกสารอยู่ในแหล่งนั้น (docTypes[].module)
+const FORM_MODULES = ['IM', 'AR', 'AP', 'CM', 'PO', 'SO', 'MO'];
+const srcModules = (src) => [...new Set(src.docTypes.map(t => t.module))];
+const getModule = (v) => {
+    const m = String(v || '').trim().toUpperCase();
+    if (!FORM_MODULES.includes(m)) throw httpErr(400, `โมดูลไม่ถูกต้อง: ${v || '-'}`);
+    return m;
+};
+const checkSourceModule = (src, module) => {
+    if (!srcModules(src).includes(module)) throw httpErr(400, `แหล่งข้อมูล ${src.name_th} ใช้ในโมดูล ${module} ไม่ได้`);
+};
+
 // ── แหล่งข้อมูล ─────────────────────────────────────────────────────────────
-// GET /print_form_source — รายการแหล่งข้อมูล + ฟิลด์ (สำหรับหน้าจอออกแบบ)
+// GET /print_form_source?module=AR — รายการแหล่งข้อมูล + ฟิลด์ (สำหรับหน้าจอออกแบบ) ระบุ module = เฉพาะแหล่งของโมดูลนั้น
 const fetchSources = async (req, res) => {
-    res.status(200).json(Object.values(SOURCES).map(s => ({
-        key: s.key, name_th: s.name_th, name_en: s.name_en, party: s.party || 'customer', menu: s.menu || null,
-        allow_draft: !!s.allowDraft, fields: s.fields,
-    })));
+    try {
+        const module = req.query.module ? getModule(req.query.module) : null;
+        res.status(200).json(Object.values(SOURCES).filter(s => !module || srcModules(s).includes(module)).map(s => ({
+            key: s.key, name_th: s.name_th, name_en: s.name_en, party: s.party || 'customer', menu: s.menu || null,
+            modules: srcModules(s), allow_draft: !!s.allowDraft, fields: s.fields,
+        })));
+    } catch (error) { sendErr(res, error, 'Error fetching print sources:'); }
 };
 
 // ประเภทเอกสารของแหล่งข้อมูลที่ผู้ใช้มีสิทธิ์ (sa_user_document)
@@ -123,13 +139,14 @@ const hasMenu = async (db, userId, targetPath) => {
     return r.rows[0].ok === true;
 };
 
-// ฟอร์มเริ่มต้นของเอกสาร: ประเภทเอกสาร > เริ่มต้นของแหล่งข้อมูล > ฟอร์มแรก
-const defaultFormFor = async (db, srcKey, docId) => {
+// ฟอร์มเริ่มต้นของเอกสาร: ประเภทเอกสาร > เริ่มต้นของแหล่งข้อมูลในโมดูลของเอกสาร > เริ่มต้นของโมดูลอื่น > ฟอร์มแรก
+const defaultFormFor = async (db, srcKey, docId, module) => {
     const r = await db.query(`
         SELECT f.id FROM im_print_form f
           LEFT JOIN im_print_form_doc_default dd ON dd.form_id = f.id AND dd.doc_id = $2
          WHERE f.data_source = $1 AND f.is_active
-         ORDER BY (dd.doc_id IS NOT NULL) DESC, f.is_default DESC, f.form_code LIMIT 1`, [srcKey, docId || 0]);
+         ORDER BY (dd.doc_id IS NOT NULL) DESC, (f.is_default AND f.module = $3) DESC, f.is_default DESC, (f.module = $3) DESC, f.form_code
+         LIMIT 1`, [srcKey, docId || 0, module]);
     return r.rows[0]?.id || null;
 };
 
@@ -162,7 +179,7 @@ const fetchForDoc = async (req, res) => {
         res.status(200).json({
             ...base, allowed: true, printable: !!row, is_draft: !!row?.is_draft,
             print_count: (await printCounts(req.dbPool, [key])).get(key)?.cnt || 0,
-            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id),
+            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, module),
         });
     } catch (error) { sendErr(res, error, 'Error fetching print info for document:'); }
 };
@@ -256,17 +273,19 @@ const fetchPrintLog = async (req, res) => {
 };
 
 // ── แบบฟอร์ม ────────────────────────────────────────────────────────────────
-const FORM_COLS = `f.id, f.form_code, f.form_name_th, f.form_name_en, f.data_source, f.print_mode, f.paper_size,
+const FORM_COLS = `f.id, f.form_code, f.form_name_th, f.form_name_en, f.module, f.data_source, f.print_mode, f.paper_size,
     f.paper_width_mm::float AS paper_width_mm, f.paper_height_mm::float AS paper_height_mm,
     f.offset_x_mm::float AS offset_x_mm, f.offset_y_mm::float AS offset_y_mm,
     f.is_default, f.is_active, f.remark, f.updated_by, f.updated_at`;
 
-// GET /print_form?data_source=&active=1 — รายการฟอร์ม (ไม่รวม layout/รูป)
+// GET /print_form?module=&data_source=&active=1 — รายการฟอร์ม (ไม่รวม layout/รูป)
+// module = หน้าจอสร้างฟอร์มของโมดูล / ไม่ระบุ = ทุกโมดูล (หน้าจอพิมพ์ใช้ได้ทุกฟอร์มของแหล่งข้อมูล)
 const fetchForms = async (req, res) => {
     try {
         await ensureSchema(req.dbPool);
         const p = [];
         let where = 'WHERE 1=1';
+        if (req.query.module) { p.push(getModule(req.query.module)); where += ` AND f.module = $${p.length}`; }
         if (req.query.data_source) { p.push(req.query.data_source); where += ` AND f.data_source = $${p.length}`; }
         if (req.query.active === '1') where += ' AND f.is_active';
         const r = await req.dbPool.query(`
@@ -303,12 +322,12 @@ const fetchFormById = async (req, res) => {
     } catch (error) { sendErr(res, error, 'Error fetching print form:'); }
 };
 
-const validateForm = (b) => {
+const validateForm = (b, module) => {
     const code = String(b.form_code || '').trim();
     const name = String(b.form_name_th || '').trim();
     if (!code) throw httpErr(400, 'กรุณาระบุรหัสแบบฟอร์ม');
     if (!name) throw httpErr(400, 'กรุณาระบุชื่อแบบฟอร์ม');
-    getSource(b.data_source);
+    checkSourceModule(getSource(b.data_source), module);
     const mode = MODES.includes(b.print_mode) ? b.print_mode : 'LASER';
     const w = numOr(b.paper_width_mm, 0), h = numOr(b.paper_height_mm, 0);
     if (w < 20 || h < 20 || w > 1000 || h > 1000) throw httpErr(400, 'ขนาดกระดาษไม่ถูกต้อง (20-1000 มม.)');
@@ -334,14 +353,15 @@ const saveCopies = async (client, formId, copies) => {
     }
 };
 
-// ฟอร์มเริ่มต้นต่อประเภทเอกสาร — ประเภทเอกสารต้องอยู่ในแหล่งข้อมูลของฟอร์ม; ย้ายจากฟอร์มอื่นมาได้ (1 ฟอร์มต่อประเภท)
-const saveDocDefaults = async (client, formId, source, docIds) => {
+// ฟอร์มเริ่มต้นต่อประเภทเอกสาร — ประเภทเอกสารต้องอยู่ในแหล่งข้อมูลของฟอร์ม และเป็นของโมดูลเจ้าของฟอร์ม;
+// ย้ายจากฟอร์มอื่นมาได้ (1 ฟอร์มต่อประเภท)
+const saveDocDefaults = async (client, formId, source, docIds, module) => {
     if (!Array.isArray(docIds)) return;
     const src = getSource(source);
     const ids = [...new Set(docIds.map(Number).filter(Boolean))];
     if (ids.length) {
         const ok = new Set();
-        for (const t of src.docTypes) {
+        for (const t of src.docTypes.filter(x => x.module === module)) {
             (await client.query(`SELECT id FROM sa_module_document WHERE id = ANY($1::int[]) AND sys_module = $2 AND sys_doc_type = ANY($3::text[])`,
                 [ids, t.sys_module, t.sys_doc_types])).rows.forEach(r => ok.add(r.id));
         }
@@ -352,32 +372,34 @@ const saveDocDefaults = async (client, formId, source, docIds) => {
     for (const id of ids) await client.query(`INSERT INTO im_print_form_doc_default (doc_id, form_id) VALUES ($1, $2)`, [id, formId]);
 };
 
-// ฟอร์มเริ่มต้นของแหล่งข้อมูล (ใช้เมื่อประเภทเอกสารไม่ได้กำหนดฟอร์ม) มีได้ 1 ฟอร์มต่อแหล่งข้อมูล
-const clearOtherDefaults = async (client, formId, source) => {
-    await client.query(`UPDATE im_print_form SET is_default = FALSE WHERE data_source = $1 AND id <> $2 AND is_default`, [source, formId]);
+// ฟอร์มเริ่มต้นของแหล่งข้อมูล (ใช้เมื่อประเภทเอกสารไม่ได้กำหนดฟอร์ม) มีได้ 1 ฟอร์มต่อแหล่งข้อมูลต่อโมดูล
+const clearOtherDefaults = async (client, formId, source, module) => {
+    await client.query(`UPDATE im_print_form SET is_default = FALSE WHERE data_source = $1 AND module = $3 AND id <> $2 AND is_default`,
+        [source, formId, module]);
 };
 
-// POST /print_form
+// POST /print_form { module, ... } — module = โมดูลของหน้าจอสร้างฟอร์ม (เปลี่ยนภายหลังไม่ได้)
 const createForm = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureSchema(req.dbPool);
-        const v = validateForm(req.body);
+        const module = getModule(req.body.module);
+        const v = validateForm(req.body, module);
         const b = req.body;
         const user = req.headers.username || null;
         await client.query('BEGIN');
         const r = await client.query(`
             INSERT INTO im_print_form (form_code, form_name_th, form_name_en, data_source, print_mode, paper_size,
                    paper_width_mm, paper_height_mm, offset_x_mm, offset_y_mm, layout_json, is_default, is_active, remark,
-                   created_by, updated_by)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15) RETURNING id`,
+                   created_by, updated_by, module)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16) RETURNING id`,
             [v.code, v.name, String(b.form_name_en || '').trim() || null, b.data_source, v.mode, b.paper_size || 'CUSTOM',
              v.w, v.h, numOr(b.offset_x_mm, 0), numOr(b.offset_y_mm, 0), JSON.stringify(v.layout),
-             !!b.is_default, b.is_active !== false, b.remark || null, user]);
+             !!b.is_default, b.is_active !== false, b.remark || null, user, module]);
         const id = r.rows[0].id;
         await saveCopies(client, id, v.copies);
-        if (b.is_default) await clearOtherDefaults(client, id, b.data_source);
-        await saveDocDefaults(client, id, b.data_source, b.default_doc_ids);
+        if (b.is_default) await clearOtherDefaults(client, id, b.data_source, module);
+        await saveDocDefaults(client, id, b.data_source, b.default_doc_ids, module);
         await client.query('COMMIT');
         res.status(201).json(await loadForm(req.dbPool, id));
     } catch (error) {
@@ -392,7 +414,11 @@ const updateForm = async (req, res) => {
     try {
         await ensureSchema(req.dbPool);
         const id = Number(req.params.id);
-        const v = validateForm(req.body);
+        // โมดูลคงตามที่สร้าง — แหล่งข้อมูลใหม่ต้องใช้ในโมดูลเดิมได้
+        const cur = (await client.query(`SELECT module FROM im_print_form WHERE id = $1`, [id])).rows[0];
+        if (!cur) throw httpErr(404, 'ไม่พบแบบฟอร์ม');
+        const module = cur.module;
+        const v = validateForm(req.body, module);
         const b = req.body;
         await client.query('BEGIN');
         const r = await client.query(`
@@ -405,9 +431,9 @@ const updateForm = async (req, res) => {
              !!b.is_default, b.is_active !== false, b.remark || null, req.headers.username || null]);
         if (!r.rowCount) throw httpErr(404, 'ไม่พบแบบฟอร์ม');
         await saveCopies(client, id, v.copies);
-        if (b.is_default) await clearOtherDefaults(client, id, b.data_source);
+        if (b.is_default) await clearOtherDefaults(client, id, b.data_source, module);
         // เปลี่ยนแหล่งข้อมูล: ประเภทเอกสารเดิมไม่ตรงแหล่งใหม่ → ไม่ส่ง default_doc_ids มาก็ล้างทิ้ง
-        await saveDocDefaults(client, id, b.data_source, Array.isArray(b.default_doc_ids) ? b.default_doc_ids : []);
+        await saveDocDefaults(client, id, b.data_source, Array.isArray(b.default_doc_ids) ? b.default_doc_ids : [], module);
         await client.query('COMMIT');
         res.status(200).json(await loadForm(req.dbPool, id));
     } catch (error) {
@@ -428,9 +454,9 @@ const duplicateForm = async (req, res) => {
         const r = await client.query(`
             INSERT INTO im_print_form (form_code, form_name_th, form_name_en, data_source, print_mode, paper_size,
                    paper_width_mm, paper_height_mm, offset_x_mm, offset_y_mm, layout_json, is_default, is_active, remark,
-                   created_by, updated_by)
+                   created_by, updated_by, module)
             SELECT $2, COALESCE(NULLIF($3, ''), form_name_th), form_name_en, data_source, print_mode, paper_size,
-                   paper_width_mm, paper_height_mm, offset_x_mm, offset_y_mm, layout_json, FALSE, is_active, remark, $4, $4
+                   paper_width_mm, paper_height_mm, offset_x_mm, offset_y_mm, layout_json, FALSE, is_active, remark, $4, $4, module
               FROM im_print_form WHERE id = $1 RETURNING id`,
             [id, code, String(req.body.form_name_th || '').trim(), req.headers.username || null]);
         if (!r.rowCount) throw httpErr(404, 'ไม่พบแบบฟอร์ม');
