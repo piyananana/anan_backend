@@ -1504,6 +1504,11 @@ const { WHT_CERT } = require('./printSourcesWht')({
   f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, ...IM_SOURCES };
+// ใบสำคัญ GL ทุกประเภท (ฟอร์มเดียว ชื่อหัวฟอร์มตามประเภทเอกสาร) — utils/printSourcesGl.js (2026-12-13)
+const { GL_VOUCHER } = require('./printSourcesGl')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, bahtText, englishAmountText, loadBranches, companyTaxFields,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };

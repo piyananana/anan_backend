@@ -34,7 +34,7 @@ const numOr = (v, d) => (v === undefined || v === null || v === '' || isNaN(Numb
 
 // โมดูลเจ้าของฟอร์ม — แต่ละโมดูลมีหน้าจอสร้างฟอร์มของตัวเอง (user 2026-12-10)
 // แหล่งข้อมูลใช้ได้ในโมดูลที่มีประเภทเอกสารอยู่ในแหล่งนั้น (docTypes[].module)
-const FORM_MODULES = ['IM', 'AR', 'AP', 'CM', 'PO', 'SO', 'MO'];
+const FORM_MODULES = ['IM', 'AR', 'AP', 'CM', 'PO', 'SO', 'MO', 'GL']; // GL = ใบสำคัญ GL (2026-12-13)
 const srcModules = (src) => [...new Set(src.docTypes.map(t => t.module))];
 const getModule = (v) => {
     const m = String(v || '').trim().toUpperCase();
