@@ -1499,6 +1499,11 @@ const AR_RECEIPT = {
   },
 };
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, ...IM_SOURCES };
+// หนังสือรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ) — utils/printSourcesWht.js (2026-12-13)
+const { WHT_CERT } = require('./printSourcesWht')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };

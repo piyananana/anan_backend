@@ -10,6 +10,9 @@ const apVendorGroupController    = require('../controllers/ap/apVendorGroupContr
 const apVendorController         = require('../controllers/ap/apVendorController');
 const apVendorReportController   = require('../controllers/ap/apVendorReportController');
 const apWhtReportController      = require('../controllers/ap/apWhtReportController');
+const apWhtCertificateController = require('../controllers/ap/apWhtCertificateController');
+const apWhtCertRunningController = require('../controllers/ap/apWhtCertRunningController');
+const apWhtFilingController      = require('../controllers/ap/apWhtFilingController');
 const apGlAccountSetupController = require('../controllers/ap/apGlAccountSetupController');
 const apTransactionController    = require('../controllers/ap/apTransactionController');
 const apPaymentRunController     = require('../controllers/ap/apPaymentRunController');
@@ -79,6 +82,21 @@ router.get('/ap_report/pending_drafts', require('../utils/apReportFilter').getPe
 
 // ── WHT Report ────────────────────────────────────────────────────────────
 router.get('/ap_wht_report', apWhtReportController.fetchWhtReport);
+// หนังสือรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ) + เลขที่อัตโนมัติ (2026-12-13)
+router.get('/ap_wht_certificate', apWhtCertificateController.listCertificates);
+router.post('/ap_wht_certificate/issue', apWhtCertificateController.issueCertificates);
+router.post('/ap_wht_certificate/:id/cancel', apWhtCertificateController.cancelCertificate);
+// เลขที่อัตโนมัติหนังสือรับรอง (รูปแบบเดียวกับเลขที่ใบอนุมัติจ่าย)
+router.get('/ap_wht_cert_running/summary', apWhtCertRunningController.getSummary);
+router.get('/ap_wht_cert_running', apWhtCertRunningController.fetchConfig);
+router.post('/ap_wht_cert_running', apWhtCertRunningController.saveConfig);
+// ยื่นแบบ ภ.ง.ด.3/53 ต่อกรมสรรพากร (แฟ้ม Format กลาง + ใบเสร็จ)
+router.get('/ap_wht_filing', apWhtFilingController.listFilings);
+router.post('/ap_wht_filing', apWhtFilingController.createFiling);
+router.get('/ap_wht_filing/:id/file', apWhtFilingController.downloadFile);
+router.post('/ap_wht_filing/:id/receipt', apWhtFilingController.saveReceipt);
+router.post('/ap_wht_filing/:id/cancel', apWhtFilingController.cancelFiling);
+router.get('/ap_wht_filing/:id', apWhtFilingController.getFiling);
 
 // ── Vendor master ──────────────────────────────────────────────────────────
 router.get('/ap_vendor/balances', apVendorToolsController.fetchBalances);

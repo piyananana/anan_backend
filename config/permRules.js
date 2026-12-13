@@ -67,6 +67,9 @@ const ACTION_RULES = [
   [/^\/print_form_source\/:key\/data$/, 'view'],
   [/^\/cm_check_print\/log$/, 'view'], // บันทึกประวัติการพิมพ์เช็ค — การพิมพ์ตรวจที่หน้าจอ
   [/^\/attachment$/, 'edit'],          // แนบไฟล์ในเอกสาร = แก้เอกสาร
+  [/^\/ap_wht_certificate\/:id\/cancel$/, 'delete'], // ยกเลิกหนังสือรับรอง 50 ทวิ = สิทธิ์ลบ
+  [/^\/ap_wht_filing\/:id\/receipt$/, 'edit'],       // บันทึกใบเสร็จของกรมสรรพากร = สิทธิ์แก้ไข
+  [/^\/ap_wht_filing\/:id\/cancel$/, 'delete'],       // ยกเลิกแบบยื่น = สิทธิ์ลบ
 ];
 const actionOf = (method, routePath) => {
   for (const [re, a] of ACTION_RULES) if (re.test(routePath)) return a;

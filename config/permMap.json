@@ -576,6 +576,24 @@
   "ApResetScreen",
   "ApVendorRunningScreen"
  ],
+ "POST /api/ap/ap_wht_cert_running": [
+  "ApWhtCertRunningScreen"
+ ],
+ "POST /api/ap/ap_wht_certificate/:id/cancel": [
+  "ApWhtCertificateScreen"
+ ],
+ "POST /api/ap/ap_wht_certificate/issue": [
+  "ApWhtCertificateScreen"
+ ],
+ "POST /api/ap/ap_wht_filing": [
+  "ApWhtFilingScreen"
+ ],
+ "POST /api/ap/ap_wht_filing/:id/cancel": [
+  "ApWhtFilingScreen"
+ ],
+ "POST /api/ap/ap_wht_filing/:id/receipt": [
+  "ApWhtFilingScreen"
+ ],
  "POST /api/ar/ar_allowance_run": [
   "ArAllowanceRunScreen"
  ],
@@ -1033,6 +1051,7 @@
  ],
  "POST /api/im/print_form_source/:key/data": [
   "ApPrintFormDesignerScreen",
+  "ApWhtCertificateScreen",
   "ArPrintBillingNoteScreen",
   "ArPrintFormDesignerScreen",
   "ArPrintReceiptScreen",

@@ -137,6 +137,10 @@ const startServer = async (databaseName) => {
                 const dropped = await dropLegacyTables(await saDatabaseService.getPool(dbName));
                 if (dropped.length) console.log(`  dropped legacy tables in ${dbName}: ${dropped.join(', ')}`);
             } catch (e) { console.error(`legacyCleanup ${dbName}:`, e.message); }
+            // หนังสือรับรองหัก ณ ที่จ่าย (50 ทวิ) + เลขที่อัตโนมัติ — sql/ap_wht_certificate.sql
+            try {
+                await require('./controllers/ap/apWhtCertificateController').ensureWhtCertSchema(await saDatabaseService.getPool(dbName));
+            } catch (e) { console.error(`ensureWhtCertSchema ${dbName}:`, e.message); }
             // index ของคอลัมน์ที่โยงรายการลูกกับเอกสารแม่ (utils/ensureIndexes.js) — สร้างเฉพาะที่ยังไม่มี
             try {
                 const created = await ensureChildIndexes(await saDatabaseService.getPool(dbName));
