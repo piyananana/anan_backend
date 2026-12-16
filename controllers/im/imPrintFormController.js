@@ -150,6 +150,28 @@ const defaultFormFor = async (db, srcKey, docId, module) => {
     return r.rows[0]?.id || null;
 };
 
+// หนังสือยืนยันการหักกลบลบหนี้ (module NET = ar_ap_netting) — ปุ่มพิมพ์ที่หน้าหักกลบ เมนู AR หรือ AP ก็ได้,
+// สิทธิ์ประเภทเอกสารรับชำระ/จ่ายชำระที่ตั้งไว้ในการตั้งค่าหักกลบ อย่างใดอย่างหนึ่ง
+const forNettingDoc = async (db, userId, id) => {
+    const src = SOURCES.NETTING_CONFIRM;
+    const n = (await db.query(`SELECT id, doc_no, status FROM ar_ap_netting WHERE id = $1`, [id]).catch(() => ({ rows: [] }))).rows[0];
+    if (!n) throw httpErr(404, 'ไม่พบเอกสาร');
+    const key = `NET:${id}`;
+    const base = { source: src.key, source_name_th: src.name_th, source_name_en: src.name_en, menu: src.menu, key, doc_no: n.doc_no, status: n.status };
+    if (!(await hasMenu(db, userId, 'ArApNettingScreen')) && !(await hasMenu(db, userId, 'ApArNettingScreen'))) {
+        return { ...base, allowed: false, reason: 'NO_MENU' };
+    }
+    const allowed = (await permittedDocTypes(db, src, userId)).map(d => d.id);
+    const row = allowed.length ? (await src.listDocs(db, { docIds: allowed, keys: [key] }))[0] : null;
+    if (!row && ['Draft', 'Submitted', 'Approved', 'Posted'].includes(n.status)) return { ...base, allowed: false, reason: 'NO_DOC_TYPE' };
+    const forms = (await db.query(`SELECT ${FORM_COLS} FROM im_print_form f WHERE f.data_source = $1 AND f.is_active ORDER BY f.form_code`, [src.key])).rows;
+    return {
+        ...base, allowed: true, printable: !!row, is_draft: false,
+        print_count: (await printCounts(db, [key])).get(key)?.cnt || 0,
+        forms, default_form_id: await defaultFormFor(db, src.key, null, 'AR'),
+    };
+};
+
 // GET /print_form_source/for_doc?module=IM&record_id=1 — กล่องพิมพ์ด่วนจากหน้าเอกสาร
 // → { source, menu, allowed, reason?, key, doc_no, status, is_draft, printable, print_count, forms, default_form_id }
 const fetchForDoc = async (req, res) => {
@@ -159,6 +181,7 @@ const fetchForDoc = async (req, res) => {
         await ensureSchema(req.dbPool);
         const module = String(req.query.module || 'IM').toUpperCase();
         const id = Number(req.query.record_id) || 0;
+        if (module === 'NET') return res.status(200).json(await forNettingDoc(req.dbPool, userId, id));
         const table = module === 'AR' ? 'ar_transaction' : 'im_transaction';
         const sysModule = module === 'AR' ? '11' : '31';
         const doc = (await req.dbPool.query(`
@@ -166,7 +189,8 @@ const fetchForDoc = async (req, res) => {
              WHERE t.id = $1`, [id])).rows[0];
         if (!doc) throw httpErr(404, 'ไม่พบเอกสาร');
         // แหล่งข้อมูลแรกที่รองรับประเภทเอกสาร (IM '14' = ใบรับสินค้า; ใบสำคัญจ่ายพิมพ์จากเมนูของตัวเอง)
-        const src = Object.values(SOURCES).find(x => x.key !== 'PAYMENT_VOUCHER'
+        // หนังสือหักกลบใช้ประเภทเอกสาร 80 เป็นสิทธิ์เท่านั้น ไม่ใช่แหล่งของใบเสร็จ/ใบจ่าย
+        const src = Object.values(SOURCES).find(x => x.key !== 'PAYMENT_VOUCHER' && x.key !== 'NETTING_CONFIRM'
             && x.docTypes.some(t => t.module === module && t.sys_module === sysModule && t.sys_doc_types.includes(doc.sys_doc_type)));
         if (!src) return res.status(200).json({ source: null, allowed: false, reason: 'NO_SOURCE' });
         const key = `${module}:${id}`;

@@ -1509,6 +1509,11 @@ const { GL_VOUCHER } = require('./printSourcesGl')({
   f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, bahtText, englishAmountText, loadBranches, companyTaxFields,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, ...IM_SOURCES };
+// หนังสือยืนยันการหักกลบลบหนี้ AR/AP — utils/printSourcesNetting.js (2026-12-16)
+const { NETTING_CONFIRM } = require('./printSourcesNetting')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES };
 
 module.exports = { SOURCES, loadCompany };

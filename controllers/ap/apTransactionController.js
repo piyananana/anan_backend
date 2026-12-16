@@ -3,6 +3,7 @@ const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { ensureVtSchema } = require('../../utils/vtSchema');
 const { branchCodeSql } = require('../../utils/taxBranch');
 const { today: todayYmd } = require('../../utils/dateUtil');
+const { nettingLockOf, nettingLockMessage } = require('../../utils/arApNetting');
 const { resolveApAccountId, postedApAccountId, postedApAccountSql } = require('../../utils/apAccount');
 const { ensureDepositRefColumns, saveDepositRef } = require('../../utils/depositRef');
 const { headerDims, lineDims, ensureDetailDimColumns, detailDimParams, assertRequiredDims, assertRequiredBranch } = require('../../utils/glDims');
@@ -2052,6 +2053,8 @@ const voidTransaction = async (req, res) => {
     const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!voidReason) return res.status(400).json({ message: 'กรุณาระบุเหตุผลการยกเลิก' });
+    const netNo = await nettingLockOf(req.dbPool, 'AP', id);
+    if (netNo) return res.status(400).json({ message: nettingLockMessage(netNo), code: 'NETTING', ref: netNo });
 
     const client = await req.dbPool.connect();
     try {
@@ -2085,6 +2088,8 @@ const reverseTransaction = async (req, res) => {
     const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!reason) return res.status(400).json({ message: 'กรุณาระบุเหตุผลการถอยเอกสาร' });
+    const netNo = await nettingLockOf(req.dbPool, 'AP', id);
+    if (netNo) return res.status(400).json({ message: nettingLockMessage(netNo), code: 'NETTING', ref: netNo });
 
     const client = await req.dbPool.connect();
     try {

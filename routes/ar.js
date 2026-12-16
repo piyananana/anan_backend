@@ -27,6 +27,29 @@ const arPreCloseCheckController  = require('../controllers/ar/arPreCloseCheckCon
 const arFxRevaluationController  = require('../controllers/ar/arFxRevaluationController');
 const arAllowanceRunController   = require('../controllers/ar/arAllowanceRunController');
 const arCustomerToolsController  = require('../controllers/ar/arCustomerToolsController');
+const arApNettingController      = require('../controllers/ar/arApNettingController');
+
+// หักกลบลบหนี้ AR/AP (เมนูทั้งใน AR และ AP ใช้หน้าจอเดียวกัน — 2026-12-16)
+router.get('/ar_ap_netting/setup',            arApNettingController.getSetup);
+router.put('/ar_ap_netting/setup',            rejectHeaderAccounts, arApNettingController.saveSetup);
+router.get('/ar_ap_netting/pairs',            arApNettingController.listPairs);
+router.get('/ar_ap_netting/balance_report',   arApNettingController.balanceReport);
+router.get('/ar_ap_netting/link_suggestions', arApNettingController.linkSuggestions);
+router.post('/ar_ap_netting/link',            arApNettingController.linkPairs);
+router.get('/ar_ap_netting/open_items',       arApNettingController.openItems);
+router.get('/ar_ap_netting/my_pending',       arApNettingController.fetchMyPending);
+router.post('/ar_ap_netting/preview',         arApNettingController.previewBody);
+router.get('/ar_ap_netting/docs',             arApNettingController.listNettings);
+router.post('/ar_ap_netting/docs',            arApNettingController.createNetting);
+router.get('/ar_ap_netting/docs/:id',         arApNettingController.getNetting);
+router.delete('/ar_ap_netting/docs/:id',      arApNettingController.deleteNetting);
+router.post('/ar_ap_netting/docs/:id/preview',arApNettingController.previewNetting);
+router.put('/ar_ap_netting/docs/:id/submit',  arApNettingController.submitNetting);
+router.put('/ar_ap_netting/docs/:id/approve', arApNettingController.approveNetting);
+router.put('/ar_ap_netting/docs/:id/reject',  arApNettingController.rejectNetting);
+router.put('/ar_ap_netting/docs/:id/reverse', arApNettingController.reverseNetting);
+router.put('/ar_ap_netting/docs/:id/post',    arApNettingController.postNetting);
+router.put('/ar_ap_netting/docs/:id/void',    arApNettingController.voidNetting);
 
 // Router สำหรับตั้งค่ารหัสลูกหนี้อัตโนมัติ
 router.get('/ar_customer_running/summary', arCustomerRunningController.getSummary);
@@ -68,6 +91,7 @@ router.post('/ar_customer_balance/import/confirm', arCustomerBalanceImportContro
 // Router สำหรับจัดการข้อมูลลูกหนี้การค้า
 router.get('/ar_customer/balances', arCustomerToolsController.fetchBalances);
 router.get('/ar_customer/:id/summary', arCustomerToolsController.fetchSummary);
+router.get('/ar_customer_vendor_suggestions', arCustomerController.fetchVendorSuggestions);
 router.get('/ar_customer', arCustomerController.fetchRows);
 router.get('/ar_customer/:id', arCustomerController.fetchRow);
 router.post('/ar_customer', arCustomerController.addRow);

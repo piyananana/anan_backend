@@ -26,6 +26,10 @@
  "DELETE /api/ar/ar_allowance_run/:id": [
   "ArAllowanceRunScreen"
  ],
+ "DELETE /api/ar/ar_ap_netting/docs/:id": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
  "DELETE /api/ar/ar_collector/:id": [
   "ArCollectorScreen"
  ],
@@ -211,6 +215,7 @@
   "ApPrintFormDesignerScreen",
   "ArPrintFormDesignerScreen",
   "CmPrintFormDesignerScreen",
+  "GlPrintFormDesignerScreen",
   "ImPrintFormDesignerScreen",
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",
@@ -605,6 +610,22 @@
  ],
  "POST /api/ar/ar_allowance_run/preview": [
   "ArAllowanceRunScreen"
+ ],
+ "POST /api/ar/ar_ap_netting/docs": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "POST /api/ar/ar_ap_netting/docs/:id/preview": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "POST /api/ar/ar_ap_netting/link": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "POST /api/ar/ar_ap_netting/preview": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
  ],
  "POST /api/ar/ar_bulk_billing": [
   "ArBulkBillingScreen"
@@ -1035,6 +1056,7 @@
   "ApPrintFormDesignerScreen",
   "ArPrintFormDesignerScreen",
   "CmPrintFormDesignerScreen",
+  "GlPrintFormDesignerScreen",
   "ImPrintFormDesignerScreen",
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",
@@ -1044,18 +1066,23 @@
   "ApPrintFormDesignerScreen",
   "ArPrintFormDesignerScreen",
   "CmPrintFormDesignerScreen",
+  "GlPrintFormDesignerScreen",
   "ImPrintFormDesignerScreen",
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",
   "SoPrintFormDesignerScreen"
  ],
  "POST /api/im/print_form_source/:key/data": [
+  "ApArNettingScreen",
   "ApPrintFormDesignerScreen",
   "ApWhtCertificateScreen",
+  "ArApNettingScreen",
   "ArPrintBillingNoteScreen",
   "ArPrintFormDesignerScreen",
   "ArPrintReceiptScreen",
   "CmPrintFormDesignerScreen",
+  "GlPrintFormDesignerScreen",
+  "GlPrintVoucherScreen",
   "ImPrintFormDesignerScreen",
   "ImPrintGoodsReceiptScreen",
   "ImPrintPaymentVoucherScreen",
@@ -1408,6 +1435,34 @@
   "SoPendingDeliveryReportScreen",
   "SoTransactionScreen",
   "VatReportScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/approve": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/post": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/reject": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/reverse": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/submit": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/docs/:id/void": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
+ ],
+ "PUT /api/ar/ar_ap_netting/setup": [
+  "ApArNettingScreen",
+  "ArApNettingScreen"
  ],
  "PUT /api/ar/ar_collector/:id": [
   "ArCollectorScreen"
@@ -1948,6 +2003,7 @@
   "ApPrintFormDesignerScreen",
   "ArPrintFormDesignerScreen",
   "CmPrintFormDesignerScreen",
+  "GlPrintFormDesignerScreen",
   "ImPrintFormDesignerScreen",
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",

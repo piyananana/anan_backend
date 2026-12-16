@@ -1,5 +1,6 @@
 // controllers/ar/arTransactionController.js
 const { today: todayYmd } = require('../../utils/dateUtil');
+const { nettingLockOf, nettingLockMessage } = require('../../utils/arApNetting');
 const { syncPartyBankItems, voidBankItems, deleteBankItems, bankItemsClearedSql, ensureBankItemColumns } = require('../../utils/cmBankItems');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -1753,6 +1754,8 @@ const voidTransaction = async (req, res) => {
     const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!voidReason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการยกเลิก' });
+    const netNo = await nettingLockOf(req.dbPool, 'AR', id);
+    if (netNo) return res.status(400).json({ error: nettingLockMessage(netNo), code: 'NETTING', ref: netNo });
 
     const client = await req.dbPool.connect();
     try {
@@ -1784,6 +1787,8 @@ const reverseTransaction = async (req, res) => {
     const userId = req.headers['userid'] || null;
     const userName = req.headers['username'] || null;
     if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลการถอยเอกสาร' });
+    const netNo = await nettingLockOf(req.dbPool, 'AR', id);
+    if (netNo) return res.status(400).json({ error: nettingLockMessage(netNo), code: 'NETTING', ref: netNo });
 
     const client = await req.dbPool.connect();
     try {

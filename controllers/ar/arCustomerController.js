@@ -8,6 +8,13 @@ const { generateNextCodeForGroup } = require('./arCustomerGroupController');
 const { ensureImPriceListTable } = require('../im/imPriceListController');
 const { normalizeTaxBranch } = require('../../utils/taxBranch');
 const { ensureSalespersonTable, normalizeSalespersons, replaceSalespersons, loadSalespersons } = require('../../utils/docSalesperson');
+const { ensureCustomerVendorLink, suggestVendors } = require('../../utils/partyLink');
+
+// ผู้ขายที่ผูกกับลูกค้า (หักกลบลบหนี้) — แก้เฉพาะเมื่อ body ส่ง vendor_id มา (import ลูกค้าไม่ส่ง → คงค่าเดิม)
+const saveVendorLink = async (client, customerId, body) => {
+  if (!Object.prototype.hasOwnProperty.call(body, 'vendor_id')) return;
+  await client.query(`UPDATE ar_customer SET vendor_id = $1 WHERE id = $2`, [body.vendor_id || null, customerId]);
+};
 
 // พนักงานขายหลายคนต่อลูกค้า + สัดส่วน % / จำนวนเงิน (กรอกที่นี่ที่เดียว — เอกสารขายเก็บแค่รายชื่อ) — ar_customer.salesperson_id = คนหลัก (sync ให้หน้าจอ/รายงานเดิม)
 const ensureCustomerSalesperson = (db) =>
@@ -30,6 +37,7 @@ const fetchRowById = async (pool, id) => {
   await pool.query(`ALTER TABLE ar_customer DROP COLUMN IF EXISTS price_group_id`).catch(() => {});
   await ensureTaxBranchColumn(pool);
   await ensureCustomerSalesperson(pool);
+  await ensureCustomerVendorLink(pool);
   const [mainResult, addresses, contacts, banks, billingConds, paymentConds, salespersons] =
     await Promise.all([
       pool.query(`
@@ -54,7 +62,10 @@ const fetchRowById = async (pool, id) => {
           gacg.account_code AS group_ar_account_code,
           gacg.account_name_thai AS group_ar_account_name_thai,
           ipl.price_list_code,
-          ipl.price_list_name
+          ipl.price_list_name,
+          lv.vendor_code    AS linked_vendor_code,
+          lv.vendor_name_th AS linked_vendor_name_th,
+          lv.vendor_name_en AS linked_vendor_name_en
         FROM ar_customer c
         LEFT JOIN cd_business_type    cbt ON c.business_type_id       = cbt.id
         LEFT JOIN ar_customer_group   acg ON c.customer_group_id      = acg.id
@@ -65,6 +76,7 @@ const fetchRowById = async (pool, id) => {
         LEFT JOIN gl_account          ga  ON c.ar_account_id           = ga.id
         LEFT JOIN gl_account           gacg ON gacg.id = acg.gl_account_id
         LEFT JOIN im_price_list       ipl ON c.price_list_id          = ipl.id
+        LEFT JOIN ap_vendor           lv  ON c.vendor_id               = lv.id
         WHERE c.id = $1`, [id]),
       pool.query(`SELECT * FROM ar_customer_address      WHERE customer_id=$1 ORDER BY id`, [id]),
       pool.query(`SELECT * FROM ar_customer_contact      WHERE customer_id=$1 ORDER BY id`, [id]),
@@ -103,6 +115,7 @@ const fetchRows = async (req, res) => {
     await req.dbPool.query(`ALTER TABLE ar_customer ADD COLUMN IF NOT EXISTS price_list_id INTEGER REFERENCES im_price_list(id)`).catch(() => {});
     await req.dbPool.query(`ALTER TABLE ar_customer DROP COLUMN IF EXISTS price_group_id`).catch(() => {});
     await ensureTaxBranchColumn(req.dbPool);
+    await ensureCustomerVendorLink(req.dbPool);
     let query = `
       SELECT
         c.id, c.customer_code, c.old_customer_code, c.customer_name_th, c.customer_name_en,
@@ -124,7 +137,9 @@ const fetchRows = async (req, res) => {
                                    ga.account_name_thai   AS ar_account_name_thai,
         acg.gl_account_id AS group_ar_account_id,
         gacg.account_code AS group_ar_account_code,
-        gacg.account_name_thai AS group_ar_account_name_thai
+        gacg.account_name_thai AS group_ar_account_name_thai,
+        c.vendor_id, lv.vendor_code AS linked_vendor_code,
+        lv.vendor_name_th AS linked_vendor_name_th, lv.vendor_name_en AS linked_vendor_name_en
       FROM ar_customer c
       LEFT JOIN cd_business_type   cbt ON c.business_type_id      = cbt.id
       LEFT JOIN ar_customer_group  acg ON c.customer_group_id     = acg.id
@@ -135,6 +150,7 @@ const fetchRows = async (req, res) => {
       LEFT JOIN ar_collector        cc ON c.collection_collector_id = cc.id
       LEFT JOIN gl_account          ga ON c.ar_account_id          = ga.id
       LEFT JOIN gl_account          gacg ON gacg.id = acg.gl_account_id
+      LEFT JOIN ap_vendor           lv ON c.vendor_id = lv.id
       WHERE 1=1`;
     const params = [];
     if (search) {
@@ -260,6 +276,7 @@ const addRow = async (req, res) => {
   const primarySpId = sps.rows.find(r => r.is_primary)?.salesperson_id ?? null;
   await ensureTaxBranchColumn(req.dbPool);
   await ensureCustomerSalesperson(req.dbPool);
+  await ensureCustomerVendorLink(req.dbPool);
   const client = await req.dbPool.connect();
   try {
     await client.query('BEGIN');
@@ -316,6 +333,7 @@ const addRow = async (req, res) => {
     const cid = result.rows[0].id;
     await insertRelated(client, cid, addresses, contacts, bank_accounts, billing_conditions, payment_conditions);
     await replaceSalespersons(client, 'ar_customer_salesperson', 'customer_id', cid, sps.rows);
+    await saveVendorLink(client, cid, req.body);
     await client.query('COMMIT');
     const full = await fetchRowById(req.dbPool, cid);
     res.status(201).json(full);
@@ -352,6 +370,7 @@ const updateRow = async (req, res) => {
   const primarySpId = sps.rows.find(r => r.is_primary)?.salesperson_id ?? null;
   await ensureTaxBranchColumn(req.dbPool);
   await ensureCustomerSalesperson(req.dbPool);
+  await ensureCustomerVendorLink(req.dbPool);
   const client = await req.dbPool.connect();
   try {
     await client.query('BEGIN');
@@ -427,6 +446,7 @@ const updateRow = async (req, res) => {
     await client.query(`DELETE FROM ar_customer_payment_condition WHERE customer_id=$1`, [id]);
     await insertRelated(client, id, addresses, contacts, bank_accounts, billing_conditions, payment_conditions);
     await replaceSalespersons(client, 'ar_customer_salesperson', 'customer_id', id, sps.rows);
+    await saveVendorLink(client, id, req.body);
     await client.query('COMMIT');
     const full = await fetchRowById(req.dbPool, id);
     res.status(200).json(full);
@@ -462,4 +482,14 @@ const deleteRow = async (req, res) => {
   }
 };
 
-module.exports = { fetchRows, fetchRow, addRow, updateRow, deleteRow, insertRelated, fetchRowById };
+// GET /ar_customer_vendor_suggestions?tax_id=&name_th= — ผู้ขายที่น่าจะเป็นรายเดียวกับลูกค้า (เลขผู้เสียภาษี/ชื่อตรงกัน)
+const fetchVendorSuggestions = async (req, res) => {
+  try {
+    res.status(200).json(await suggestVendors(req.dbPool, { taxId: req.query.tax_id, nameTh: req.query.name_th }));
+  } catch (error) {
+    console.error('Error fetching vendor suggestions:', error);
+    res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+module.exports = { fetchRows, fetchRow, addRow, updateRow, deleteRow, insertRelated, fetchRowById, fetchVendorSuggestions };
