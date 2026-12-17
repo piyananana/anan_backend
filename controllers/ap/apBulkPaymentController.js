@@ -301,8 +301,8 @@ const nextBatchNo = async (client, paymentDate) => {
     await client.query(`LOCK TABLE ap_bulk_payment IN SHARE ROW EXCLUSIVE MODE`);
     const prefix = `BP${String(paymentDate).slice(0, 7).replace('-', '')}-`;
     const last = (await client.query(`
-        SELECT MAX(CAST(SUBSTRING(batch_no FROM $2) AS INTEGER)) AS n
-          FROM ap_bulk_payment WHERE batch_no LIKE $1 AND SUBSTRING(batch_no FROM $2) ~ '^[0-9]+$'`,
+        SELECT MAX(CAST(SUBSTRING(batch_no FROM $2::int) AS INTEGER)) AS n
+          FROM ap_bulk_payment WHERE batch_no LIKE $1 AND SUBSTRING(batch_no FROM $2::int) ~ '^[0-9]+$'`,
         [`${prefix}%`, prefix.length + 1])).rows[0].n || 0;
     return `${prefix}${String(last + 1).padStart(4, '0')}`;
 };

@@ -400,8 +400,8 @@ const nextDocNo = async (client, date) => {
     await client.query(`LOCK TABLE ar_ap_netting IN SHARE ROW EXCLUSIVE MODE`);
     const prefix = `NT${String(date).slice(0, 7).replace('-', '')}-`;
     const last = (await client.query(`
-        SELECT MAX(CAST(SUBSTRING(doc_no FROM $2) AS INTEGER)) AS n FROM ar_ap_netting
-         WHERE doc_no LIKE $1 AND SUBSTRING(doc_no FROM $2) ~ '^[0-9]+$'`, [`${prefix}%`, prefix.length + 1])).rows[0].n || 0;
+        SELECT MAX(CAST(SUBSTRING(doc_no FROM $2::int) AS INTEGER)) AS n FROM ar_ap_netting
+         WHERE doc_no LIKE $1 AND SUBSTRING(doc_no FROM $2::int) ~ '^[0-9]+$'`, [`${prefix}%`, prefix.length + 1])).rows[0].n || 0;
     return `${prefix}${String(last + 1).padStart(4, '0')}`;
 };
 
