@@ -182,4 +182,4 @@ const fetchReceipts = async (req, res) => {
     }
 };
 
-module.exports = { fetchSalesperson, fetchReceipts };
+module.exports = { fetchSalesperson, fetchReceipts, INV_SHARE, custWhere };
