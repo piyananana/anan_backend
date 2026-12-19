@@ -15,6 +15,7 @@ const soSalesActivityController = require('../controllers/so/soSalesActivityCont
 const soSalesReturnController = require('../controllers/so/soSalesReturnController');
 const soSalesCollectionController = require('../controllers/so/soSalesCollectionController');
 const soSalesTargetController = require('../controllers/so/soSalesTargetController');
+const returnReason = require('../utils/returnReason');
 
 // so_transaction (ใบสั่งขาย — Draft->Approved->[PartiallyDelivered/FullyDelivered คำนวณอัตโนมัติจาก DLN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี DLN อ้างอิงแล้ว) deliverable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -82,6 +83,11 @@ router.get('/sales_collection/invoices', soSalesCollectionController.fetchCollec
 router.get('/sales_target', soSalesTargetController.fetchTargets);
 router.put('/sales_target', soSalesTargetController.saveTargets);
 router.get('/sales_target_report', soSalesTargetController.fetchTargetReport);
+// เหตุผลการคืนสินค้า/ลดหนี้ (ระยะ 3) — ใช้ในใบรับคืน/ลดหนี้ IM '35'/'40' และ AR '50'/'55'
+router.get('/return_reason', returnReason.fetchReasons);
+router.post('/return_reason', returnReason.addReason);
+router.put('/return_reason/:id', returnReason.updateReason);
+router.delete('/return_reason/:id', returnReason.deleteReason);
 
 // ขออนุมัติเกินวงเงินเครดิต (utils/creditCheck.js) — ตรวจตอนส่งอนุมัติใบสั่งขาย
 router.put('/so_transaction/:id/credit_request', soCredit.request);

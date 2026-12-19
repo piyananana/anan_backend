@@ -2577,6 +2577,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
     }
     if (linkedArTransactionId) {
         await copyImSalespersonsToAr(client, headerId, linkedArTransactionId);
+        await copyImReturnReasonToAr(client, headerId, linkedArTransactionId);
     }
     // ต้องทำ *หลัง* UPDATE สถานะ GRN เป็น Posted ข้างบนเสมอ (ดูเหตุผลเดียวกับ branch '12' ข้างบน)
     for (const poId of touchedPoIds) {
@@ -2597,6 +2598,7 @@ const postDetailLines = async (client, headerId, header, docNo) => {
 // ผู้ซื้อ (bill_to_*) ทับข้อมูลลูกค้าเงินสดในใบแจ้งหนี้ ใบเสร็จ และรายงานภาษีขาย; เงินที่รับมา/เงินทอน เก็บไว้พิมพ์
 const CASH_SALE_TYPE = '33';
 const CP = require('./imCashPurchase'); // ซื้อเงินสด ('14')
+const { saveImReturnReason, copyImReturnReasonToAr } = require('../../utils/returnReason');
 const BILL_TO_COLS = `ADD COLUMN IF NOT EXISTS bill_to_name VARCHAR(200), ADD COLUMN IF NOT EXISTS bill_to_address TEXT,
         ADD COLUMN IF NOT EXISTS bill_to_tax_id VARCHAR(20), ADD COLUMN IF NOT EXISTS bill_to_branch VARCHAR(10)`;
 const ensureCashSaleSchema = async (db) => {
@@ -3355,6 +3357,7 @@ const insertAndPostAdjustment = async (client, {
     await saveImCashSale(client, newHeaderId, cashSale);
     await saveImCreditTerm(client, newHeaderId, cashSale?.header);
     await saveImLineFooter(client, newHeaderId, cashSale?.header);
+    await saveImReturnReason(client, newHeaderId, cashSale?.header); // ก่อน Post — ใบลดหนี้ AR คัดลอกเหตุผลไป
 
     if ((action || 'Post') === 'Post') {
         const headerForPost = {
@@ -3795,6 +3798,7 @@ const updateTransaction = async (req, res) => {
         await saveImCashSale(client, id, { header, payments: req.body.payments, whts: req.body.whts });
         await saveImCreditTerm(client, id, header);
         await saveImLineFooter(client, id, header);
+        await saveImReturnReason(client, id, header); // เหตุผลการคืน ('35'/'40') — utils/returnReason.js
         await client.query(`DELETE FROM im_transaction_detail WHERE header_id=$1`, [id]);
         await ensureImLineGlColumns(client);
         // unit_cost (LC) คำนวณจาก unit_cost_fc * exchange_rate ของเอกสารนี้ — มิเรอร์ insertAndPostAdjustment ทุกประการ

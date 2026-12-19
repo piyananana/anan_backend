@@ -406,6 +406,9 @@
   "SoSalesTargetScreen",
   "SoSalesYoyScreen"
  ],
+ "DELETE /api/so/return_reason/:id": [
+  "SoReturnReasonScreen"
+ ],
  "DELETE /api/so/so_transaction/:id": [
   "QuoteSoStatusReportScreen",
   "SoBulkCloseScreen",
@@ -1457,6 +1460,27 @@
   "QuoteTransactionScreen",
   "SoBulkCloseScreen",
   "SoPendingDeliveryReportScreen",
+  "SoSalesAbcScreen",
+  "SoSalesActivityScreen",
+  "SoSalesAnalysisScreen",
+  "SoSalesCollectionScreen",
+  "SoSalesDailyScreen",
+  "SoSalesDiscountScreen",
+  "SoSalesGpScreen",
+  "SoSalesMonthlyScreen",
+  "SoSalesPriceScreen",
+  "SoSalesReturnScreen",
+  "SoSalesRfmScreen",
+  "SoSalesSalespersonScreen",
+  "SoSalesTargetReportScreen",
+  "SoSalesTargetScreen",
+  "SoSalesYoyScreen"
+ ],
+ "POST /api/so/return_reason": [
+  "QuoteSoStatusReportScreen",
+  "SoBulkCloseScreen",
+  "SoPendingDeliveryReportScreen",
+  "SoReturnReasonScreen",
   "SoSalesAbcScreen",
   "SoSalesActivityScreen",
   "SoSalesAnalysisScreen",
@@ -3030,6 +3054,9 @@
   "SoSalesTargetReportScreen",
   "SoSalesTargetScreen",
   "SoSalesYoyScreen"
+ ],
+ "PUT /api/so/return_reason/:id": [
+  "SoReturnReasonScreen"
  ],
  "PUT /api/so/sales_target": [
   "SoSalesTargetScreen"

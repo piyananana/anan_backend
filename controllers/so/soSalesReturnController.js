@@ -10,11 +10,14 @@
 // GET /so/sales_returns?date_from&date_to&row_dim — ตัวกรองชุดเดียวกับรายงานตารางไขว้ (buildBase) + มิติ lot (ล็อตของบรรทัด IM)
 //   ต่อแถว: sale_net / sale_qty / sale_docs · ret_net / ret_qty / ret_cost / ret_docs · cn_net / cn_docs · dn_net / dn_docs · net
 //   ยอดคืน/ลดหนี้ติดลบตามวิว (หน้าจอแสดงเป็นบวก) · แถวรวม GROUPING SETS ((rk), ()) — g_row = 1
+// มิติ reason / reason_cat (ระยะ 3): เหตุผลการคืนที่หัวเอกสาร IM '35'/'40' หรือ AR '50'/'55' (utils/returnReason.js)
+//   บรรทัดขาย/เพิ่มหนี้ = กลุ่ม '-' · คืน/ลดหนี้ไม่มีเหตุผล = NULL · ตัวกรอง reason_ids
 // GET /so/sales_returns/lines — บรรทัดคืน/ลดหนี้/เพิ่มหนี้ (kinds=ret,cn,dn) + drill_dim/drill_key + เอกสารขายที่อ้างถึง
 //   (IM ref_im_transaction_id หรือ AR ref_doc_no) และจำนวนวันจากวันขายถึงวันคืน · สูงสุด 2,000 บรรทัด
 'use strict';
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase, DIMS } = require('./soSalesAnalysisController');
+const { ensureReturnReasonSchema } = require('../../utils/returnReason');
 
 const KIND_SQL = `CASE WHEN v.source = 'IM' AND v.sys_doc_type = '35' THEN 'ret'
             WHEN (v.source = 'IM' AND v.sys_doc_type = '40') OR (v.source = 'AR' AND v.sys_doc_type IN ('50', '55')) THEN 'cn'
@@ -22,11 +25,23 @@ const KIND_SQL = `CASE WHEN v.source = 'IM' AND v.sys_doc_type = '35' THEN 'ret'
             ELSE 'sale' END`;
 const LOT_JOIN = `LEFT JOIN im_transaction_detail ld ON ld.id = v.im_detail_id`;
 const LOT_DIM = { key: `NULLIF(ld.lot_no, '')`, code: `NULLIF(ld.lot_no, '')`, name: `NULL::text`, en: `NULL::text` };
-const ROW_DIMS = ['customer', 'customer_group', 'business_type', 'territory', 'salesperson', 'item', 'category', 'branch', 'warehouse', 'doc_type', 'month', 'lot'];
-const dimOf = (d) => (d === 'lot' ? LOT_DIM : DIMS[d]);
+// เหตุผลการคืน (ระยะ 3): หัวเอกสาร IM '35'/'40' ก่อน แล้ว AR '50'/'55' (ใบลดหนี้ AR ที่ IM สร้างคัดลอกเหตุผลจาก IM) — utils/returnReason.js
+const REASON_JOIN = `LEFT JOIN im_transaction rit ON rit.id = v.im_transaction_id
+        LEFT JOIN ar_transaction rat ON rat.id = v.ar_transaction_id
+        LEFT JOIN so_return_reason rr ON rr.id = COALESCE(rit.return_reason_id, rat.return_reason_id)`;
+// บรรทัดที่ไม่ใช่คืน/ลดหนี้ (ขาย/เพิ่มหนี้) ไม่มีเหตุผล → กลุ่ม '-' · คืน/ลดหนี้ที่ไม่ได้เลือกเหตุผล → NULL (ไม่ระบุ)
+const RET_ONLY = (expr) => `CASE WHEN ${KIND_SQL} IN ('ret', 'cn') THEN ${expr} ELSE '-' END`;
+const REASON_DIM = { key: RET_ONLY('rr.id::text'), code: `rr.reason_code`, name: `rr.reason_name_thai`, en: `rr.reason_name_eng` };
+const REASON_CAT_DIM = { key: RET_ONLY('rr.category'), code: `rr.category`, name: `NULL::text`, en: `NULL::text` };
+const ROW_DIMS = ['customer', 'customer_group', 'business_type', 'territory', 'salesperson', 'item', 'category', 'branch', 'warehouse', 'doc_type', 'month', 'lot', 'reason', 'reason_cat'];
+const LOCAL_DIMS = { lot: LOT_DIM, reason: REASON_DIM, reason_cat: REASON_CAT_DIM };
+const dimOf = (d) => LOCAL_DIMS[d] || DIMS[d];
 const baseFor = (q, d) => {
-    const b = buildBase(q, d && d !== 'lot' ? [d] : []);
-    b.from += `\n        ${LOT_JOIN}`;
+    const b = buildBase(q, d && !LOCAL_DIMS[d] ? [d] : []);
+    b.from += `\n        ${LOT_JOIN}\n        ${REASON_JOIN}`;
+    // กรองเหตุผล reason_ids — เหลือเฉพาะคืน/ลดหนี้ที่มีเหตุผลนั้น (ยอดขายหายไปด้วย % เทียบยอดขายจึงไม่มีความหมาย)
+    const ids = String(q.reason_ids || '').split(',').map(x => parseInt(x, 10)).filter(x => x > 0);
+    if (ids.length) { b.params.push(ids); b.where.push(`rr.id = ANY($${b.params.length}::int[])`); }
     return b;
 };
 
@@ -36,6 +51,7 @@ const fetchReturns = async (req, res) => {
     const rowDim = ROW_DIMS.includes(q.row_dim) ? q.row_dim : 'customer';
     try {
         await ensureSalesLineView(req.dbPool);
+        await ensureReturnReasonSchema(req.dbPool);
         const { from, where, params, useSp } = baseFor(q, rowDim);
         const d = dimOf(rowDim);
         const f = useSp ? ' * share_factor' : '';
@@ -77,6 +93,7 @@ const fetchReturnLines = async (req, res) => {
     const kinds = String(q.kinds || 'ret,cn,dn').split(',').filter(k => ['ret', 'cn', 'dn', 'sale'].includes(k));
     try {
         await ensureSalesLineView(req.dbPool);
+        await ensureReturnReasonSchema(req.dbPool);
         const { from, where, params, useSp } = baseFor(q, dim);
         if (dim) {
             const key = dimOf(dim).key;
@@ -92,6 +109,7 @@ const fetchReturnLines = async (req, res) => {
                    c.customer_code, c.customer_name_th, c.customer_name_en,
                    COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
                    NULLIF(ld.lot_no, '') AS lot_no,
+                   rr.reason_code, rr.reason_name_thai, rr.reason_name_eng,
                    ROUND(v.qty_base${f}, 4) AS qty, ROUND(v.net_lc${f}, 2) AS net, ROUND(v.cost_lc${f}, 2) AS cost,
                    COALESCE(rim.doc_no, NULLIF(at.ref_doc_no, '')) AS ref_doc_no,
                    to_char(COALESCE(rim.doc_date, rar.doc_date), 'YYYY-MM-DD') AS ref_doc_date,

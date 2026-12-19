@@ -10,6 +10,7 @@ const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons } = requir
 const { AR_CHECK_TYPES, ensureCreditSchema, arDocAmount, assertCreditForPost, loadCreditApprovals } = require('../../utils/creditCheck');
 const { resolveArAccountId, postedArAccountId, postedArAccountSql } = require('../../utils/arAccount');
 const { ensureDepositRefColumns, saveDepositRef } = require('../../utils/depositRef');
+const { saveArReturnReason } = require('../../utils/returnReason');
 const { headerDims, lineDims, ensureDetailDimColumns, detailDimParams, assertRequiredDims, assertRequiredBranch } = require('../../utils/glDims');
 const { computeSalesDiscounts, calcLineAmounts, ensureArDiscountColumns } = require('../../utils/vatCalc');
 
@@ -1310,6 +1311,7 @@ const insertArTransaction = async (client, { header, details, applies, payments,
     await saveArBillDiscount(client, newHeaderId, header);
     // ใบมัดจำอ้างอิงใบสั่งขาย (utils/depositRef.js)
     await saveDepositRef(client, 'ar', newHeaderId, header);
+    await saveArReturnReason(client, newHeaderId, header); // เหตุผลการคืน/ลดหนี้ ('50'/'55') — utils/returnReason.js
 
     // Insert details — revenue_account_id = บัญชีที่ใช้ลงบัญชีของบรรทัด (เลือกได้ ค่าเริ่มต้นจากประเภทเอกสาร) + มิติของบรรทัด
     await ensureDetailDimColumns(client, 'ar_transaction_detail');
@@ -1522,6 +1524,7 @@ const updateTransaction = async (req, res) => {
 
         await saveDocSalespersons(client, 'ar_transaction_salesperson', 'header_id', id, req.body.salespersons);
         await saveDepositRef(client, 'ar', id, header);
+        await saveArReturnReason(client, id, header);
         await saveArBillDiscount(client, id, header);
 
         // Replace details

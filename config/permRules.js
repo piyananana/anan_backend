@@ -19,6 +19,10 @@ const EXEMPT = new Set([
 // หน้าจอเพิ่มเติมที่สคริปต์หาไม่เจอ (เรียกผ่านตัวแปร/ฟังก์ชันช่วยที่ประกอบ path ตอนรัน)
 // ค่า = รายชื่อ target_path หรือ { sameAs: key } = ใช้หน้าจอเดียวกับ key นั้น
 const EXTRA = {
+  // เหตุผลการคืนสินค้า — เรียกจากฟังก์ชันระดับไฟล์ใน so_return_reason_screen.dart (ตัวสร้างตารางไม่เห็น)
+  'POST /api/so/return_reason': ['SoReturnReasonScreen'],
+  'PUT /api/so/return_reason/:id': ['SoReturnReasonScreen'],
+  'DELETE /api/so/return_reason/:id': ['SoReturnReasonScreen'],
   // ล้างข้อมูลหลัก (sa_master_reset_view ประกอบ path จากพารามิเตอร์)
   'DELETE /api/ap/ap_reset_master': ['ApResetScreen'],
   'DELETE /api/ar/ar_reset_master': ['ArResetScreen'],
