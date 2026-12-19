@@ -58,6 +58,7 @@ router.get('/so_pending_delivery_report', soPendingDeliveryReportController.fetc
 // sales_analysis (วิเคราะห์การขายแบบตารางไขว้ บน v_sales_line — อ่านอย่างเดียว) lines ต้องมาก่อน (ไม่มี /:id แต่เรียงไว้ชัด)
 router.get('/sales_analysis/lines', soSalesAnalysisController.fetchLines);
 router.get('/sales_analysis', soSalesAnalysisController.fetchReport);
+router.get('/sales_daily', soSalesAnalysisController.fetchDaily);
 
 // ขออนุมัติเกินวงเงินเครดิต (utils/creditCheck.js) — ตรวจตอนส่งอนุมัติใบสั่งขาย
 router.put('/so_transaction/:id/credit_request', soCredit.request);

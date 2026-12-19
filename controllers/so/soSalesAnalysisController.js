@@ -174,4 +174,52 @@ const fetchLines = async (req, res) => {
     }
 };
 
-module.exports = { fetchReport, fetchLines, DIMS };
+// GET /so/sales_daily — รายวันขายและประวัติการขาย (user 2026-12-19 รายงานที่ 4): บรรทัดขายทุกบรรทัดของช่วงวันที่
+// พร้อมหน่วย/ราคาต่อหน่วยตามเอกสาร ส่วนลดบรรทัด/ท้ายบิล ภาษี ต้นทุน ของแถม และพนักงานขาย — หน้าจอจัดกลุ่มรายวัน/ตามเอกสาร/
+// ตามสินค้า/ตามลูกค้าเองโดยไม่ต้องเรียกใหม่ · สูงสุด DAILY_LIMIT บรรทัด (truncated = true ถ้าเกิน)
+const DAILY_LIMIT = 20000;
+const fetchDaily = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    try {
+        await ensureSalesLineView(req.dbPool);
+        const { from, where, params, useSp } = buildBase(q, []);
+        const f = useSp ? ' * v.share_factor' : '';
+        // พนักงานขายของเอกสาร: แบ่งตามสัดส่วนแล้ว = คนของแถวนั้น · ไม่งั้นทุกคนในเอกสาร (IM ก่อน AR) หรือคนประจำลูกค้า
+        const spCol = useSp
+            ? `(SELECT s.salesperson_code FROM cd_salesperson s WHERE s.id = v.salesperson_id)`
+            : `COALESCE((SELECT string_agg(s.salesperson_code, ', ' ORDER BY x.is_primary DESC, s.salesperson_code)
+                           FROM (SELECT p.salesperson_id, p.is_primary FROM im_transaction_salesperson p WHERE p.header_id = v.im_transaction_id
+                                 UNION ALL
+                                 SELECT p.salesperson_id, p.is_primary FROM ar_transaction_salesperson p
+                                  WHERE p.header_id = v.ar_transaction_id
+                                    AND NOT EXISTS (SELECT 1 FROM im_transaction_salesperson z WHERE z.header_id = v.im_transaction_id)) x
+                           JOIN cd_salesperson s ON s.id = x.salesperson_id),
+                        (SELECT s.salesperson_code FROM cd_salesperson s WHERE s.id = c.salesperson_id))`;
+        params.push(DAILY_LIMIT + 1);
+        const r = await req.dbPool.query(`
+            SELECT v.source, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ar_doc_no, v.sys_doc_type,
+                   v.source || ':' || COALESCE(v.im_transaction_id, v.ar_transaction_id) AS doc_key,
+                   md.doc_code, md.doc_name_thai AS doc_name, md.doc_name_eng AS doc_name_en,
+                   v.customer_id, c.customer_code, c.customer_name_th, c.customer_name_en,
+                   COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
+                   v.is_free, v.unit_code,
+                   ROUND(v.qty_doc${f}, 6) AS qty, ROUND(v.qty_base${f}, 6) AS qty_base,
+                   ROUND(v.gross_lc${f}, 2) AS gross, ROUND(v.line_discount_lc${f}, 2) AS line_discount,
+                   ROUND(v.bill_discount_lc${f}, 2) AS bill_discount, ROUND(v.discount_lc${f}, 2) AS discount,
+                   ROUND(v.net_lc${f}, 2) AS net, ROUND(v.vat_lc${f}, 2) AS vat, ROUND(v.cost_lc${f}, 2) AS cost,
+                   ${spCol} AS salesperson
+              FROM ${from}
+              LEFT JOIN sa_module_document md ON md.id = v.doc_id
+             WHERE ${where.join('\n               AND ')}
+             ORDER BY v.doc_date, v.doc_no, v.source, COALESCE(v.im_detail_id, v.ar_detail_id)
+             LIMIT $${params.length}`, params);
+        const truncated = r.rows.length > DAILY_LIMIT;
+        res.json({ by_salesperson: useSp, truncated, limit: DAILY_LIMIT, rows: truncated ? r.rows.slice(0, DAILY_LIMIT) : r.rows });
+    } catch (err) {
+        console.error('sales_daily:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+module.exports = { fetchReport, fetchLines, fetchDaily, DIMS };
