@@ -53,6 +53,9 @@ const JOINS = {
     md: `LEFT JOIN sa_module_document md ON md.id = v.doc_id`,
 };
 const SOURCES = ['IM', 'AR', 'IM_SHIP'];
+// บรรทัดขายต่ำกว่าทุน (รายงานกำไรขั้นต้น 2026-12-19): บรรทัดขาย (ไม่ใช่คืน/ลดหนี้) ที่ไม่ใช่ของแถม มีต้นทุนจาก IM และยอดสุทธิ < ต้นทุน
+// — ของแถมตั้งใจให้ฟรีจึงไม่นับ (ดูต้นทุนของแถมแยก free_cost) · loss_only=1 กรองเฉพาะบรรทัดเหล่านี้
+const LOSS_SQL = `(v.sign > 0 AND NOT v.is_free AND v.source = 'IM' AND v.net_lc < v.cost_lc)`;
 
 // FROM + WHERE ร่วมของทั้งสอง endpoint — คืน { from, where, params, sp }
 const buildBase = (q, dims) => {
@@ -86,6 +89,7 @@ const buildBase = (q, dims) => {
     const src = strs(q.sources).filter(s => SOURCES.includes(s));
     if (src.length) add(`v.source = ANY(?::text[])`, src);
     if (q.include_free === '0') where.push(`NOT v.is_free`);
+    if (q.loss_only === '1') where.push(LOSS_SQL);
     const itemConds = imItemFilters(q, params, 'it');
     // กรองสินค้าแล้ว บรรทัดที่ไม่มีรหัสสินค้า (งานบริการใน AR) ไม่เข้าเงื่อนไขใด ๆ จึงตกไปเอง
     where.push(...itemConds);
@@ -110,7 +114,9 @@ const measures = (useSp) => {
         ROUND(SUM(v.net_lc${f}) FILTER (WHERE v.sign < 0), 2) AS return_net,
         ROUND(SUM(v.cost_lc${f}) FILTER (WHERE v.is_free), 2) AS free_cost,
         COUNT(DISTINCT v.source || ':' || COALESCE(v.im_transaction_id, v.ar_transaction_id)) FILTER (WHERE v.sign > 0) AS docs,
-        COUNT(DISTINCT v.customer_id) AS customers`;
+        COUNT(DISTINCT v.customer_id) AS customers,
+        COUNT(*) FILTER (WHERE ${LOSS_SQL}) AS loss_lines,
+        ROUND(SUM((v.net_lc - v.cost_lc)${f}) FILTER (WHERE ${LOSS_SQL}), 2) AS loss_amt`;
 };
 
 const badRequest = (res, msg) => res.status(400).json({ message: msg });
