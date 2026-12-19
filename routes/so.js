@@ -14,6 +14,7 @@ const soSalesRfmController = require('../controllers/so/soSalesRfmController');
 const soSalesActivityController = require('../controllers/so/soSalesActivityController');
 const soSalesReturnController = require('../controllers/so/soSalesReturnController');
 const soSalesCollectionController = require('../controllers/so/soSalesCollectionController');
+const soSalesTargetController = require('../controllers/so/soSalesTargetController');
 
 // so_transaction (ใบสั่งขาย — Draft->Approved->[PartiallyDelivered/FullyDelivered คำนวณอัตโนมัติจาก DLN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี DLN อ้างอิงแล้ว) deliverable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -77,6 +78,10 @@ router.get('/sales_returns', soSalesReturnController.fetchReturns);
 router.get('/sales_returns/lines', soSalesReturnController.fetchReturnLines);
 router.get('/sales_collection', soSalesCollectionController.fetchCollection);
 router.get('/sales_collection/invoices', soSalesCollectionController.fetchCollectionInvoices);
+// เป้าการขาย (ระยะ 3) — ตั้งเป้ารายเดือนตามมิติ + รายงานยอดขายเทียบเป้า
+router.get('/sales_target', soSalesTargetController.fetchTargets);
+router.put('/sales_target', soSalesTargetController.saveTargets);
+router.get('/sales_target_report', soSalesTargetController.fetchTargetReport);
 
 // ขออนุมัติเกินวงเงินเครดิต (utils/creditCheck.js) — ตรวจตอนส่งอนุมัติใบสั่งขาย
 router.put('/so_transaction/:id/credit_request', soCredit.request);
