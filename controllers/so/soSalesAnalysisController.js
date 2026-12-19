@@ -228,4 +228,4 @@ const fetchDaily = async (req, res) => {
     }
 };
 
-module.exports = { fetchReport, fetchLines, fetchDaily, DIMS };
+module.exports = { fetchReport, fetchLines, fetchDaily, buildBase, DIMS };
