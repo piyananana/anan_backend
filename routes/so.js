@@ -8,6 +8,7 @@ const soPendingDeliveryReportController = require('../controllers/so/soPendingDe
 const soBulkCloseController = require('../controllers/so/soBulkCloseController');
 const soSalesAnalysisController = require('../controllers/so/soSalesAnalysisController');
 const soSalespersonController = require('../controllers/so/soSalespersonController');
+const soSalesPriceController = require('../controllers/so/soSalesPriceController');
 
 // so_transaction (ใบสั่งขาย — Draft->Approved->[PartiallyDelivered/FullyDelivered คำนวณอัตโนมัติจาก DLN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี DLN อ้างอิงแล้ว) deliverable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -63,6 +64,7 @@ router.get('/sales_daily', soSalesAnalysisController.fetchDaily);
 // ผลงานพนักงานขายและค่าคอมมิชชั่น (อ่านอย่างเดียว) — receipts ก่อน
 router.get('/sales_salesperson/receipts', soSalespersonController.fetchReceipts);
 router.get('/sales_salesperson', soSalespersonController.fetchSalesperson);
+router.get('/sales_price_check', soSalesPriceController.fetchPriceCheck);
 
 // ขออนุมัติเกินวงเงินเครดิต (utils/creditCheck.js) — ตรวจตอนส่งอนุมัติใบสั่งขาย
 router.put('/so_transaction/:id/credit_request', soCredit.request);
