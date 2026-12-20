@@ -114,6 +114,8 @@ router.post('/backup/restore-from-upload', saAuthController.requireAdmin, fileUp
 
 // For saCompanyController
 router.get('/sa_company/summary', saMasterToolsController.fetchCompanySummary);
+router.get('/sa_company/serial_log', saCompanyController.fetchSerialLog);
+router.post('/sa_company/serial/verify', saCompanyController.verifyCompanySerial);
 router.get('/sa_company', saCompanyController.getCompanyInfo);
 router.post('/sa_company', imageUpload.single('logo'), saCompanyController.createCompanyInfo);
 router.put('/sa_company/:id', imageUpload.single('logo'), saCompanyController.updateCompanyInfo);

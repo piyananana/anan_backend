@@ -1136,6 +1136,9 @@
  "POST /api/sa/sa_company": [
   "CompanyProfileScreen"
  ],
+ "POST /api/sa/sa_company/serial/verify": [
+  "CompanyProfileScreen"
+ ],
  "POST /api/sa/sa_doc_number_branch/reset_many": [
   "DocNumberResetScreen"
  ],
