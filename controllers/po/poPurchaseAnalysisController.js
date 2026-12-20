@@ -2,7 +2,7 @@
 // user 2026-12-20 (ข้อเสนอรายงานวิเคราะห์การจัดซื้อ ระยะ 1 รายงานที่ 1) — อ่านอย่างเดียว มิเรอร์ soSalesAnalysisController
 //
 // GET /po/purchase_analysis
-//   date_from, date_to (จำเป็น) · row_dim · col_dim (none/month/quarter/year/doc_type/branch)
+//   date_from, date_to (จำเป็น) · row_dim · col_dim (none/month/quarter/year/doc_type/branch/vendor)
 //   ตัวกรอง: ผู้ขายมาตรฐาน AP (vendor_code_from/to, vendor_group_id CSV, vendor_types, branch_ids, currency_codes)
 //            สินค้า (item_code_from/to, item_ids, category_ids, brand_ids, item_types) · warehouse_ids · business_type_ids
 //            · sources (IM,AP,IM_RECV — ค่าตั้งต้นทุกแหล่ง) · line_kind (item = มีรหัสสินค้า / expense = ไม่มี)
@@ -40,6 +40,8 @@ const COL_DIMS = {
     year: `to_char(v.doc_date, 'YYYY')`,
     doc_type: `md.doc_code`,
     branch: `br.branch_code`,
+    // ผู้ขายเป็นคอลัมน์ (ABC สินค้า: หาสินค้าแหล่งเดียว — แถว = สินค้า × คอลัมน์ = ผู้ขาย) ไม่ได้แสดงในหน้าตารางไขว้
+    vendor: `vd.vendor_code`,
 };
 const JOINS = {
     vg: `LEFT JOIN ap_vendor_group vg ON vg.id = vd.vendor_group_id`,
