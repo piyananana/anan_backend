@@ -8,8 +8,10 @@
 //   + มูลค่าเสนอ/มูลค่าที่ออกใบสั่งขาย (สกุลเงินหลัก) สำหรับอัตราปิดการขาย + รอบเวลาใบเสนอราคา → ใบสั่งขายแรก
 //   + ผู้จัดทำ/ผู้อนุมัติ/พนักงานขายเป็นชื่อ
 //   include_so=1: บรรทัดใบสั่งขายที่ไม่มีใบเสนอราคาอ้างอิง (ตามช่วงวันที่) แสดงต่อท้าย
+//   + เหตุผลที่ไม่ได้งาน (so_lost_reason ของใบที่ปิดโดยยังสั่งไม่ครบ) · lost_reason_ids กรองเฉพาะใบที่มีเหตุผลนั้น
+//     (user 2026-12-20 รายงานวิเคราะห์การขาย ระยะ 3)
 // query: as_of, quote_date_from/to, quote_statuses (CSV), progress (CSV), salesperson_id, customer_code_from/to,
-//        customer_group_id, branch_ids, item_code_from/to, category_ids, warehouse_ids, include_so
+//        customer_group_id, branch_ids, item_code_from/to, category_ids, warehouse_ids, include_so, lost_reason_ids (CSV)
 'use strict';
 const { ensureSalespersonTable } = require('../../utils/docSalesperson');
 
@@ -17,6 +19,7 @@ const { today, ymd } = require('../../utils/dateUtil');
 const { ensureDocApprovalSchema } = require('../../utils/docApproval');
 const { arReportFilters } = require('../../utils/arReportFilter');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
+const { ensureLostReasonSchema } = require('../../utils/lostReason');
 
 const USER_NAME = (u) => `COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ${u}.first_name, ${u}.last_name)), ''), ${u}.user_name)`;
 const DELIVERED_BASE = (sod) => `COALESCE((
@@ -49,6 +52,7 @@ const fetchReport = async (req, res) => {
         await require('./soQuoteTransactionController').ensureQuoteTransactionTable(client);
         await ensureSalespersonTable(client, 'quote_transaction_salesperson', 'quote_transaction', 'header_id');
         await ensureSalespersonTable(client, 'so_transaction_salesperson', 'so_transaction', 'header_id');
+        await ensureLostReasonSchema(client);
         const params = [asOf];
         const where = [`qt.doc_date <= $1::date`, `qt.status NOT IN ('Deleted')`];
         if (q.quote_date_from) { params.push(q.quote_date_from); where.push(`qt.doc_date >= $${params.length}::date`); }
@@ -60,6 +64,8 @@ const fetchReport = async (req, res) => {
         const wh = ints(q.warehouse_ids);
         if (wh.length) { params.push(wh); where.push(`qt.warehouse_id = ANY($${params.length}::int[])`); }
         where.push(...imItemFilters(q, params, 'ii'));
+        const lr = ints(q.lost_reason_ids);
+        if (lr.length) { params.push(lr); where.push(`qt.lost_reason_id = ANY($${params.length}::int[])`); }
 
         const qRes = await client.query(`
             SELECT qt.id AS quote_id, qt.doc_no AS quote_doc_no, qt.doc_date AS quote_doc_date, qt.status, qt.valid_until_date,
@@ -72,6 +78,8 @@ const fetchReport = async (req, res) => {
                      WHERE a.doc_kind = 'QUOTE' AND a.record_id = qt.id AND a.status = 'Approved') AS approver_names,
                    (SELECT MAX(a.approved_at)::date FROM doc_approval a
                      WHERE a.doc_kind = 'QUOTE' AND a.record_id = qt.id AND a.status = 'Approved') AS approved_date,
+                   qt.lost_reason_id, lr.reason_code AS lost_reason_code, lr.reason_name_thai AS lost_reason_name_th,
+                   lr.reason_name_eng AS lost_reason_name_en, lr.category AS lost_reason_category,
                    qd.id AS quote_detail_id, qd.line_no, qd.item_id, qd.item_code, qd.item_name, ii.item_name_en,
                    u.uom_code, qd.qty_quoted, COALESCE(qd.conversion_factor, 1) AS q_factor,
                    COALESCE(qd.total_value_lc, 0) AS quote_value_lc,
@@ -82,6 +90,7 @@ const fetchReport = async (req, res) => {
               LEFT JOIN im_item ii ON ii.id = qd.item_id
               LEFT JOIN im_uom u ON u.id = COALESCE(qd.uom_id, ii.base_uom_id)
               LEFT JOIN sa_user pu ON pu.id = qt.prepared_by
+              LEFT JOIN so_lost_reason lr ON lr.id = qt.lost_reason_id
               LEFT JOIN LATERAL (
                   SELECT COALESCE(SUM(sod.qty_ordered * sod.conversion_factor), 0) AS ordered_base,
                          COALESCE(SUM(${DELIVERED_BASE('sod')}), 0) AS delivered_base,
@@ -120,12 +129,14 @@ const fetchReport = async (req, res) => {
                 uom_code: r.uom_code, qty_quoted: quoted, qty_ordered: ordered, qty_delivered: delivered,
                 quote_value_lc: Number(r.quote_value_lc) || 0, ordered_value_lc: Number(r.ordered_value_lc) || 0,
                 so_docs: r.so_docs, first_so_date: firstSo, progress: p,
+                lost_reason_id: r.lost_reason_id, lost_reason_code: r.lost_reason_code, lost_reason_name_th: r.lost_reason_name_th,
+                lost_reason_name_en: r.lost_reason_name_en, lost_reason_category: r.lost_reason_category,
                 cycle_days: firstSo && start ? Math.max(dayNo(firstSo) - dayNo(start), 0) : null,
             });
         }
 
         // บรรทัดใบสั่งขายที่ไม่มีใบเสนอราคาอ้างอิง
-        if (q.include_so === '1' || q.include_so === 'true') {
+        if ((q.include_so === '1' || q.include_so === 'true') && !lr.length) { // กรองเหตุผลไม่ได้งาน = ใบเสนอราคาเท่านั้น
             const pp = [asOf];
             const pw = [`so.doc_date <= $1::date`, `so.status NOT IN ('Void', 'Deleted')`, `sod.ref_quote_detail_id IS NULL`];
             const from = q.so_date_from || q.quote_date_from, to = q.so_date_to || q.quote_date_to;

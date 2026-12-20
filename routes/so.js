@@ -16,6 +16,7 @@ const soSalesReturnController = require('../controllers/so/soSalesReturnControll
 const soSalesCollectionController = require('../controllers/so/soSalesCollectionController');
 const soSalesTargetController = require('../controllers/so/soSalesTargetController');
 const returnReason = require('../utils/returnReason');
+const lostReason = require('../utils/lostReason');
 
 // so_transaction (ใบสั่งขาย — Draft->Approved->[PartiallyDelivered/FullyDelivered คำนวณอัตโนมัติจาก DLN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี DLN อ้างอิงแล้ว) deliverable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -88,6 +89,11 @@ router.get('/return_reason', returnReason.fetchReasons);
 router.post('/return_reason', returnReason.addReason);
 router.put('/return_reason/:id', returnReason.updateReason);
 router.delete('/return_reason/:id', returnReason.deleteReason);
+// เหตุผลที่ไม่ได้งาน (ใบเสนอราคาที่ปิดโดยยังสั่งไม่ครบ) — utils/lostReason.js
+router.get('/lost_reason', lostReason.fetchReasons);
+router.post('/lost_reason', lostReason.addReason);
+router.put('/lost_reason/:id', lostReason.updateReason);
+router.delete('/lost_reason/:id', lostReason.deleteReason);
 
 // ขออนุมัติเกินวงเงินเครดิต (utils/creditCheck.js) — ตรวจตอนส่งอนุมัติใบสั่งขาย
 router.put('/so_transaction/:id/credit_request', soCredit.request);

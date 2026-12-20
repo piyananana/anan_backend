@@ -23,6 +23,10 @@ const EXTRA = {
   'POST /api/so/return_reason': ['SoReturnReasonScreen'],
   'PUT /api/so/return_reason/:id': ['SoReturnReasonScreen'],
   'DELETE /api/so/return_reason/:id': ['SoReturnReasonScreen'],
+  // เหตุผลที่ไม่ได้งาน — หน้าจอเดียวกัน (SoLostReasonScreen) url มาจาก SoReasonKind.lost
+  'POST /api/so/lost_reason': ['SoLostReasonScreen'],
+  'PUT /api/so/lost_reason/:id': ['SoLostReasonScreen'],
+  'DELETE /api/so/lost_reason/:id': ['SoLostReasonScreen'],
   // ล้างข้อมูลหลัก (sa_master_reset_view ประกอบ path จากพารามิเตอร์)
   'DELETE /api/ap/ap_reset_master': ['ApResetScreen'],
   'DELETE /api/ar/ar_reset_master': ['ArResetScreen'],
@@ -58,6 +62,16 @@ const EXTRA = {
   ...Object.fromEntries(['credit_request', 'credit_approve', 'credit_reject', 'credit_withdraw',
     'payment_request', 'payment_approve', 'payment_reject', 'payment_withdraw']
     .map(a => [`PUT /api/im/im_transaction/:id/${a}`, { sameAs: 'PUT /api/im/im_transaction/:id/post' }])),
+  // ขออนุมัติเกินวงเงินของใบแจ้งหนี้ AR / ใบสั่งขาย SO (sa_credit_approval_service ประกอบ path '$base/$path/$id/$action')
+  // เดิมได้สิทธิ์จาก url ตัวแปรล้วนที่ผูกทุกเส้น 3 segment — ปิดแล้ว 2026-12-20 จึงผูกตรงกับหน้าจอเอกสาร
+  ...Object.fromEntries(['credit_request', 'credit_approve', 'credit_reject', 'credit_withdraw'].flatMap(a => [
+    [`PUT /api/ar/ar_transaction/:id/${a}`, ['ArTransactionScreen']],
+    [`PUT /api/so/so_transaction/:id/${a}`, ['SoTransactionScreen']],
+  ])),
+  'DELETE /api/cm/cm_reset_master': ['CmResetScreen'],
+  // ดึงบัญชี GL มาแสดง (POST แต่อ่านอย่างเดียว) — หน้าจอ MO เปิดเอกสาร IM แบบดูอย่างเดียว (showImDocViewForMo) ก็เรียก
+  'POST /api/im/im_transaction/gl_accounts': ['ImTransactionScreen', 'MoExplodeSubAssemblyScreen', 'MoIssueScreen',
+    'MoMaterialAvailabilityScreen', 'MoOperationTimeLogScreen', 'MoReceiptScreen'],
 };
 
 // สิทธิ์ที่ต้องมีต่อคำขอ: view / create / edit / delete / approve

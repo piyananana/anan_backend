@@ -13,8 +13,7 @@
  ],
  "DELETE /api/ap/ap_transaction/:id": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "DELETE /api/ap/ap_vendor/:id": [
   "ApVendorReportScreen",
@@ -50,8 +49,7 @@
  ],
  "DELETE /api/ar/ar_transaction/:id": [
   "ArTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "DELETE /api/cd/cd_bank/:id": [
   "BankScreen",
@@ -119,13 +117,10 @@
   "CmPostDatedCheckScreen"
  ],
  "DELETE /api/cm/cm_reset_master": [
-  "CmBankFxRevaluationScreen",
-  "CmBankOpeningBalanceScreen",
-  "CmPostDatedCheckScreen"
+  "CmResetScreen"
  ],
  "DELETE /api/cm/cm_transaction/:id": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "DELETE /api/gl/gl_account": [
   "GlResetScreen"
@@ -196,10 +191,7 @@
   "ImDlnBillingReportScreen",
   "ImGrBillingReportScreen",
   "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
   "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
   "MoReceiptScreen"
  ],
  "DELETE /api/im/im_uom/:id": [
@@ -225,115 +217,26 @@
   "MoBomScreen"
  ],
  "DELETE /api/mo/mo_header/:id": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
   "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "DELETE /api/mo/mo_work_center/:id": [
   "MoWorkCenterScreen"
  ],
  "DELETE /api/po/po_transaction/:id": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
   "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "DELETE /api/po/pr_transaction/:id": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "DELETE /api/sa/access_review/sod_rule/:id": [
   "SaAccessReviewReportScreen"
  ],
  "DELETE /api/sa/attachment/:id": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
   "PoTransactionScreen",
-  "PrPoStatusReportScreen",
   "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
   "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "DELETE /api/sa/backup/files/:filename": [
@@ -385,49 +288,18 @@
  "DELETE /api/sa/user_audit_log/reset": [
   "SaAuditLogResetScreen"
  ],
+ "DELETE /api/so/lost_reason/:id": [
+  "SoLostReasonScreen"
+ ],
  "DELETE /api/so/quote_transaction/:id": [
-  "QuoteSoStatusReportScreen",
   "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "SoBulkCloseScreen"
  ],
  "DELETE /api/so/return_reason/:id": [
   "SoReturnReasonScreen"
  ],
  "DELETE /api/so/so_transaction/:id": [
-  "QuoteSoStatusReportScreen",
   "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "GET /api/sa/access_review": [
@@ -529,44 +401,17 @@
   "GlEntryScreen",
   "ImPriceChangeScreen",
   "ImTransactionScreen",
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
   "MoExplodeSubAssemblyScreen",
   "MoHeaderScreen",
   "MoIssueScreen",
   "MoMaterialAvailabilityScreen",
   "MoOperationTimeLogScreen",
   "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
   "PoReplenishmentReportScreen",
   "PoTransactionScreen",
-  "PrPoStatusReportScreen",
   "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
   "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "SoTransactionScreen"
  ],
  "GET /api/sa/sa_module_document/user/:userId": [
   "UserDocumentScreen"
@@ -646,8 +491,7 @@
  ],
  "POST /api/ap/ap_transaction": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "POST /api/ap/ap_vendor": [
   "ApResetScreen",
@@ -769,8 +613,7 @@
  ],
  "POST /api/ar/ar_transaction": [
   "ArTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "POST /api/cd/cd_bank": [
   "BankScreen",
@@ -811,46 +654,32 @@
  ],
  "POST /api/cm/cm_bank_account": [
   "CmBankAccountScreen",
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
-  "CmPostDatedCheckScreen",
   "CmResetScreen"
  ],
  "POST /api/cm/cm_bank_file_export/generate": [
   "CmBankFileExportScreen"
  ],
  "POST /api/cm/cm_bank_file_format": [
-  "CmBankFileExportScreen",
   "CmBankFileFormatScreen",
-  "CmBankFxRevaluationScreen",
-  "CmPostDatedCheckScreen",
   "CmResetScreen"
  ],
  "POST /api/cm/cm_bank_file_format/preview": [
   "CmBankFileFormatScreen"
  ],
  "POST /api/cm/cm_bank_fx_revaluation": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
-  "CmPostDatedCheckScreen"
+  "CmBankFxRevaluationScreen"
  ],
  "POST /api/cm/cm_bank_fx_revaluation/preview": [
   "CmBankFxRevaluationScreen"
  ],
  "POST /api/cm/cm_bank_statement": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
-  "CmBankStatementScreen",
-  "CmPostDatedCheckScreen"
+  "CmBankStatementScreen"
  ],
  "POST /api/cm/cm_bank_statement/:id/lines": [
   "CmBankStatementScreen"
  ],
  "POST /api/cm/cm_bank_statement_import": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
-  "CmBankStatementImportScreen",
-  "CmPostDatedCheckScreen"
+  "CmBankStatementImportScreen"
  ],
  "POST /api/cm/cm_bank_statement_import/check": [
   "CmBankStatementImportScreen"
@@ -859,30 +688,19 @@
   "CmCheckPrintScreen"
  ],
  "POST /api/cm/cm_check_print_config": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
   "CmCheckPrintConfigScreen",
   "CmCheckPrintScreen",
-  "CmPostDatedCheckScreen",
   "CmResetScreen"
  ],
  "POST /api/cm/cm_checkbook": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
   "CmCheckbookScreen",
-  "CmPostDatedCheckScreen",
   "CmResetScreen"
  ],
  "POST /api/cm/cm_payment_method": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
   "CmPaymentMethodScreen",
-  "CmPostDatedCheckScreen",
   "CmResetScreen"
  ],
  "POST /api/cm/cm_post_dated_check": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
   "CmPostDatedCheckScreen"
  ],
  "POST /api/cm/cm_post_dated_check/:id/replace": [
@@ -898,11 +716,7 @@
   "CmBankReconcileScreen"
  ],
  "POST /api/cm/cm_transaction": [
-  "CmBankFileExportScreen",
-  "CmBankFxRevaluationScreen",
-  "CmPostDatedCheckScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "POST /api/cm/cm_transaction_gl_setup/:doc_code": [
   "CmTransactionGlSetupScreen"
@@ -939,8 +753,7 @@
   "GlEntryScreen"
  ],
  "POST /api/gl/gl_entry/reverse/:id": [
-  "GlEntryScreen",
-  "VatReportScreen"
+  "GlEntryScreen"
  ],
  "POST /api/gl/gl_fin_report": [
   "FinancialReportBuilderScreen",
@@ -1113,12 +926,7 @@
   "ImStockCountRunningScreen"
  ],
  "POST /api/im/im_transaction": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "POST /api/im/im_transaction/gl_accounts": [
   "ImTransactionScreen",
@@ -1184,12 +992,7 @@
   "ImPrintSalesInvoiceScreen",
   "ImPrintStockMovementScreen",
   "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
   "MoPrintFormDesignerScreen",
-  "MoReceiptScreen",
   "PoPrintFormDesignerScreen",
   "SoPrintFormDesignerScreen"
  ],
@@ -1200,17 +1003,8 @@
   "MoGlAccountSetupScreen"
  ],
  "POST /api/mo/mo_header": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
   "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoMaterialAvailabilityScreen"
  ],
  "POST /api/mo/mo_header/:id/explode": [
   "MoExplodeSubAssemblyScreen"
@@ -1223,102 +1017,24 @@
   "MoWorkCenterScreen"
  ],
  "POST /api/po/po_transaction": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
   "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "POST /api/po/po_transaction/bulk_close": [
   "PoBulkCloseScreen"
  ],
  "POST /api/po/pr_transaction": [
-  "MoCostVarianceReportScreen",
   "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
   "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "POST /api/sa/access_review/sod_rule": [
   "SaAccessReviewReportScreen"
  ],
  "POST /api/sa/attachment": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
   "PoTransactionScreen",
-  "PrPoStatusReportScreen",
   "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
   "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "POST /api/sa/backup/instant/restore": [
@@ -1455,67 +1171,16 @@
  "POST /api/sa/system_reset": [
   "SaSystemResetScreen"
  ],
+ "POST /api/so/lost_reason": [
+  "SoLostReasonScreen"
+ ],
  "POST /api/so/quote_transaction": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "POST /api/so/return_reason": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoReturnReasonScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "SoReturnReasonScreen"
  ],
  "POST /api/so/so_transaction": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "POST /api/so/so_transaction/bulk_close": [
@@ -1562,38 +1227,31 @@
  ],
  "PUT /api/ap/ap_transaction/:id": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/approve": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/post": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/reject": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/reverse": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/submit": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_transaction/:id/void": [
   "ApTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ap/ap_vendor/:id": [
   "ApVendorReportScreen",
@@ -1610,35 +1268,7 @@
   "ArYearEndSetupScreen"
  ],
  "PUT /api/ar/ar_allowance_run/:id/reverse": [
-  "ArAllowanceRunScreen",
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArAllowanceRunScreen"
  ],
  "PUT /api/ar/ar_ap_netting/docs/:id/approve": [
   "ApArNettingScreen",
@@ -1678,220 +1308,31 @@
   "ArCustomerGroupScreen"
  ],
  "PUT /api/ar/ar_fx_revaluation/:id/reverse": [
-  "ArFxRevaluationScreen",
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArFxRevaluationScreen"
  ],
  "PUT /api/ar/ar_transaction/:id": [
   "ArTransactionScreen",
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/credit_approve": [
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/credit_reject": [
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/credit_request": [
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/credit_withdraw": [
-  "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "ArTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/reverse": [
   "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ar/ar_transaction/:id/void": [
   "ArTransactionScreen",
-  "CmTransactionScreen",
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
-  "SoTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/ar/ar_year_end_setup": [
   "ArYearEndSetupScreen"
@@ -1947,9 +1388,7 @@
   "CmBankFxRevaluationScreen"
  ],
  "PUT /api/cm/cm_bank_opening_balance": [
-  "CmBankFxRevaluationScreen",
-  "CmBankOpeningBalanceScreen",
-  "CmPostDatedCheckScreen"
+  "CmBankOpeningBalanceScreen"
  ],
  "PUT /api/cm/cm_bank_statement/:id": [
   "CmBankStatementScreen"
@@ -2012,32 +1451,25 @@
   "CmBankReconcileScreen"
  ],
  "PUT /api/cm/cm_transaction/:id": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/approve": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/post": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/reject": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/reverse": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/submit": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_transaction/:id/void": [
-  "CmTransactionScreen",
-  "VatReportScreen"
+  "CmTransactionScreen"
  ],
  "PUT /api/cm/cm_year_end/:id/reopen": [
   "CmYearEndScreen"
@@ -2189,115 +1621,47 @@
   "ImDlnBillingReportScreen",
   "ImGrBillingReportScreen",
   "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
   "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
   "MoReceiptScreen"
  ],
  "PUT /api/im/im_transaction/:id/credit_approve": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/credit_reject": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/credit_request": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/credit_withdraw": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/payment_approve": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/payment_reject": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/payment_request": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/payment_withdraw": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/post": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/post_billing": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/post_billing_ar": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/reverse_to_draft": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_transaction/:id/void": [
-  "ImTransactionScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen"
+  "ImTransactionScreen"
  ],
  "PUT /api/im/im_uom/:id": [
   "ImUomScreen"
@@ -2322,108 +1686,29 @@
   "MoBomScreen"
  ],
  "PUT /api/mo/mo_header/:id": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
   "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/approve": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/cancel": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/close": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/reject": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/release": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/reverse": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:id/submit": [
-  "MoBomCostReportScreen",
-  "MoCostVarianceReportScreen",
-  "MoExplodeSubAssemblyScreen",
-  "MoHeaderScreen",
-  "MoIssueScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoOperationTimeLogScreen",
-  "MoReceiptScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen"
+  "MoHeaderScreen"
  ],
  "PUT /api/mo/mo_header/:moId/operations/:opId/log_time": [
   "MoOperationTimeLogScreen"
@@ -2435,424 +1720,47 @@
   "MoWorkCenterScreen"
  ],
  "PUT /api/po/po_transaction/:id": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
   "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/approve": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/close": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/reject": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/reverse": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/submit": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/po_transaction/:id/void": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PoTransactionScreen",
-  "PrPoStatusReportScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PoTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/approve": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/close": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/reject": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/reverse": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/submit": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/po/pr_transaction/:id/void": [
-  "MoCostVarianceReportScreen",
-  "MoMaterialAvailabilityScreen",
-  "MoStatusReportScreen",
-  "MoWipValuationReportScreen",
-  "MoWorkCenterEfficiencyReportScreen",
-  "PoBulkCloseScreen",
-  "PoPendingReceiptReportScreen",
-  "PoReplenishmentReportScreen",
-  "PrPoStatusReportScreen",
-  "PrTransactionScreen",
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "PrTransactionScreen"
  ],
  "PUT /api/sa/access_review/sod_rule/:id": [
   "SaAccessReviewReportScreen"
@@ -2908,152 +1816,30 @@
  "PUT /api/sa/sa_user_menu/:userId": [
   "UserMenuScreen"
  ],
+ "PUT /api/so/lost_reason/:id": [
+  "SoLostReasonScreen"
+ ],
  "PUT /api/so/quote_transaction/:id": [
-  "QuoteSoStatusReportScreen",
   "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "SoBulkCloseScreen"
  ],
  "PUT /api/so/quote_transaction/:id/approve": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/quote_transaction/:id/close": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/quote_transaction/:id/reject": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/quote_transaction/:id/reverse": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/quote_transaction/:id/submit": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/quote_transaction/:id/void": [
-  "QuoteSoStatusReportScreen",
-  "QuoteTransactionScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen"
+  "QuoteTransactionScreen"
  ],
  "PUT /api/so/return_reason/:id": [
   "SoReturnReasonScreen"
@@ -3062,234 +1848,37 @@
   "SoSalesTargetScreen"
  ],
  "PUT /api/so/so_transaction/:id": [
-  "QuoteSoStatusReportScreen",
   "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/approve": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/close": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/credit_approve": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/credit_reject": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/credit_request": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/credit_withdraw": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/reject": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/reverse": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/submit": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ],
  "PUT /api/so/so_transaction/:id/void": [
-  "QuoteSoStatusReportScreen",
-  "SoBulkCloseScreen",
-  "SoPendingDeliveryReportScreen",
-  "SoSalesAbcScreen",
-  "SoSalesActivityScreen",
-  "SoSalesAnalysisScreen",
-  "SoSalesCollectionScreen",
-  "SoSalesDailyScreen",
-  "SoSalesDiscountScreen",
-  "SoSalesGpScreen",
-  "SoSalesMonthlyScreen",
-  "SoSalesPriceScreen",
-  "SoSalesReturnScreen",
-  "SoSalesRfmScreen",
-  "SoSalesSalespersonScreen",
-  "SoSalesTargetReportScreen",
-  "SoSalesTargetScreen",
-  "SoSalesYoyScreen",
   "SoTransactionScreen"
  ]
 }

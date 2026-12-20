@@ -14,6 +14,7 @@ const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { reasonOf, userIdOf, sendErr, blk } = require('../../utils/docAction');
 const DA = require('../../utils/docApproval');
+const { activeLostReasonId, lostReasonLabel, setQuoteLostReason } = require('../../utils/lostReason');
 const KIND = 'QUOTE';
 const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons } = require('../../utils/docSalesperson');
 
@@ -438,7 +439,7 @@ const rejectTransaction = approvalAction('rejecting', async (client, t, { userId
 // --- 6. Close (Approved/PartiallyConverted/FullyConverted -> Closed) ---
 // ปรับ 2026-12-04 (project_so_redesign ข้อ 9): ใบที่ยังออกใบสั่งขายไม่ครบต้องใส่เหตุผล บันทึกในประวัติเอกสารทุกครั้ง
 //   closeQuoteInTx ใช้ร่วมกับการปิดหลายใบ (soBulkCloseController.bulkClose kind 'QUOTE')
-const closeQuoteInTx = async (client, id, { reason, userName, userId }) => {
+const closeQuoteInTx = async (client, id, { reason, lostReasonId, userName, userId }) => {
     const t = (await client.query(`SELECT id, doc_no, status FROM quote_transaction WHERE id=$1 FOR UPDATE`, [id])).rows[0];
     if (!t) return { ok: false, code: 'NOT_FOUND', message: 'ไม่พบใบเสนอราคา' };
     const base = { id: t.id, doc_no: t.doc_no };
@@ -452,15 +453,22 @@ const closeQuoteInTx = async (client, id, { reason, userName, userId }) => {
                     WHERE sod.ref_quote_detail_id = qd.id AND so.status NOT IN ('Void', 'Deleted')), 0), 0)), 0)::float8 AS rem
           FROM quote_transaction_detail qd WHERE qd.header_id = $1`, [id])).rows[0].rem);
     const why = String(reason || '').trim();
-    if (rem > 0.0000001 && !why) {
-        return { ...base, ok: false, code: 'REASON_REQUIRED', message: 'ใบเสนอราคายังออกใบสั่งขายไม่ครบ ต้องระบุเหตุผลการปิด' };
+    // ยังสั่งไม่ครบ = ไม่ได้งานส่วนที่เหลือ ต้องเลือกรหัสเหตุผล (so_lost_reason ที่ใช้งานอยู่) · หมายเหตุพิมพ์เองเป็นทางเลือก
+    // user 2026-12-20 รายงานวิเคราะห์การขาย ระยะ 3 (utils/lostReason.js)
+    let lostId = null;
+    if (rem > 0.0000001) {
+        lostId = await activeLostReasonId(client, lostReasonId);
+        if (!lostId) return { ...base, ok: false, code: 'LOST_REASON_REQUIRED', message: 'ใบเสนอราคายังออกใบสั่งขายไม่ครบ ต้องเลือกเหตุผลที่ไม่ได้งาน' };
     }
     await client.query(`UPDATE quote_transaction SET status='Closed', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, id]);
+    await setQuoteLostReason(client, id, lostId);
+    const lostLabel = await lostReasonLabel(client, lostId);
+    const logText = lostLabel ? [lostLabel, why].filter(Boolean).join(' - ') : (why || 'สั่งครบ / Fully ordered');
     await logReverse(client, {
         sysModule: '41', tableName: 'quote_transaction', recordId: Number(id), docNo: t.doc_no,
-        fromStatus: t.status, toStatus: 'Closed', reason: why || 'สั่งครบ / Fully ordered', userId,
+        fromStatus: t.status, toStatus: 'Closed', reason: logText, userId,
     });
-    return { ...base, ok: true, from_status: t.status, reason: why || null };
+    return { ...base, ok: true, from_status: t.status, reason: lostLabel ? logText : (why || null), lost_reason_id: lostId };
 };
 
 const closeTransaction = async (req, res) => {
@@ -468,7 +476,7 @@ const closeTransaction = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
-        const r = await closeQuoteInTx(client, id, { reason: reasonOf(req), userName: req.headers['username'] || null, userId: userIdOf(req) });
+        const r = await closeQuoteInTx(client, id, { reason: reasonOf(req), lostReasonId: req.body?.lost_reason_id, userName: req.headers['username'] || null, userId: userIdOf(req) });
         if (!r.ok) {
             await client.query('ROLLBACK');
             return sendErr(res, r.code === 'NOT_FOUND' ? 404 : 400, r.message, { code: r.code });
@@ -563,6 +571,7 @@ const reverseTransaction = (req, res) => lockedAction(req, res, 'reverse_block',
         return 'Draft';
     }
     await client.query(`UPDATE quote_transaction SET status='Approved', updated_by=$1, updated_at=NOW() WHERE id=$2`, [userName, t.id]);
+    await setQuoteLostReason(client, t.id, null); // เปิดใหม่ = ยังไม่ถือว่าไม่ได้งาน
     await refreshQuoteStatus(client, t.id);
     return (await client.query(`SELECT status FROM quote_transaction WHERE id=$1`, [t.id])).rows[0].status;
 });

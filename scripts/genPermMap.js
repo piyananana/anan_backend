@@ -122,6 +122,9 @@ for (const f of files) {
         if (all.length) lit = all[all.length - 1][1];
       }
       const u = lit && parseUrl(lit, vars);
+      // url ที่ทุก segment เป็นตัวแปร (ฟังก์ชันช่วยแบบ soPost(path, ...)) ระบุเส้นไม่ได้ — ไม่จับคู่กับทุกเส้นที่ยาวเท่ากัน
+      // เส้นจริงมาจากสตริง path ที่หน้าจอส่งเข้า (literalKeys) · user 2026-12-20 ปิดช่องโหว่ soPost ผูกทุก POST /api/so/*
+      if (u && u.segs.length && u.segs.every(x => x === null)) continue;
       const hit = u ? matchRoutes(method, u) : [];
       if (!hit.length) { unresolved.push(`${rel(f)}#${c.fn} ${method} ${lit || '?'}`); continue; }
       hit.forEach(r => keys.add(r.key));
@@ -196,6 +199,24 @@ const callsSvc = (s, cls, fn) => {
 };
 
 // ── 6. หน้าจอ → ไฟล์ที่เข้าถึง (หยุดที่หน้าจออื่นและไฟล์ศูนย์รวม) → API ─────
+// import ที่ใช้แค่เปิดเอกสารแบบดูอย่างเดียว (เช่น รายงานกดดูใบสั่งขาย: XxxDetailWidget(..., viewOnly: true)) ไม่นับว่าเข้าถึง
+// — ไม่งั้นหน้ารายงานได้สิทธิ์บันทึก/อนุมัติ/ยกเลิกเอกสารไปด้วย · user 2026-12-20
+const classesOf = new Map(files.map(f => [f, [...src.get(f).matchAll(/^(?:abstract\s+)?class\s+(\w+)/gm)].map(m => m[1])]));
+const viewOnlyEdge = (f, i) => {
+  const s = src.get(f).replace(/^\s*(?:import|export)\s.*$/gm, '');
+  const used = classesOf.get(i).filter(c => new RegExp(`\\b${c}\\b`).test(s));
+  if (!used.length) return false;
+  return used.every(c => {
+    const uses = [...s.matchAll(new RegExp(`\\b${c}\\b`, 'g'))];
+    // ทุกที่ที่อ้างถึงต้องเป็นการสร้าง widget ที่ส่ง viewOnly: true (ไม่ใช่ชนิดตัวแปร/เรียก static)
+    // ช่วงอาร์กิวเมนต์ = ถึง widget ตัวถัดไป (กัน ternary A(viewOnly: true) : B(...) นับข้ามตัว)
+    return uses.every(u => {
+      const rest = s.slice(u.index);
+      const m = rest.match(/^\w+\s*\(([\s\S]{0,400}?)(?=\b[A-Z]\w*Widget\s*\(|;)/);
+      return !!m && /\bviewOnly:\s*true\b/.test(m[1]);
+    });
+  });
+};
 const map = {}; // key → Set(target)
 const add = (k, t, f) => {
   (map[k] ||= new Set()).add(t);
@@ -207,7 +228,7 @@ for (const sc of screens) {
   while (q.length) {
     const f = q.shift();
     for (const i of importsOf.get(f) || []) {
-      if (seen.has(i) || HUBS.has(i) || (rootFiles.has(i) && i !== sc.file)) continue;
+      if (seen.has(i) || HUBS.has(i) || (rootFiles.has(i) && i !== sc.file) || viewOnlyEdge(f, i)) continue;
       seen.add(i); q.push(i);
     }
   }

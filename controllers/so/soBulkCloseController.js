@@ -3,7 +3,7 @@
 //   GET  /so_transaction/closable_list — ใบสั่งขายที่ปิดได้ (Approved/PartiallyDelivered/FullyDelivered) + ยอดค้างส่ง
 //        + ใบส่งสินค้าร่างที่อ้างอิง (เลือกปิดไม่ได้) + มัดจำคงเหลือที่ยังไม่ได้หัก (เตือน ปิดได้)
 //   GET  /quote_transaction/expired_list — ใบเสนอราคาที่เลยวันใช้ได้ถึง (ณ วันที่) และยังเปิดอยู่ + ยอดที่ยังไม่ออกใบสั่งขาย
-//   POST /so_transaction/bulk_close { kind: 'SO' | 'QUOTE', ids, reason } — แต่ละใบใน savepoint ของตัวเอง คืนผลรายใบ
+//   POST /so_transaction/bulk_close { kind: 'SO' | 'QUOTE', ids, reason, lost_reason_id (QUOTE ที่ยังสั่งไม่ครบ ต้องมี) } — แต่ละใบใน savepoint ของตัวเอง คืนผลรายใบ
 //   GET  /so_transaction/close_log — ประวัติการปิดล่าสุดของใบสั่งขายและใบเสนอราคา
 'use strict';
 const { soDeliveredSql } = require('../../utils/imLineUom');
@@ -148,7 +148,7 @@ const bulkClose = async (req, res) => {
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
     if (!ids.length) return sendErr(res, 400, 'กรุณาเลือกเอกสารอย่างน้อย 1 ใบ');
     if (ids.length > 500) return sendErr(res, 400, 'ปิดได้ครั้งละไม่เกิน 500 ใบ');
-    const opts = { reason: String(req.body?.reason || '').trim().slice(0, 500), userName: req.headers.username || null, userId: userIdOf(req) };
+    const opts = { reason: String(req.body?.reason || '').trim().slice(0, 500), lostReasonId: req.body?.lost_reason_id, userName: req.headers.username || null, userId: userIdOf(req) };
     const client = await req.dbPool.connect();
     const results = [];
     try {
