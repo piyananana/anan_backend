@@ -201,4 +201,62 @@ const fetchDaily = async (req, res) => {
     }
 };
 
-module.exports = { fetchReport, fetchLines, fetchDaily, buildBase, DIMS };
+// GET /po/purchase_price — แนวโน้มราคาซื้อและเทียบผู้ขาย (user 2026-12-20 รายงานที่ 4)
+//   ราคาต่อหน่วยหลัก = ยอดสุทธิ (หลังส่วนลด ก่อน VAT บาท) ÷ จำนวนหน่วยหลัก — เฉพาะบรรทัดซื้อสินค้า (ไม่รวมส่งคืน/ลดหนี้/
+//   เพิ่มหนี้ ของแถม และบรรทัดยอดหรือจำนวน 0) ตัวกรองชุดเดียวกับตารางไขว้
+//   pairs:  สินค้า × ผู้ขาย — ครั้ง จำนวน ยอด ราคาเฉลี่ย ต่ำสุด สูงสุด ราคาแรก/ล่าสุดในช่วง วันที่ซื้อล่าสุด
+//   items:  สินค้า — รหัส ชื่อ หน่วยหลัก ต้นทุนมาตรฐาน ราคาเฉลี่ยรวม ราคาล่าสุด (ทุกผู้ขาย) และราคาก่อนหน้า
+//   months: สินค้า × เดือน — ราคาเฉลี่ย (สำหรับแนวโน้ม)
+const fetchPrice = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    try {
+        await ensurePurchaseLineView(req.dbPool);
+        const { from, where, params } = buildBase({ ...q, line_kind: 'item', include_free: '0' }, []);
+        // เฉพาะเอกสารซื้อ (IM รับสินค้า '10','11','12','14' / AP ใบตั้งหนี้ '10') — เพิ่มหนี้ ('25', AP '35','50') เป็นการปรับราคา
+        // ย้อนหลัง จำนวนในเอกสารไม่ใช่จำนวนที่ซื้อ จึงไม่นับเป็นราคาต่อหน่วย
+        where.push(`v.sign > 0`, `v.qty_base > 0`, `v.net_lc > 0`, `v.sys_doc_type IN ('10', '11', '12', '14')`);
+        const base = `
+            WITH l AS (
+                SELECT v.item_id, v.vendor_id, v.doc_date, v.net_lc, v.qty_base,
+                       COALESCE(v.im_detail_id, v.ap_detail_id) AS line_id,
+                       v.net_lc / v.qty_base AS price
+                  FROM ${from}
+                 WHERE ${where.join('\n                   AND ')})`;
+        const [pairs, items, months] = await Promise.all([
+            req.dbPool.query(`${base}
+                SELECT l.item_id, l.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
+                       COUNT(*)::int AS n, ROUND(SUM(l.qty_base), 4) AS qty, ROUND(SUM(l.net_lc), 2) AS net,
+                       ROUND(SUM(l.net_lc) / SUM(l.qty_base), 4) AS avg_price,
+                       ROUND(MIN(l.price), 4) AS min_price, ROUND(MAX(l.price), 4) AS max_price,
+                       ROUND((ARRAY_AGG(l.price ORDER BY l.doc_date, l.line_id))[1], 4) AS first_price,
+                       ROUND((ARRAY_AGG(l.price ORDER BY l.doc_date DESC, l.line_id DESC))[1], 4) AS last_price,
+                       to_char(MAX(l.doc_date), 'YYYY-MM-DD') AS last_date
+                  FROM l LEFT JOIN ap_vendor vd ON vd.id = l.vendor_id
+                 GROUP BY l.item_id, l.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en`, params),
+            req.dbPool.query(`${base}
+                SELECT l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code AS base_uom, it.standard_cost,
+                       COUNT(*)::int AS n, COUNT(DISTINCT l.vendor_id)::int AS vendors,
+                       ROUND(SUM(l.qty_base), 4) AS qty, ROUND(SUM(l.net_lc), 2) AS net,
+                       ROUND(SUM(l.net_lc) / SUM(l.qty_base), 4) AS avg_price,
+                       ROUND((ARRAY_AGG(l.price ORDER BY l.doc_date DESC, l.line_id DESC))[1], 4) AS last_price,
+                       ROUND((ARRAY_AGG(l.price ORDER BY l.doc_date DESC, l.line_id DESC))[2], 4) AS prev_price,
+                       ROUND((ARRAY_AGG(l.price ORDER BY l.doc_date, l.line_id))[1], 4) AS first_price,
+                       to_char(MAX(l.doc_date), 'YYYY-MM-DD') AS last_date
+                  FROM l JOIN im_item it ON it.id = l.item_id
+                  LEFT JOIN im_uom u ON u.id = it.base_uom_id
+                 GROUP BY l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code, it.standard_cost
+                 ORDER BY it.item_code`, params),
+            req.dbPool.query(`${base}
+                SELECT l.item_id, to_char(l.doc_date, 'YYYY-MM') AS ym, ROUND(SUM(l.net_lc) / SUM(l.qty_base), 4) AS avg_price,
+                       ROUND(SUM(l.qty_base), 4) AS qty
+                  FROM l GROUP BY 1, 2 ORDER BY 1, 2`, params),
+        ]);
+        res.json({ items: items.rows, pairs: pairs.rows, months: months.rows });
+    } catch (err) {
+        console.error('purchase_price:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+module.exports = { fetchReport, fetchLines, fetchDaily, fetchPrice, buildBase, DIMS };

@@ -59,5 +59,6 @@ router.get('/po_pending_receipt_report', poPendingReceiptReportController.fetchR
 router.get('/purchase_analysis/lines', poPurchaseAnalysisController.fetchLines);
 router.get('/purchase_analysis', poPurchaseAnalysisController.fetchReport);
 router.get('/purchase_daily', poPurchaseAnalysisController.fetchDaily);
+router.get('/purchase_price', poPurchaseAnalysisController.fetchPrice);
 
 module.exports = router;
