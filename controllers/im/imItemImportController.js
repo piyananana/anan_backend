@@ -8,6 +8,7 @@ const imUomConversion = require('./imUomConversionController');
 const imItemWarehouse = require('./imItemWarehouseController');
 const { ensureImPriceListTable } = require('./imPriceListController');
 const { MODES: ACCOUNTING_MODES, logModeChange } = require('../../utils/imAccountingMode');
+const { ensureImItemBrandTable } = require('./imItemBrandController');
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -31,6 +32,8 @@ const TEMPLATE_SHEETS = [
       { key: 'item_name_th',        label: 'ชื่อสินค้า (ไทย)',                              required: true,  example: 'สินค้าตัวอย่าง' },
       { key: 'item_code',           label: 'รหัสสินค้า (ว่าง = อัตโนมัติ / รหัสเก่า)',              required: false, example: 'I001' },
       { key: 'category_code',       label: 'รหัสหมวดหมู่สินค้า',                            required: false, example: 'CAT01' },
+      // ยี่ห้อ (2026-12-20) — optional: เทมเพลตรุ่นเก่าที่ไม่มีคอลัมน์นี้ยังนำเข้าได้
+      { key: 'brand_code',          label: 'รหัสยี่ห้อสินค้า', label_en: 'Brand code',      required: false, example: '', optional: true },
       { key: 'item_name_en',        label: 'ชื่อสินค้า (อังกฤษ)',                           required: false, example: 'Sample Item' },
       { key: 'barcode',             label: 'บาร์โค้ด',                                      required: false, example: '' },
       { key: 'description',         label: 'คำอธิบาย',                                      required: false, example: '' },
@@ -142,7 +145,8 @@ const getTemplate = async (req, res) => {
   const refs = {};
   if (req.dbPool) {
     const q = (sql) => req.dbPool.query(sql).then(r => r.rows).catch(() => []);
-    const [runningR, groupsR, cats, uoms, whs, vats, pls, accs] = await Promise.all([
+    await ensureImItemBrandTable(req.dbPool).catch(() => {});
+    const [runningR, groupsR, cats, uoms, whs, vats, pls, accs, brands] = await Promise.all([
       q(`SELECT * FROM im_item_running LIMIT 1`),
       q(`SELECT category_code AS code FROM im_item_category WHERE is_active = true AND is_auto_number = true AND category_type = 'CATEGORY' ORDER BY category_code`),
       q(`SELECT category_code AS code, category_name_th AS name_th, category_name_en AS name_en FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY' ORDER BY 1`),
@@ -151,11 +155,12 @@ const getTemplate = async (req, res) => {
       q(`SELECT DISTINCT vat_code AS code, vat_name_th AS name_th, vat_name_en AS name_en FROM cd_vat_rate WHERE is_active = true ORDER BY 1`),
       q(`SELECT price_list_code AS code, price_list_name AS name_th, price_list_name_en AS name_en FROM im_price_list WHERE is_active = true ORDER BY 1`),
       q(`SELECT account_code AS code, account_name_thai AS name_th, account_name_eng AS name_en FROM gl_account WHERE is_active = true AND is_normal_account = true ORDER BY 1`),
+      q(`SELECT brand_code AS code, brand_name_th AS name_th, brand_name_en AS name_en FROM im_item_brand WHERE is_active = true ORDER BY 1`),
     ]);
     running = runningR[0] || null;
     autoNumbering = !!running?.is_auto_numbering;
     autoGroupCodes = groupsR.map(r => r.code);
-    Object.assign(refs, { categories: cats, uoms, warehouses: whs, vat_codes: vats, price_lists: pls, accounts: accs });
+    Object.assign(refs, { categories: cats, brands, uoms, warehouses: whs, vat_codes: vats, price_lists: pls, accounts: accs });
   }
   res.json({ sheets: withEnSheets('im_item', TEMPLATE_SHEETS), auto_numbering: autoNumbering, auto_group_codes: autoGroupCodes, running, refs });
 };
@@ -297,6 +302,9 @@ const validateFile = [
       const priceListRows  = readSheet(workbook, priceListDef);
 
       // Pre-fetch lookup tables
+      await ensureImItemBrandTable(req.dbPool);
+      const brandsR = await req.dbPool.query(`SELECT id, brand_code FROM im_item_brand WHERE is_active = true`);
+      const brandMap = buildCodeMap(brandsR.rows, 'brand_code');
       const [categoriesR, uomsR, warehousesR, locationsR, accountsR, runningR, vatRatesR, priceListsR] = await Promise.all([
         req.dbPool.query(`SELECT id, category_code, is_auto_number FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY'`),
         req.dbPool.query(`SELECT id, uom_code FROM im_uom WHERE is_active = true`),
@@ -374,6 +382,9 @@ const validateFile = [
           resolvedCategory = categoryMap[categoryCode] || null;
           if (!resolvedCategory) rowErrors.push({ column: 'category_code', message: `ไม่พบหมวดหมู่สินค้า "${categoryCode}"` });
         }
+        const brandCode = get('brand_code').toUpperCase();
+        const resolvedBrand = brandCode ? brandMap[brandCode] || null : null;
+        if (brandCode && !resolvedBrand) rowErrors.push({ column: 'brand_code', message: `ไม่พบยี่ห้อสินค้า "${brandCode}" (หรือหยุดใช้งาน)` });
 
         // รหัสสินค้าเก่าซ้ำกับที่มีอยู่ในระบบ
         let existsAs = null;
@@ -484,6 +495,8 @@ const validateFile = [
           item_code:              itemCode ? itemCode.toUpperCase() : null,
           category_code:          categoryCode || null,
           category_id:            resolvedCategory?.id || null,
+          brand_code:             brandCode || null,
+          brand_id:               resolvedBrand?.id || null,
           old_item_code:          oldCode || null,
           item_name_th:           nameTh,
           item_name_en:           get('item_name_en') || null,
@@ -886,6 +899,7 @@ const confirmImport = async (req, res) => {
         }
 
         const newId = result.rows[0].id;
+        if (r.brand_id) await client.query(`UPDATE im_item SET brand_id = $2 WHERE id = $1`, [newId, r.brand_id]);
         await imUomConversion.replaceForItem(client, newId, r.uom_conversions);
         await imItemWarehouse.replaceForItem(client, newId, r.item_warehouses);
 

@@ -123,6 +123,8 @@ const done = new Set();
 
 // สร้าง/อัปเดตวิว — เทียบเวอร์ชันจาก COMMENT ของวิว เปลี่ยน SQL แล้วแก้ VIEW_VERSION วิวจะสร้างใหม่เอง
 const ensureSalesLineView = async (db) => {
+    // รายงานทุกตัวต่อ im_item it แล้วใช้ it.brand_id (มิติ/ตัวกรองยี่ห้อ 2026-12-20) — ต้องมีคอลัมน์ก่อน
+    await require('../controllers/im/imItemBrandController').ensureImItemBrandTable(db);
     const key = db.options?.database || db.database || 'default';
     if (done.has(key)) return;
     const cur = (await db.query(`SELECT obj_description(to_regclass('public.v_sales_line_sp'), 'pg_class') AS v`)).rows[0].v;

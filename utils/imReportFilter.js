@@ -32,6 +32,14 @@ function imItemFilters(q, params, it = 'it') {
   if (types.length) { params.push(types); out.push(`${it}.item_type = ANY($${params.length}::text[])`); }
   const cm = strs(q.costing_methods ?? q.costing_method).map(s => s.toUpperCase()).filter(s => COSTING.includes(s));
   if (cm.length) { params.push(cm); out.push(`${it}.costing_method = ANY($${params.length}::text[])`); }
+  // ยี่ห้อ (2026-12-20): brand_ids CSV — 0 = สินค้าที่ไม่ได้ระบุยี่ห้อ (ผู้เรียกต้อง ensureImItemBrandTable ก่อน)
+  const brands = ints(q.brand_ids ?? q.brand_id);
+  if (brands.length) {
+    params.push(brands.filter(n => n > 0));
+    out.push(brands.includes(0)
+      ? `(${it}.brand_id = ANY($${params.length}::int[]) OR ${it}.brand_id IS NULL)`
+      : `${it}.brand_id = ANY($${params.length}::int[])`);
+  }
   return out;
 }
 

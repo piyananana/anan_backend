@@ -1,7 +1,7 @@
 // controllers/so/soSalesTargetController.js — เป้าการขายและยอดขายเทียบเป้า (user 2026-12-19 รายงานวิเคราะห์การขาย ระยะ 3)
 //
 // ตาราง so_sales_target (สร้างอัตโนมัติครั้งแรกที่เรียก): เป้ายอดขายสุทธิ (ไม่รวม VAT สกุลเงินหลัก) รายเดือน
-//   หนึ่งแถว = ปี × มิติ × รหัสในมิติ × เดือน · มิติ: company (ทั้งบริษัท dim_id NULL) | salesperson | territory | category | branch | customer_group
+//   หนึ่งแถว = ปี × มิติ × รหัสในมิติ × เดือน · มิติ: company (ทั้งบริษัท dim_id NULL) | salesperson | territory | category | brand | branch | customer_group
 //   ตั้งเป้าหลายมิติในปีเดียวกันได้ (แต่ละมิติเป็นชุดแยกกัน ไม่ต้องรวมกันได้เท่ากัน)
 // ยอดจริง = v_sales_line.net_lc (ชุดเดียวกับรายงานวิเคราะห์การขาย) · พนักงานขายแบ่งตามสัดส่วน (v_sales_line_sp)
 // มิติที่มีลำดับชั้น (เขตการขาย หมวดสินค้า): ยอดของรหัสลูกนับเข้ารหัสบรรพบุรุษที่ใกล้ที่สุดที่มีเป้า (รวมตัวเอง)
@@ -18,7 +18,10 @@ const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase, DIMS } = require('./soSalesAnalysisController');
 
-const ensureTargetTable = makeEnsureOnce([['so_sales_target', 'amount']], async (db) => {
+// มิติยี่ห้อ (2026-12-20) อ่าน im_item_brand — สร้างพร้อมตารางเป้า
+const { ensureImItemBrandTable } = require('../im/imItemBrandController');
+const ensureTargetTable = async (db) => { await ensureTargetTable0(db); await ensureImItemBrandTable(db); };
+const ensureTargetTable0 = makeEnsureOnce([['so_sales_target', 'amount']], async (db) => {
     await db.query(`
         CREATE TABLE IF NOT EXISTS so_sales_target (
             id SERIAL PRIMARY KEY,
@@ -42,6 +45,7 @@ const MASTERS = {
     salesperson: { table: 'cd_salesperson', code: 'salesperson_code', name: 'salesperson_name_thai', en: 'salesperson_name_eng' },
     territory: { table: 'cd_sales_territory', code: 'territory_code', name: 'territory_name_thai', en: 'territory_name_eng', parent: true },
     category: { table: 'im_item_category', code: 'category_code', name: 'category_name_th', en: 'category_name_en', parent: true },
+    brand: { table: 'im_item_brand', code: 'brand_code', name: 'brand_name_th', en: 'brand_name_en' },
     branch: { table: 'cd_branch', code: 'branch_code', name: 'branch_name_thai', en: 'branch_name_eng' },
     customer_group: { table: 'ar_customer_group', code: 'group_code', name: 'group_name_thai', en: 'group_name_eng' },
 };

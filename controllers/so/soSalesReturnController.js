@@ -33,7 +33,7 @@ const REASON_JOIN = `LEFT JOIN im_transaction rit ON rit.id = v.im_transaction_i
 const RET_ONLY = (expr) => `CASE WHEN ${KIND_SQL} IN ('ret', 'cn') THEN ${expr} ELSE '-' END`;
 const REASON_DIM = { key: RET_ONLY('rr.id::text'), code: `rr.reason_code`, name: `rr.reason_name_thai`, en: `rr.reason_name_eng` };
 const REASON_CAT_DIM = { key: RET_ONLY('rr.category'), code: `rr.category`, name: `NULL::text`, en: `NULL::text` };
-const ROW_DIMS = ['customer', 'customer_group', 'business_type', 'territory', 'salesperson', 'item', 'category', 'branch', 'warehouse', 'doc_type', 'month', 'lot', 'reason', 'reason_cat'];
+const ROW_DIMS = ['customer', 'customer_group', 'business_type', 'territory', 'salesperson', 'item', 'category', 'brand', 'branch', 'warehouse', 'doc_type', 'month', 'lot', 'reason', 'reason_cat'];
 const LOCAL_DIMS = { lot: LOT_DIM, reason: REASON_DIM, reason_cat: REASON_CAT_DIM };
 const dimOf = (d) => LOCAL_DIMS[d] || DIMS[d];
 const baseFor = (q, d) => {

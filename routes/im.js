@@ -251,6 +251,15 @@ router.post('/im_price_group',       imPriceGroupController.addRow);
 router.put('/im_price_group/:id',    imPriceGroupController.updateRow);
 router.delete('/im_price_group/:id', imPriceGroupController.deleteRow);
 
+// im_item_brand — ยี่ห้อสินค้า (2026-12-20) มิติยี่ห้อของรายงานวิเคราะห์การขาย
+const imItemBrandController = require('../controllers/im/imItemBrandController');
+router.get('/im_item_brand',        imItemBrandController.fetchRows);
+router.get('/im_item_brand/active', imItemBrandController.fetchActiveRows);
+router.get('/im_item_brand/:id',    imItemBrandController.fetchRow);
+router.post('/im_item_brand',       imItemBrandController.addRow);
+router.put('/im_item_brand/:id',    imItemBrandController.updateRow);
+router.delete('/im_item_brand/:id', imItemBrandController.deleteRow);
+
 // im_item_category
 router.get('/im_item_category',        imItemCategoryController.fetchRows);
 router.get('/im_item_category/active', imItemCategoryController.fetchActiveRows);

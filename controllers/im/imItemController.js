@@ -9,6 +9,7 @@ const { generateNextCode } = require('./imItemRunningController');
 const imUomConversion = require('./imUomConversionController');
 const imItemWarehouse = require('./imItemWarehouseController');
 const { normalizeMode, logModeChange } = require('../../utils/imAccountingMode');
+const { ensureImItemBrandTable } = require('./imItemBrandController');
 
 const ITEM_TYPES = ['STOCK', 'SERVICE', 'NON_STOCK'];
 const COSTING_METHODS = ['FIFO', 'AVG', 'STANDARD', 'SPECIFIC'];
@@ -60,6 +61,8 @@ const ensureImItemTable = async (client) => {
     // โหมดบัญชีสินค้าของสินค้า (NULL = ตามหมวดสินค้า → คลัง → ค่าเริ่มต้น) + บัญชีซื้อสินค้าสำหรับ Periodic — ดู utils/imAccountingMode.js
     await client.query(`ALTER TABLE im_item ADD COLUMN IF NOT EXISTS accounting_mode VARCHAR(10)`).catch(() => {});
     await client.query(`ALTER TABLE im_item ADD COLUMN IF NOT EXISTS purchases_account_id INTEGER REFERENCES gl_account(id)`).catch(() => {});
+    // ยี่ห้อสินค้า (2026-12-20) — im_item_brand + im_item.brand_id
+    await ensureImItemBrandTable(client);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_im_item_category ON im_item(category_id)`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_im_item_barcode  ON im_item(barcode)`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_im_item_old_code ON im_item(old_item_code)`);
@@ -91,6 +94,7 @@ const ensureImItemTable = async (client) => {
 const ITEM_SELECT = `
     SELECT i.*,
            c.category_code AS category_code, c.category_name_th AS category_name,
+           br.brand_code, br.brand_name_th, br.brand_name_en,
            u.uom_code AS base_uom_code, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en,
            w.warehouse_code AS default_warehouse_code, w.warehouse_name_th AS default_warehouse_name_th, w.warehouse_name_en AS default_warehouse_name_en,
            inv.account_code AS inventory_account_code, inv.account_name_thai AS inventory_account_name,
@@ -100,6 +104,7 @@ const ITEM_SELECT = `
            pur.account_code AS purchases_account_code,  pur.account_name_thai AS purchases_account_name
     FROM im_item i
     LEFT JOIN im_item_category c ON c.id = i.category_id
+    LEFT JOIN im_item_brand br ON br.id = i.brand_id
     LEFT JOIN im_uom u ON u.id = i.base_uom_id
     LEFT JOIN im_warehouse w ON w.id = i.default_warehouse_id
     LEFT JOIN gl_account inv  ON inv.id  = i.inventory_account_id
@@ -124,11 +129,12 @@ const fetchRows = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
         await ensureImItemTable(client);
-        const { category_id, item_type, is_active, keyword } = req.query;
+        const { category_id, brand_id, item_type, is_active, keyword } = req.query;
         let where = 'WHERE 1=1';
         const params = [];
         let pi = 1;
         if (category_id) { where += ` AND i.category_id = $${pi++}`; params.push(category_id); }
+        if (brand_id)    { where += ` AND i.brand_id = $${pi++}`;    params.push(brand_id); }
         if (item_type)   { where += ` AND i.item_type = $${pi++}`;   params.push(item_type); }
         if (is_active !== undefined) { where += ` AND i.is_active = $${pi++}`; params.push(is_active === 'true'); }
         if (keyword) {
@@ -229,6 +235,19 @@ const fetchRow = async (req, res) => {
     } finally { client.release(); }
 };
 
+// ยี่ห้อ — ส่ง brand_id มาเท่านั้นจึงเปลี่ยน (ผู้เรียกเก่าที่ไม่รู้จักยี่ห้อไม่ล้างค่าเดิม); ยี่ห้อหยุดใช้เลือกใหม่ไม่ได้
+const saveBrand = async (client, id, b) => {
+    if (!Object.prototype.hasOwnProperty.call(b, 'brand_id')) return;
+    const bid = parseInt(b.brand_id, 10) > 0 ? parseInt(b.brand_id, 10) : null;
+    if (bid) {
+        const r = (await client.query(`SELECT i.brand_id IS NOT DISTINCT FROM br.id AS same, br.is_active
+                                         FROM im_item_brand br LEFT JOIN im_item i ON i.id = $1 WHERE br.id = $2`, [id, bid])).rows[0];
+        if (!r) throw Object.assign(new Error('ไม่พบยี่ห้อสินค้าที่เลือก'), { status: 400 });
+        if (!r.is_active && !r.same) throw Object.assign(new Error('ยี่ห้อที่เลือกหยุดใช้งานแล้ว'), { status: 400 });
+    }
+    await client.query(`UPDATE im_item SET brand_id = $2 WHERE id = $1`, [id, bid]);
+};
+
 // ควบคุมวันหมดอายุ + อายุคงเหลือขั้นต่ำเมื่อส่งลูกค้า (lot/serial ขั้นที่ 1, 2026-12-05) — ต้องติดตามล็อตด้วย
 const saveLotControl = async (client, id, b) => {
     const LOT = require('../../utils/imLot');
@@ -293,6 +312,7 @@ const addRow = async (req, res) => {
             ]
         );
         const newId = result.rows[0].id;
+        await saveBrand(client, newId, b);
         await saveLotControl(client, newId, b);
         await logModeChange(client, { level: 'ITEM', refId: newId, oldMode: null, newMode: normalizeMode(b.accounting_mode), changedBy: userName });
         await imUomConversion.replaceForItem(client, newId, b.uom_conversions);
@@ -412,6 +432,7 @@ const updateRow = async (req, res) => {
             ]
         );
         if (result.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'ไม่พบสินค้า' }); }
+        await saveBrand(client, id, b);
         await saveLotControl(client, id, b);
         await logModeChange(client, { level: 'ITEM', refId: Number(id), oldMode: current.accounting_mode, newMode: normalizeMode(b.accounting_mode), changedBy: userName });
         await imUomConversion.replaceForItem(client, id, b.uom_conversions);

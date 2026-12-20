@@ -4,7 +4,7 @@
 // GET /so/sales_analysis
 //   date_from, date_to (จำเป็น) · row_dim · col_dim (none/month/quarter/year/doc_type/branch)
 //   ตัวกรอง: ลูกค้ามาตรฐาน AR (customer_code_from/to, customer_group_id CSV, salesperson_id, branch_ids, currency_codes)
-//            สินค้า (item_code_from/to, item_ids, category_ids, item_types) · warehouse_ids · business_type_ids · territory_ids
+//            สินค้า (item_code_from/to, item_ids, category_ids, brand_ids, item_types) · warehouse_ids · business_type_ids · territory_ids
 //            · sources (IM,AR,IM_SHIP — ค่าตั้งต้นทุกแหล่ง) · include_free (ค่าตั้งต้น 1)
 //   แถว: GROUPING SETS (แถว+คอลัมน์), (แถว), (คอลัมน์), () — จำนวนเอกสาร/ลูกค้าเป็นค่านับไม่ซ้ำ รวมข้ามช่องไม่ได้
 //   จึงให้ฐานข้อมูลคิดยอดรวมแถว/คอลัมน์/ทั้งหมดเอง (g_row/g_col = 1 คือแถวรวม)
@@ -27,6 +27,7 @@ const DIMS = {
     salesperson: { key: `v.salesperson_id::text`, code: `sp.salesperson_code`, name: `sp.salesperson_name_thai`, en: `sp.salesperson_name_eng`, join: ['sp'], sp: true },
     item: { key: `COALESCE(v.item_id::text, 'n:' || COALESCE(v.item_name, ''))`, code: `COALESCE(it.item_code, v.item_code)`, name: `COALESCE(it.item_name_th, v.item_name)`, en: `it.item_name_en` },
     category: { key: `it.category_id::text`, code: `cat.category_code`, name: `cat.category_name_th`, en: `cat.category_name_en`, join: ['cat'] },
+    brand: { key: `it.brand_id::text`, code: `ib.brand_code`, name: `ib.brand_name_th`, en: `ib.brand_name_en`, join: ['ib'] },
     branch: { key: `v.branch_id::text`, code: `br.branch_code`, name: `br.branch_name_thai`, en: `br.branch_name_eng`, join: ['br'] },
     warehouse: { key: `v.warehouse_id::text`, code: `wh.warehouse_code`, name: `wh.warehouse_name_th`, en: `wh.warehouse_name_en`, join: ['wh'] },
     doc_type: { key: `v.doc_id::text`, code: `md.doc_code`, name: `md.doc_name_thai`, en: `md.doc_name_eng`, join: ['md'] },
@@ -48,6 +49,7 @@ const JOINS = {
                              WHERE a.customer_id = v.customer_id ORDER BY a.is_default DESC NULLS LAST, a.id LIMIT 1) ca ON true`,
     sp: `LEFT JOIN cd_salesperson sp ON sp.id = v.salesperson_id`,
     cat: `LEFT JOIN im_item_category cat ON cat.id = it.category_id`,
+    ib: `LEFT JOIN im_item_brand ib ON ib.id = it.brand_id`,
     br: `LEFT JOIN cd_branch br ON br.id = v.branch_id`,
     wh: `LEFT JOIN im_warehouse wh ON wh.id = v.warehouse_id`,
     md: `LEFT JOIN sa_module_document md ON md.id = v.doc_id`,

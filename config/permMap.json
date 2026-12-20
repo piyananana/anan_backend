@@ -159,6 +159,9 @@
  "DELETE /api/im/im_item/:id": [
   "ImItemScreen"
  ],
+ "DELETE /api/im/im_item_brand/:id": [
+  "ImItemBrandScreen"
+ ],
  "DELETE /api/im/im_item_category/:id": [
   "ImItemCategoryScreen"
  ],
@@ -852,6 +855,9 @@
  "POST /api/im/im_item/import/validate": [
   "ImItemImportScreen"
  ],
+ "POST /api/im/im_item_brand": [
+  "ImItemBrandScreen"
+ ],
  "POST /api/im/im_item_category": [
   "ImItemCategoryScreen",
   "ImResetScreen"
@@ -1532,6 +1538,9 @@
  ],
  "PUT /api/im/im_item/:id": [
   "ImItemScreen"
+ ],
+ "PUT /api/im/im_item_brand/:id": [
+  "ImItemBrandScreen"
  ],
  "PUT /api/im/im_item_category/:id": [
   "ImItemCategoryScreen"
