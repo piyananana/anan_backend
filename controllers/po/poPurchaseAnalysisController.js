@@ -1,0 +1,167 @@
+// controllers/po/poPurchaseAnalysisController.js — รายงานวิเคราะห์การซื้อ (ตารางไขว้) บน v_purchase_line (utils/purchaseLine.js)
+// user 2026-12-20 (ข้อเสนอรายงานวิเคราะห์การจัดซื้อ ระยะ 1 รายงานที่ 1) — อ่านอย่างเดียว มิเรอร์ soSalesAnalysisController
+//
+// GET /po/purchase_analysis
+//   date_from, date_to (จำเป็น) · row_dim · col_dim (none/month/quarter/year/doc_type/branch)
+//   ตัวกรอง: ผู้ขายมาตรฐาน AP (vendor_code_from/to, vendor_group_id CSV, vendor_types, branch_ids, currency_codes)
+//            สินค้า (item_code_from/to, item_ids, category_ids, brand_ids, item_types) · warehouse_ids · business_type_ids
+//            · sources (IM,AP,IM_RECV — ค่าตั้งต้นทุกแหล่ง) · line_kind (item = มีรหัสสินค้า / expense = ไม่มี)
+//            · po_link (with = มี PO / without = ไม่มี PO) · include_free (ค่าตั้งต้น 1)
+//   แถว: GROUPING SETS (แถว+คอลัมน์), (แถว), (คอลัมน์), () — จำนวนเอกสาร/ผู้ขายเป็นค่านับไม่ซ้ำ รวมข้ามช่องไม่ได้
+//   จึงให้ฐานข้อมูลคิดยอดรวมแถว/คอลัมน์/ทั้งหมดเอง (g_row/g_col = 1 คือแถวรวม)
+//
+// GET /po/purchase_analysis/lines — บรรทัดซื้อของแถวที่กด (drill_dim + drill_key, ตัวกรองชุดเดียวกัน) สูงสุด 2,000 บรรทัด
+'use strict';
+const { ensurePurchaseLineView } = require('../../utils/purchaseLine');
+const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
+const { apReportFilters } = require('../../utils/apReportFilter');
+
+// มิติ: key = รหัสสำหรับจัดกลุ่ม (text), code / name / en สำหรับแสดง, join = ตารางที่ต้องต่อเพิ่ม
+const DIMS = {
+    vendor: { key: `v.vendor_id::text`, code: `vd.vendor_code`, name: `vd.vendor_name_th`, en: `vd.vendor_name_en` },
+    vendor_group: { key: `vd.vendor_group_id::text`, code: `vg.group_code`, name: `vg.group_name_thai`, en: `vg.group_name_eng`, join: ['vg'] },
+    business_type: { key: `vd.business_type_id::text`, code: `bt.business_type_code`, name: `bt.business_type_name_thai`, en: `bt.business_type_name_eng`, join: ['bt'] },
+    item: { key: `COALESCE(v.item_id::text, 'n:' || COALESCE(v.item_name, ''))`, code: `COALESCE(it.item_code, v.item_code)`, name: `COALESCE(it.item_name_th, v.item_name)`, en: `it.item_name_en` },
+    category: { key: `it.category_id::text`, code: `cat.category_code`, name: `cat.category_name_th`, en: `cat.category_name_en`, join: ['cat'] },
+    brand: { key: `it.brand_id::text`, code: `ib.brand_code`, name: `ib.brand_name_th`, en: `ib.brand_name_en`, join: ['ib'] },
+    expense_account: { key: `v.expense_account_id::text`, code: `ga.account_code`, name: `ga.account_name_thai`, en: `ga.account_name_eng`, join: ['ga'] },
+    branch: { key: `v.branch_id::text`, code: `br.branch_code`, name: `br.branch_name_thai`, en: `br.branch_name_eng`, join: ['br'] },
+    warehouse: { key: `v.warehouse_id::text`, code: `wh.warehouse_code`, name: `wh.warehouse_name_th`, en: `wh.warehouse_name_en`, join: ['wh'] },
+    doc_type: { key: `v.doc_id::text`, code: `md.doc_code`, name: `md.doc_name_thai`, en: `md.doc_name_eng`, join: ['md'] },
+    po_link: { key: `CASE WHEN v.po_id IS NULL THEN 'N' ELSE 'Y' END`, code: `NULL::text`,
+               name: `CASE WHEN v.po_id IS NULL THEN 'ไม่ผ่านใบสั่งซื้อ' ELSE 'ผ่านใบสั่งซื้อ' END`,
+               en: `CASE WHEN v.po_id IS NULL THEN 'Without PO' ELSE 'With PO' END` },
+    month: { key: `to_char(v.doc_date, 'YYYY-MM')`, code: `to_char(v.doc_date, 'YYYY-MM')`, name: `NULL::text`, en: `NULL::text` },
+};
+const COL_DIMS = {
+    none: null,
+    month: `to_char(v.doc_date, 'YYYY-MM')`,
+    quarter: `to_char(v.doc_date, 'YYYY') || '-Q' || to_char(v.doc_date, 'Q')`,
+    year: `to_char(v.doc_date, 'YYYY')`,
+    doc_type: `md.doc_code`,
+    branch: `br.branch_code`,
+};
+const JOINS = {
+    vg: `LEFT JOIN ap_vendor_group vg ON vg.id = vd.vendor_group_id`,
+    bt: `LEFT JOIN cd_business_type bt ON bt.id = vd.business_type_id`,
+    cat: `LEFT JOIN im_item_category cat ON cat.id = it.category_id`,
+    ib: `LEFT JOIN im_item_brand ib ON ib.id = it.brand_id`,
+    ga: `LEFT JOIN gl_account ga ON ga.id = v.expense_account_id`,
+    br: `LEFT JOIN cd_branch br ON br.id = v.branch_id`,
+    wh: `LEFT JOIN im_warehouse wh ON wh.id = v.warehouse_id`,
+    md: `LEFT JOIN sa_module_document md ON md.id = v.doc_id`,
+};
+const SOURCES = ['IM', 'AP', 'IM_RECV'];
+
+// FROM + WHERE ร่วมของทั้งสอง endpoint — คืน { from, where, params }
+const buildBase = (q, dims) => {
+    const params = [q.date_from, q.date_to];
+    const where = [`v.doc_date BETWEEN $1::date AND $2::date`];
+    const need = new Set();
+    for (const d of dims) for (const j of (DIMS[d]?.join || [])) need.add(j);
+    if (dims.includes('doc_type') || q.col_dim === 'doc_type') need.add('md');
+    if (q.col_dim === 'branch') need.add('br');
+
+    const add = (sql, val) => { params.push(val); where.push(sql.replace(/\?/g, `$${params.length}`)); };
+    // ผู้ขายมาตรฐาน AP: สาขาของบรรทัดซื้อ · สกุลเงินกรองแยกด้วย currency_id (วิวไม่มี currency_code)
+    where.push(...apReportFilters(q, params, { t: null, v: 'vd', branch: 'v.branch_id', currency: null }));
+    const cur = strs(q.currency_codes ?? q.currency_code);
+    if (cur.length) add(`v.currency_id IN (SELECT id FROM cd_currency WHERE currency_code = ANY(?::text[]))`, cur);
+    const vids = ints(q.vendor_ids);
+    if (vids.length) add(`v.vendor_id = ANY(?::int[])`, vids);
+    const bt = ints(q.business_type_ids);
+    if (bt.length) add(`vd.business_type_id = ANY(?::int[])`, bt);
+    const wh = ints(q.warehouse_ids);
+    if (wh.length) add(`v.warehouse_id = ANY(?::int[])`, wh);
+    const src = strs(q.sources).filter(s => SOURCES.includes(s));
+    if (src.length) add(`v.source = ANY(?::text[])`, src);
+    if (q.line_kind === 'item') where.push(`v.item_id IS NOT NULL`);
+    if (q.line_kind === 'expense') where.push(`v.item_id IS NULL`);
+    if (q.po_link === 'with') where.push(`v.po_id IS NOT NULL`);
+    if (q.po_link === 'without') where.push(`v.po_id IS NULL`);
+    if (q.include_free === '0') where.push(`NOT v.is_free`);
+    // กรองสินค้าแล้ว บรรทัดค่าใช้จ่ายที่ไม่มีรหัสสินค้าไม่เข้าเงื่อนไขใด ๆ จึงตกไปเอง
+    where.push(...imItemFilters(q, params, 'it'));
+
+    const from = `v_purchase_line v
+        LEFT JOIN ap_vendor vd ON vd.id = v.vendor_id
+        LEFT JOIN im_item it ON it.id = v.item_id
+        ${[...need].map(j => JOINS[j]).join('\n        ')}`;
+    return { from, where, params };
+};
+
+const MEASURES = `
+        ROUND(SUM(v.qty_base), 4) AS qty,
+        ROUND(SUM(v.gross_lc), 2) AS gross,
+        ROUND(SUM(v.discount_lc), 2) AS discount,
+        ROUND(SUM(v.net_lc), 2) AS net,
+        ROUND(SUM(v.vat_lc), 2) AS vat,
+        ROUND(SUM(v.net_lc) FILTER (WHERE v.sign < 0), 2) AS return_net,
+        ROUND(SUM(v.net_lc) FILTER (WHERE NOT v.is_billed), 2) AS unbilled_net,
+        ROUND(SUM(v.net_lc) FILTER (WHERE v.po_id IS NOT NULL), 2) AS po_net,
+        ROUND(SUM(v.net_lc) FILTER (WHERE v.item_id IS NULL), 2) AS expense_net,
+        COUNT(DISTINCT v.source || ':' || COALESCE(v.im_transaction_id, v.ap_transaction_id)) FILTER (WHERE v.sign > 0) AS docs,
+        COUNT(DISTINCT v.vendor_id) AS vendors`;
+
+const badRequest = (res, msg) => res.status(400).json({ message: msg });
+
+const fetchReport = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    const rowDim = DIMS[q.row_dim] ? q.row_dim : 'vendor';
+    const colDim = Object.prototype.hasOwnProperty.call(COL_DIMS, q.col_dim) ? q.col_dim : 'none';
+    try {
+        await ensurePurchaseLineView(req.dbPool);
+        const { from, where, params } = buildBase({ ...q, col_dim: colDim }, [rowDim]);
+        const d = DIMS[rowDim];
+        const colKey = COL_DIMS[colDim] || `''`;
+        // คีย์แถว/คอลัมน์คำนวณในชั้นในก่อน แล้วจึง GROUPING SETS ด้วยชื่อคอลัมน์ (เหตุผลเดียวกับวิเคราะห์การขาย)
+        const none = colDim === 'none';
+        const r = await req.dbPool.query(`
+            SELECT rk, MIN(rcode) AS rcode, MIN(rname) AS rname, MIN(rname_en) AS rname_en,
+                   ${none ? `''::text` : 'ck'} AS ck, GROUPING(rk) AS g_row, ${none ? '1' : 'GROUPING(ck)'} AS g_col,
+                   ${MEASURES}
+              FROM (SELECT v.*, ${d.key} AS rk, ${d.code}::text AS rcode, ${d.name}::text AS rname, ${d.en}::text AS rname_en,
+                           ${colKey}::text AS ck
+                      FROM ${from}
+                     WHERE ${where.join('\n                       AND ')}) v
+             GROUP BY GROUPING SETS (${none ? '(rk), ()' : '(rk, ck), (rk), (ck), ()'})
+             ORDER BY g_row, rk NULLS LAST, ck`, params);
+        res.json({ row_dim: rowDim, col_dim: colDim, rows: r.rows });
+    } catch (err) {
+        console.error('purchase_analysis:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+const fetchLines = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    const dim = DIMS[q.drill_dim] ? q.drill_dim : null;
+    try {
+        await ensurePurchaseLineView(req.dbPool);
+        const { from, where, params } = buildBase(q, dim ? [dim] : []);
+        if (dim) {
+            if (q.drill_key === undefined || q.drill_key === '') where.push(`${DIMS[dim].key} IS NULL`);
+            else { params.push(String(q.drill_key)); where.push(`${DIMS[dim].key} = $${params.length}`); }
+        }
+        const r = await req.dbPool.query(`
+            SELECT v.source, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ap_doc_no, v.sys_doc_type, v.im_transaction_id, v.ap_transaction_id, v.is_billed,
+                   vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
+                   COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
+                   v.is_free, v.unit_code, ROUND(v.qty_base, 4) AS qty, ROUND(v.qty_doc, 4) AS qty_doc,
+                   ROUND(v.gross_lc, 2) AS gross, ROUND(v.discount_lc, 2) AS discount, ROUND(v.net_lc, 2) AS net,
+                   v.po_id, po.doc_no AS po_doc_no
+              FROM ${from}
+              LEFT JOIN po_transaction po ON po.id = v.po_id
+             WHERE ${where.join('\n               AND ')}
+             ORDER BY v.doc_date, v.doc_no
+             LIMIT 2000`, params);
+        res.json(r.rows);
+    } catch (err) {
+        console.error('purchase_analysis/lines:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+module.exports = { fetchReport, fetchLines, buildBase, DIMS };
