@@ -58,5 +58,6 @@ router.get('/po_pending_receipt_report', poPendingReceiptReportController.fetchR
 // purchase_analysis (วิเคราะห์การซื้อแบบตารางไขว้ บน v_purchase_line — อ่านอย่างเดียว) lines ต้องมาก่อน
 router.get('/purchase_analysis/lines', poPurchaseAnalysisController.fetchLines);
 router.get('/purchase_analysis', poPurchaseAnalysisController.fetchReport);
+router.get('/purchase_daily', poPurchaseAnalysisController.fetchDaily);
 
 module.exports = router;

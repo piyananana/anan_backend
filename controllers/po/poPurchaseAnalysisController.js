@@ -164,4 +164,41 @@ const fetchLines = async (req, res) => {
     }
 };
 
-module.exports = { fetchReport, fetchLines, buildBase, DIMS };
+// GET /po/purchase_daily — รายวันซื้อและประวัติการซื้อ (user 2026-12-20 รายงานที่ 3): บรรทัดซื้อทุกบรรทัดของช่วงวันที่
+// พร้อมหน่วย/จำนวนตามเอกสาร ส่วนลด ภาษี เลขที่ใบสั่งซื้อ และสถานะตั้งหนี้ — หน้าจอจัดกลุ่มรายวัน/ตามเอกสาร/ตามสินค้า/
+// ตามผู้ขายเองโดยไม่ต้องเรียกใหม่ · สูงสุด DAILY_LIMIT บรรทัด (truncated = true ถ้าเกิน)
+const DAILY_LIMIT = 20000;
+const fetchDaily = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    try {
+        await ensurePurchaseLineView(req.dbPool);
+        const { from, where, params } = buildBase(q, []);
+        params.push(DAILY_LIMIT + 1);
+        const r = await req.dbPool.query(`
+            SELECT v.source, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ap_doc_no, v.sys_doc_type, v.is_billed,
+                   v.source || ':' || COALESCE(v.im_transaction_id, v.ap_transaction_id) AS doc_key,
+                   md.doc_code, md.doc_name_thai AS doc_name, md.doc_name_eng AS doc_name_en,
+                   v.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
+                   COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
+                   v.is_free, v.unit_code,
+                   ROUND(v.qty_doc, 6) AS qty, ROUND(v.qty_base, 6) AS qty_base,
+                   ROUND(v.gross_lc, 2) AS gross, ROUND(v.discount_lc, 2) AS discount,
+                   ROUND(v.net_lc, 2) AS net, ROUND(v.vat_lc, 2) AS vat,
+                   po.doc_no AS po_doc_no, ga.account_code AS expense_account_code
+              FROM ${from}
+              LEFT JOIN sa_module_document md ON md.id = v.doc_id
+              LEFT JOIN po_transaction po ON po.id = v.po_id
+              LEFT JOIN gl_account ga ON ga.id = v.expense_account_id
+             WHERE ${where.join('\n               AND ')}
+             ORDER BY v.doc_date, v.doc_no, v.source, COALESCE(v.im_detail_id, v.ap_detail_id)
+             LIMIT $${params.length}`, params);
+        const truncated = r.rows.length > DAILY_LIMIT;
+        res.json({ truncated, limit: DAILY_LIMIT, rows: truncated ? r.rows.slice(0, DAILY_LIMIT) : r.rows });
+    } catch (err) {
+        console.error('purchase_daily:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+module.exports = { fetchReport, fetchLines, fetchDaily, buildBase, DIMS };
