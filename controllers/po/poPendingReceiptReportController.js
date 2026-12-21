@@ -14,6 +14,10 @@ const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc')
 const { apReportFilters } = require('../../utils/apReportFilter');
 const { imItemFilters, ints } = require('../../utils/imReportFilter');
 const { BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
+const { ensurePoDeliveryDate, deliveryDateSql } = require('./poTransactionController');
+
+// วันที่คาดว่าจะได้ของ (user 2026-12-21 ระยะ 3): กำหนดส่งของบรรทัด > หัว PO > วันครบกำหนดจ่าย (PO เก่าที่ยังไม่มีกำหนดส่ง)
+const EXPECTED = `COALESCE(${deliveryDateSql('pod', 'po')}, po.due_date)`;
 
 const receivedAsOfSql = (pod, dateParam) => `COALESCE((
     SELECT SUM(CASE WHEN imd.uom_qty IS NOT NULL AND imd.uom_id IS NOT DISTINCT FROM ${pod}.uom_id THEN ABS(imd.uom_qty)
@@ -27,6 +31,7 @@ const fetchReport = async (req, res) => {
     const asOf = q.as_of || today();
 
     await ensurePoPriceColumns(req.dbPool);
+    await ensurePoDeliveryDate(req.dbPool);
     const client = await req.dbPool.connect();
     try {
         const params = [asOf];
@@ -37,15 +42,15 @@ const fetchReport = async (req, res) => {
         const dateCond = (val, sql) => { if (val) { params.push(val); where.push(sql.replace('?', `$${params.length}`)); } };
         dateCond(q.po_date_from, `po.doc_date >= ?::date`);
         dateCond(q.po_date_to, `po.doc_date <= ?::date`);
-        dateCond(q.due_date_from, `po.due_date >= ?::date`);
-        dateCond(q.due_date_to, `po.due_date <= ?::date`);
+        dateCond(q.due_date_from, `${EXPECTED} >= ?::date`);
+        dateCond(q.due_date_to, `${EXPECTED} <= ?::date`);
         const vids = ints(q.vendor_ids);
         if (vids.length) { params.push(vids); where.push(`po.vendor_id = ANY($${params.length}::int[])`); }
         where.push(...apReportFilters(q, params, { t: 'po', v: 'v', code: 'po.vendor_code', currency: 'po.currency_code', branch: 'po.branch_id' }));
         const wh = ints(q.warehouse_ids);
         if (wh.length) { params.push(wh); where.push(`po.warehouse_id = ANY($${params.length}::int[])`); }
         where.push(...imItemFilters(q, params, 'ii'));
-        if (q.overdue_only === '1' || q.overdue_only === 'true') where.push(`po.due_date < $1::date`);
+        if (q.overdue_only === '1' || q.overdue_only === 'true') where.push(`${EXPECTED} < $1::date`);
 
         const result = await client.query(`
             SELECT
@@ -60,7 +65,9 @@ const fetchReport = async (req, res) => {
                 po.vendor_id, COALESCE(v.vendor_code, po.vendor_code) AS vendor_code,
                 COALESCE(v.vendor_name_th, po.vendor_name_th) AS vendor_name_th, v.vendor_name_en,
                 po.warehouse_id, w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
-                CASE WHEN po.due_date IS NOT NULL AND po.due_date < $1::date THEN ($1::date - po.due_date) ELSE 0 END AS overdue_days,
+                to_char(${EXPECTED}, 'YYYY-MM-DD') AS expected_date,
+                CASE WHEN ${deliveryDateSql('pod', 'po')} IS NOT NULL THEN 'delivery' WHEN po.due_date IS NOT NULL THEN 'due' END AS expected_src,
+                CASE WHEN ${EXPECTED} < $1::date THEN ($1::date - ${EXPECTED}) ELSE 0 END AS overdue_days,
                 (SELECT string_agg(DISTINCT imt.doc_no, ', ')
                    FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
                   WHERE imd.ref_po_detail_id = pod.id
@@ -90,8 +97,8 @@ const fetchReport = async (req, res) => {
         }
         const sortAsc = q.sort_due_date !== 'desc';
         rows.sort((a, b) => {
-            const da = a.due_date ? new Date(a.due_date).getTime() : Infinity;
-            const db = b.due_date ? new Date(b.due_date).getTime() : Infinity;
+            const da = a.expected_date ? new Date(a.expected_date).getTime() : Infinity;
+            const db = b.expected_date ? new Date(b.expected_date).getTime() : Infinity;
             if (da !== db) return sortAsc ? da - db : db - da;
             return (a.po_doc_no || '').localeCompare(b.po_doc_no || '') || a.line_no - b.line_no;
         });

@@ -3,7 +3,8 @@
 //   จำนวนรับ = ใบรับสินค้า Posted/Received ที่อ้างอิงบรรทัด (ref_po_detail_id) ทุกวันที่ เป็นหน่วยของบรรทัด PO
 //   (สูตรเดียวกับรายงานจัดซื้อสินค้าค้างรับ) · วันรับครั้งแรก/ล่าสุด · จำนวนครั้งที่รับ · วันจาก PO ถึงรับครั้งแรก/ครบ
 //   มูลค่า (สกุลเงินหลัก) = จำนวน × ราคาสุทธิต่อหน่วยของบรรทัด PO × อัตราแลกเปลี่ยนของ PO
-//   ยังไม่มีวันที่ผู้ขายสัญญาส่งของต่อบรรทัด (ระยะ 3) จึงวัดได้แค่รับครบไหมและใช้กี่วัน ยังวัดส่งตรงเวลาไม่ได้
+//   ระยะ 3 (2026-12-21): กำหนดส่ง = บรรทัด > หัว PO (ว่าง = วัดตรงเวลาไม่ได้) · qty_on_time = จำนวนที่รับภายในกำหนดส่ง
+//   late_days = วันรับครบ − กำหนดส่ง (บรรทัดยังไม่ครบและเลยกำหนด = ณ วันนี้ − กำหนดส่ง)
 // GET /po/vendor_delivery?date_from&date_to (วันที่ PO) + ตัวกรองผู้ขายมาตรฐาน AP + warehouse_ids + ตัวกรองสินค้า
 'use strict';
 
@@ -11,6 +12,7 @@ const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { apReportFilters } = require('../../utils/apReportFilter');
 const { imItemFilters, ints } = require('../../utils/imReportFilter');
+const { ensurePoDeliveryDate, deliveryDateSql } = require('./poTransactionController');
 
 const LIMIT = 20000;
 
@@ -19,6 +21,7 @@ const fetchReport = async (req, res) => {
     if (!q.date_from || !q.date_to) return res.status(400).json({ message: 'ต้องระบุช่วงวันที่' });
     try {
         await ensurePoPriceColumns(req.dbPool);
+        await ensurePoDeliveryDate(req.dbPool);
         const params = [q.date_from, q.date_to, today()];
         const where = [
             `po.status IN ('Approved', 'PartiallyReceived', 'FullyReceived', 'Closed')`,
@@ -42,6 +45,9 @@ const fetchReport = async (req, res) => {
                    to_char(g.first_date, 'YYYY-MM-DD') AS first_date, to_char(g.last_date, 'YYYY-MM-DD') AS last_date,
                    (g.first_date - po.doc_date) AS days_first, (g.last_date - po.doc_date) AS days_last,
                    ($3::date - po.doc_date) AS age_days,
+                   to_char(${deliveryDateSql('pod', 'po')}, 'YYYY-MM-DD') AS promised_date,
+                   (${deliveryDateSql('pod', 'po')} - po.doc_date) AS promised_days,
+                   COALESCE(g.qty_on_time, 0) AS qty_on_time,
                    ROUND(${netUnitPriceSql('pod.unit_price_fc', 'pod', 'po')} * COALESCE(po.exchange_rate, 1), 6) AS unit_price_lc
               FROM po_transaction_detail pod
               JOIN po_transaction po ON po.id = pod.header_id
@@ -51,7 +57,10 @@ const fetchReport = async (req, res) => {
               LEFT JOIN LATERAL (
                   SELECT SUM(CASE WHEN imd.uom_qty IS NOT NULL AND imd.uom_id IS NOT DISTINCT FROM pod.uom_id THEN ABS(imd.uom_qty)
                                   ELSE ABS(imd.qty) / NULLIF(pod.conversion_factor, 0) END) AS qty,
-                         COUNT(DISTINCT imt.id) AS docs, MIN(imt.doc_date) AS first_date, MAX(imt.doc_date) AS last_date
+                         COUNT(DISTINCT imt.id) AS docs, MIN(imt.doc_date) AS first_date, MAX(imt.doc_date) AS last_date,
+                         SUM(CASE WHEN imt.doc_date <= ${deliveryDateSql('pod', 'po')}
+                                  THEN (CASE WHEN imd.uom_qty IS NOT NULL AND imd.uom_id IS NOT DISTINCT FROM pod.uom_id THEN ABS(imd.uom_qty)
+                                             ELSE ABS(imd.qty) / NULLIF(pod.conversion_factor, 0) END) END) AS qty_on_time
                     FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
                    WHERE imd.ref_po_detail_id = pod.id AND imt.status IN ('Posted', 'Received')
               ) g ON true

@@ -9,6 +9,7 @@
 // (มิเรอร์ paid/applied guard ที่ใช้ทั่วทั้งระบบสำหรับ "จะย้อนไม่ได้ถ้ามีอะไรอ้างอิงไปแล้ว")
 'use strict';
 
+const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { generateDocNo } = require('../im/imTransactionController');
 const { getBaseCurrencyCode, BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -30,6 +31,13 @@ const normalizePoLines = async (client, details) => {
     }
 };
 const KIND = 'PO';
+// คอลัมน์กำหนดส่ง (หัว + บรรทัด) สำหรับรายงานที่อาจถูกเรียกก่อนหน้าจอ PO — ดู ensurePoTransactionTable
+const ensurePoDeliveryDate = makeEnsureOnce([['po_transaction', 'delivery_date'], ['po_transaction_detail', 'delivery_date']], async (db) => {
+    await db.query(`ALTER TABLE po_transaction ADD COLUMN IF NOT EXISTS delivery_date DATE`);
+    await db.query(`ALTER TABLE po_transaction_detail ADD COLUMN IF NOT EXISTS delivery_date DATE`);
+}, { strict: false });
+// วันที่คาดว่าจะได้ของของบรรทัด: กำหนดส่งของบรรทัด > หัวเอกสาร (ว่างทั้งคู่ = null)
+const deliveryDateSql = (pod, po) => `COALESCE(${pod}.delivery_date, ${po}.delivery_date)`;
 
 const ensurePoTransactionTable = async (client) => {
     await client.query(`
@@ -104,6 +112,10 @@ const ensurePoTransactionTable = async (client) => {
     await ensurePoPriceColumns(client);
     // ระยะเครดิต (เดือน/วัน) ของใบสั่งซื้อ — ค่าเริ่มต้นจากผู้ขาย แก้ได้ (แบบ AR/AP); ใบตั้งหนี้ที่ GRN สร้างใช้ค่านี้
     await client.query(`ALTER TABLE po_transaction ADD COLUMN IF NOT EXISTS credit_term_months INTEGER, ADD COLUMN IF NOT EXISTS credit_term_days INTEGER`);
+    // วันที่สัญญาส่งของ (user 2026-12-21 วิเคราะห์การจัดซื้อ ระยะ 3) — หัวเอกสาร = ค่าตั้งต้นของทุกบรรทัด, บรรทัดว่าง = ตามหัว
+    // (ใช้ COALESCE(d.delivery_date, t.delivery_date)) ต่างจาก due_date ซึ่งเป็นวันครบกำหนดจ่ายตามเครดิตเทอม
+    await client.query(`ALTER TABLE po_transaction ADD COLUMN IF NOT EXISTS delivery_date DATE`);
+    await client.query(`ALTER TABLE po_transaction_detail ADD COLUMN IF NOT EXISTS delivery_date DATE`);
 };
 // ระยะเครดิต: จำนวนเต็มไม่ติดลบ, ว่าง = null
 const termInt = (v) => {
@@ -112,8 +124,10 @@ const termInt = (v) => {
     return Number.isFinite(n) && n >= 0 ? n : null;
 };
 const savePoCreditTerm = (client, id, header) => client.query(
-    `UPDATE po_transaction SET credit_term_months=$1, credit_term_days=$2 WHERE id=$3`,
-    [termInt(header.credit_term_months), termInt(header.credit_term_days), id]);
+    `UPDATE po_transaction SET credit_term_months=$1, credit_term_days=$2, delivery_date=$4 WHERE id=$3`,
+    [termInt(header.credit_term_months), termInt(header.credit_term_days), id, header.delivery_date || null]);
+const saveLineDelivery = (client, lineId, d) => client.query(
+    `UPDATE po_transaction_detail SET delivery_date=$2 WHERE id=$1`, [lineId, d.delivery_date || null]);
 
 // --- Fetch helpers ---
 const fetchRowById = async (pool, id) => {
@@ -283,6 +297,7 @@ const createTransaction = async (req, res) => {
                     uploadedBy: header.created_by || null,
                 });
             }
+            await saveLineDelivery(client, newDetailRes.rows[0].id, d);
         }
         await saveOrderTotals(client, 'po_transaction', headerId, totalQty, amts);
         for (const prId of affectedPrIds) { await refreshPrStatus(client, prId); }
@@ -376,6 +391,7 @@ const updateTransaction = async (req, res) => {
                     WHERE id=$11
                 `, [lineNo++, d.item_id, d.item_code || null, d.item_name || null, d.uom_id || null,
                     qty, price, amt.netLc, d.description || null, d.ref_pr_detail_id || null, d.id, discountPercent, vatType, vatRate, d.conversion_factor ?? 1]);
+                await saveLineDelivery(client, d.id, d);
             } else {
                 const newDetailRes = await client.query(`
                     INSERT INTO po_transaction_detail
@@ -392,6 +408,7 @@ const updateTransaction = async (req, res) => {
                         uploadedBy: header.updated_by || null,
                     });
                 }
+                await saveLineDelivery(client, newDetailRes.rows[0].id, d);
             }
         }
         await saveOrderTotals(client, 'po_transaction', id, totalQty, amts);
@@ -755,6 +772,8 @@ const refreshPoStatus = async (client, poTransactionId) => {
 
 module.exports = {
     ensurePoTransactionTable,
+    ensurePoDeliveryDate,
+    deliveryDateSql,
     fetchRows, fetchRow, fetchRowById, fetchReceivableLines,
     createTransaction, updateTransaction, submitTransaction, approveTransaction, rejectTransaction, fetchMyPending,
     closeTransaction, closePoInTx, voidTransaction, deleteTransaction, reverseTransaction,
