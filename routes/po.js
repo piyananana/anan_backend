@@ -9,6 +9,7 @@ const poPendingReceiptReportController = require('../controllers/po/poPendingRec
 const poBulkCloseController = require('../controllers/po/poBulkCloseController');
 const poPurchaseAnalysisController = require('../controllers/po/poPurchaseAnalysisController');
 const poVendorDeliveryController = require('../controllers/po/poVendorDeliveryController');
+const poPurchaseProcessController = require('../controllers/po/poPurchaseProcessController');
 
 // po_transaction (ใบสั่งซื้อ — Draft->Approved->[PartiallyReceived/FullyReceived คำนวณอัตโนมัติจาก GRN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี GRN อ้างอิงแล้ว) receivable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -62,5 +63,9 @@ router.get('/purchase_analysis', poPurchaseAnalysisController.fetchReport);
 router.get('/purchase_daily', poPurchaseAnalysisController.fetchDaily);
 router.get('/purchase_price', poPurchaseAnalysisController.fetchPrice);
 router.get('/vendor_delivery', poVendorDeliveryController.fetchReport);
+router.get('/price_match', poPurchaseAnalysisController.fetchPriceMatch);
+router.get('/cycle_time', poPurchaseProcessController.fetchCycleTime);
+router.get('/payment_terms', poPurchaseProcessController.fetchPaymentTerms);
+router.get('/commitments', poPurchaseProcessController.fetchCommitments);
 
 module.exports = router;

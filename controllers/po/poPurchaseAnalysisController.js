@@ -15,6 +15,7 @@
 const { ensurePurchaseLineView } = require('../../utils/purchaseLine');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
 const { apReportFilters } = require('../../utils/apReportFilter');
+const { netUnitPriceSql } = require('../../utils/vatCalc');
 
 // มิติ: key = รหัสสำหรับจัดกลุ่ม (text), code / name / en สำหรับแสดง, join = ตารางที่ต้องต่อเพิ่ม
 const DIMS = {
@@ -32,6 +33,8 @@ const DIMS = {
                name: `CASE WHEN v.po_id IS NULL THEN 'ไม่ผ่านใบสั่งซื้อ' ELSE 'ผ่านใบสั่งซื้อ' END`,
                en: `CASE WHEN v.po_id IS NULL THEN 'Without PO' ELSE 'With PO' END` },
     month: { key: `to_char(v.doc_date, 'YYYY-MM')`, code: `to_char(v.doc_date, 'YYYY-MM')`, name: `NULL::text`, en: `NULL::text` },
+    // ผู้บันทึกเอกสาร (ใบรับสินค้า IM หรือใบตั้งหนี้ AP ที่บันทึกเอง) — รายงานซื้อไม่ผ่านใบสั่งซื้อ
+    creator: { key: `v.created_by`, code: `v.created_by`, name: `NULL::text`, en: `NULL::text` },
 };
 const COL_DIMS = {
     none: null,
@@ -103,7 +106,17 @@ const MEASURES = `
         ROUND(SUM(v.net_lc) FILTER (WHERE v.po_id IS NOT NULL), 2) AS po_net,
         ROUND(SUM(v.net_lc) FILTER (WHERE v.item_id IS NULL), 2) AS expense_net,
         COUNT(DISTINCT v.source || ':' || COALESCE(v.im_transaction_id, v.ap_transaction_id)) FILTER (WHERE v.sign > 0) AS docs,
-        COUNT(DISTINCT v.vendor_id) AS vendors`;
+        COUNT(DISTINCT v.vendor_id) AS vendors,
+        -- ส่วนลด/ส่งคืน/เพิ่มหนี้ (ระยะ 2): ยอดซื้อก่อนส่วนลดของบรรทัดซื้อ · ส่วนลดรับภายหลัง IM '20' / AP '30' ·
+        -- ส่งคืน IM '15' / ลดหนี้ AP '55' · เพิ่มหนี้ IM '25' / AP '35','50' — ยอดส่วนลด/ส่งคืนเป็นบวก
+        ROUND(SUM(v.gross_lc) FILTER (WHERE v.sign > 0 AND v.sys_doc_type NOT IN ('25', '35', '50')), 2) AS purch_gross,
+        ROUND(SUM(v.net_lc) FILTER (WHERE v.sign > 0 AND v.sys_doc_type NOT IN ('25', '35', '50')), 2) AS purch_net,
+        ROUND(-SUM(v.net_lc) FILTER (WHERE v.sys_doc_type IN ('20', '30')), 2) AS disc_note,
+        ROUND(-SUM(v.net_lc) FILTER (WHERE v.sys_doc_type IN ('15', '55')), 2) AS return_goods,
+        ROUND(-SUM(v.qty_base) FILTER (WHERE v.sys_doc_type IN ('15', '55')), 4) AS return_qty,
+        COUNT(DISTINCT v.source || ':' || COALESCE(v.im_transaction_id, v.ap_transaction_id)) FILTER (WHERE v.sys_doc_type IN ('15', '55')) AS return_docs,
+        ROUND(SUM(v.net_lc) FILTER (WHERE v.sys_doc_type IN ('25', '35', '50')), 2) AS debit_note,
+        COUNT(DISTINCT v.source || ':' || COALESCE(v.im_transaction_id, v.ap_transaction_id)) FILTER (WHERE v.sign > 0 AND v.po_id IS NULL) AS docs_no_po`;
 
 const badRequest = (res, msg) => res.status(400).json({ message: msg });
 
@@ -261,4 +274,44 @@ const fetchPrice = async (req, res) => {
     }
 };
 
-module.exports = { fetchReport, fetchLines, fetchDaily, fetchPrice, buildBase, DIMS };
+// GET /po/price_match — ราคาไม่ตรงกัน PO / รับสินค้า / ใบแจ้งหนี้ (user 2026-12-21 ระยะ 2 รายงานที่ 1)
+//   บรรทัดรับสินค้า ('10','11','12','14') ที่อ้างบรรทัดใบสั่งซื้อ ในช่วงวันที่ (วันที่ตั้งหนี้ / วันที่รับถ้ายังไม่ตั้งหนี้)
+//   ราคาต่อหน่วยหลัก บาท ก่อน VAT หลังส่วนลด: PO = ราคาสุทธิบรรทัด PO ÷ ตัวคูณหน่วย × อัตรา PO · รับ = ราคาที่กรอกในใบรับ ·
+//   ใบแจ้งหนี้ = ยอดบรรทัดใบตั้งหนี้ (ว่างถ้ายังไม่ตั้งหนี้) — ผลต่างจากอัตราแลกเปลี่ยนรวมอยู่ในผลต่างราคา
+//   จำนวน: สั่ง (หน่วยหลัก) เทียบรับสะสมของบรรทัด PO ทั้งหมด
+const fetchPriceMatch = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
+    try {
+        await ensurePurchaseLineView(req.dbPool);
+        const { from, where, params } = buildBase({ ...q, line_kind: 'item' }, []);
+        where.push(`v.po_detail_id IS NOT NULL`, `v.sys_doc_type IN ('10', '11', '12', '14')`, `v.qty_base > 0`);
+        const r = await req.dbPool.query(`
+            SELECT v.source, v.is_billed, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ap_doc_no, v.sys_doc_type,
+                   v.im_transaction_id, v.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
+                   v.item_id, COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
+                   u.uom_code AS base_uom, v.is_free, ROUND(v.qty_base, 4) AS qty,
+                   po.id AS po_id, po.doc_no AS po_doc_no, to_char(po.doc_date, 'YYYY-MM-DD') AS po_date,
+                   ROUND(${netUnitPriceSql('pod.unit_price_fc', 'pod', 'po')} / NULLIF(COALESCE(pod.conversion_factor, 1), 0) * COALESCE(po.exchange_rate, 1), 6) AS po_price,
+                   ROUND(v.recv_net_lc / v.qty_base, 6) AS recv_price,
+                   CASE WHEN v.is_billed THEN ROUND(v.net_lc / v.qty_base, 6) END AS bill_price,
+                   ROUND(pod.qty_ordered * COALESCE(pod.conversion_factor, 1), 4) AS po_qty_base,
+                   ROUND(COALESCE((SELECT SUM(ABS(x.qty)) FROM im_transaction_detail x JOIN im_transaction xt ON xt.id = x.header_id
+                                    WHERE x.ref_po_detail_id = pod.id AND xt.status IN ('Posted', 'Received')), 0), 4) AS po_recv_base,
+                   po.currency_code AS po_currency, po.exchange_rate AS po_rate
+              FROM ${from}
+              JOIN po_transaction_detail pod ON pod.id = v.po_detail_id
+              JOIN po_transaction po ON po.id = pod.header_id
+              LEFT JOIN im_uom u ON u.id = it.base_uom_id
+             WHERE ${where.join('\n               AND ')}
+             ORDER BY v.doc_date, v.doc_no
+             LIMIT 20001`, params);
+        const truncated = r.rows.length > 20000;
+        res.json({ truncated, limit: 20000, rows: truncated ? r.rows.slice(0, 20000) : r.rows });
+    } catch (err) {
+        console.error('price_match:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+module.exports = { fetchReport, fetchLines, fetchDaily, fetchPrice, fetchPriceMatch, buildBase, DIMS };
