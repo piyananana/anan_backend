@@ -1786,6 +1786,9 @@
  "PUT /api/po/return_reason/:id": [
   "PoReturnReasonScreen"
  ],
+ "PUT /api/po/vendor_scorecard/setting": [
+  "PoVendorScorecardScreen"
+ ],
  "PUT /api/sa/access_review/sod_rule/:id": [
   "SaAccessReviewReportScreen"
  ],

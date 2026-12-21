@@ -12,11 +12,9 @@ const { ensurePoInspectionSchema, INSPECT_TYPES } = require('../../utils/poInspe
 
 const LIMIT = 20000;
 
-const fetchReport = async (req, res) => {
-    const q = req.query;
-    if (!q.date_from || !q.date_to) return res.status(400).json({ message: 'ต้องระบุช่วงวันที่' });
-    try {
-        await ensurePoInspectionSchema(req.dbPool);
+// บรรทัดรับตามเงื่อนไข — ใช้ร่วมกับคะแนนผู้ขาย (poVendorScorecardController) · คืน { rows, truncated }
+const queryLines = async (db, q) => {
+        await ensurePoInspectionSchema(db);
         const params = [q.date_from, q.date_to, INSPECT_TYPES];
         const where = [
             `t.status IN ('Posted', 'Received')`,
@@ -33,7 +31,7 @@ const fetchReport = async (req, res) => {
         where.push(...imItemFilters(q, params, 'ii'));
         params.push(LIMIT + 1);
 
-        const r = await req.dbPool.query(`
+        const r = await db.query(`
             SELECT t.id AS im_id, t.doc_no, to_char(t.doc_date, 'YYYY-MM-DD') AS doc_date, md.sys_doc_type, md.doc_code,
                    t.inspection_result, t.inspection_note, t.inspected_by, to_char(t.inspected_date, 'YYYY-MM-DD') AS inspected_date,
                    t.vendor_id, COALESCE(v.vendor_code, t.vendor_code) AS vendor_code,
@@ -61,11 +59,19 @@ const fetchReport = async (req, res) => {
              ORDER BY t.doc_date, t.doc_no, dt.line_no
              LIMIT $${params.length}`, params);
         const truncated = r.rows.length > LIMIT;
-        res.json({ truncated, limit: LIMIT, rows: truncated ? r.rows.slice(0, LIMIT) : r.rows });
+        return { truncated, rows: truncated ? r.rows.slice(0, LIMIT) : r.rows };
+};
+
+const fetchReport = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return res.status(400).json({ message: 'ต้องระบุช่วงวันที่' });
+    try {
+        const { truncated, rows } = await queryLines(req.dbPool, q);
+        res.json({ truncated, limit: LIMIT, rows });
     } catch (err) {
         console.error('receiving_inspection:', err);
         res.status(500).json({ message: err.message });
     }
 };
 
-module.exports = { fetchReport };
+module.exports = { fetchReport, queryLines, LIMIT };

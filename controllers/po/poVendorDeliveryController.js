@@ -16,12 +16,10 @@ const { ensurePoDeliveryDate, deliveryDateSql } = require('./poTransactionContro
 
 const LIMIT = 20000;
 
-const fetchReport = async (req, res) => {
-    const q = req.query;
-    if (!q.date_from || !q.date_to) return res.status(400).json({ message: 'ต้องระบุช่วงวันที่' });
-    try {
-        await ensurePoPriceColumns(req.dbPool);
-        await ensurePoDeliveryDate(req.dbPool);
+// บรรทัด PO ตามเงื่อนไข — ใช้ร่วมกับคะแนนผู้ขาย (poVendorScorecardController) · คืน { rows, truncated }
+const queryLines = async (db, q) => {
+        await ensurePoPriceColumns(db);
+        await ensurePoDeliveryDate(db);
         const params = [q.date_from, q.date_to, today()];
         const where = [
             `po.status IN ('Approved', 'PartiallyReceived', 'FullyReceived', 'Closed')`,
@@ -35,7 +33,7 @@ const fetchReport = async (req, res) => {
         where.push(...imItemFilters(q, params, 'ii'));
         params.push(LIMIT + 1);
 
-        const r = await req.dbPool.query(`
+        const r = await db.query(`
             SELECT po.id AS po_id, po.doc_no AS po_doc_no, to_char(po.doc_date, 'YYYY-MM-DD') AS po_date, po.status AS po_status,
                    po.vendor_id, COALESCE(v.vendor_code, po.vendor_code) AS vendor_code,
                    COALESCE(v.vendor_name_th, po.vendor_name_th) AS vendor_name_th, v.vendor_name_en,
@@ -68,11 +66,19 @@ const fetchReport = async (req, res) => {
              ORDER BY po.doc_date, po.doc_no, pod.line_no
              LIMIT $${params.length}`, params);
         const truncated = r.rows.length > LIMIT;
-        res.json({ as_of: today(), truncated, limit: LIMIT, rows: truncated ? r.rows.slice(0, LIMIT) : r.rows });
+        return { truncated, rows: truncated ? r.rows.slice(0, LIMIT) : r.rows };
+};
+
+const fetchReport = async (req, res) => {
+    const q = req.query;
+    if (!q.date_from || !q.date_to) return res.status(400).json({ message: 'ต้องระบุช่วงวันที่' });
+    try {
+        const { truncated, rows } = await queryLines(req.dbPool, q);
+        res.json({ as_of: today(), truncated, limit: LIMIT, rows });
     } catch (err) {
         console.error('vendor_delivery:', err);
         res.status(500).json({ message: err.message });
     }
 };
 
-module.exports = { fetchReport };
+module.exports = { fetchReport, queryLines, LIMIT };

@@ -65,6 +65,10 @@ router.get('/purchase_daily', poPurchaseAnalysisController.fetchDaily);
 router.get('/purchase_price', poPurchaseAnalysisController.fetchPrice);
 router.get('/vendor_delivery', poVendorDeliveryController.fetchReport);
 router.get('/receiving_inspection', require('../controllers/po/poReceivingInspectionController').fetchReport); // ผลการตรวจรับ (ระยะ 3)
+// คะแนนผู้ขาย (ระยะ 3) — /setting ต้องมาก่อน path อื่นที่ขึ้นต้นเหมือนกัน
+router.get('/vendor_scorecard/setting', require('../controllers/po/poVendorScorecardController').fetchSetting);
+router.put('/vendor_scorecard/setting', require('../controllers/po/poVendorScorecardController').updateSetting);
+router.get('/vendor_scorecard', require('../controllers/po/poVendorScorecardController').fetchReport);
 router.get('/price_match', poPurchaseAnalysisController.fetchPriceMatch);
 router.get('/cycle_time', poPurchaseProcessController.fetchCycleTime);
 router.get('/payment_terms', poPurchaseProcessController.fetchPaymentTerms);
