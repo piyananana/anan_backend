@@ -20,6 +20,7 @@ const generateDocNo = (client, docId, date, branchId = null) => require('../../u
 // (menu_id, doc_type=doc_code) ผ่าน sa_module_approver เดียวกับที่ ap_payment_run ใช้
 // คิวเก็บที่ตารางกลาง doc_approval (utils/docApproval.js, doc_kind 'AP_TXN') — ตาราง ap_transaction_approval เดิมเลิกใช้แล้ว
 const DA = require('../../utils/docApproval');
+const { saveApReturnReason } = require('../../utils/poReturnReason');
 const KIND = 'AP_TXN';
 const ensureApprovalSchema = async (pool) => {
     await pool.query(`ALTER TABLE ap_transaction ADD COLUMN IF NOT EXISTS approval_mode VARCHAR(10) DEFAULT 'ALL'`);
@@ -1508,6 +1509,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
     await saveCreditTerm(client, newHeaderId, header);
     // ใบมัดจำ/ใบตั้งหนี้อ้างอิงใบสั่งซื้อ (utils/depositRef.js)
     await saveDepositRef(client, 'ap', newHeaderId, header);
+    await saveApReturnReason(client, newHeaderId, header); // เหตุผลการส่งคืน/ลดหนี้ ('30'/'55') — utils/poReturnReason.js
 
     // Insert details — expense_account_id = บัญชีที่ใช้ลงบัญชีของบรรทัด (เลือกได้ ค่าเริ่มต้นจากประเภทเอกสาร) + มิติของบรรทัด
     await ensureDetailDimColumns(client, 'ap_transaction_detail');
@@ -1714,6 +1716,7 @@ const updateTransaction = async (req, res) => {
         ]);
         await saveCreditTerm(client, id, header);
         await saveDepositRef(client, 'ap', id, header);
+        await saveApReturnReason(client, id, header);
 
         // คืนยอดคงค้างของใบตั้งหนี้ตาม apply เดิม (เดิมลบ apply โดยไม่คืนยอด ทำให้ยอดค้างของใบตั้งหนี้ผิด)
         await adjustInvoiceBalances(client, id, -1);

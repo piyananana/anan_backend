@@ -16,8 +16,11 @@ const { ensurePurchaseLineView } = require('../../utils/purchaseLine');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
 const { apReportFilters } = require('../../utils/apReportFilter');
 const { netUnitPriceSql } = require('../../utils/vatCalc');
+const { ensurePoReturnReasonSchema } = require('../../utils/poReturnReason');
 
 // มิติ: key = รหัสสำหรับจัดกลุ่ม (text), code / name / en สำหรับแสดง, join = ตารางที่ต้องต่อเพิ่ม
+// ส่งคืน IM '15' / AP '55' · ส่วนลดรับ IM '20' / AP '30' (สอดคล้อง MEASURES return_goods / disc_note)
+const RET_ONLY = `CASE WHEN v.sys_doc_type IN ('15', '20', '30', '55') THEN `;
 const DIMS = {
     vendor: { key: `v.vendor_id::text`, code: `vd.vendor_code`, name: `vd.vendor_name_th`, en: `vd.vendor_name_en` },
     vendor_group: { key: `vd.vendor_group_id::text`, code: `vg.group_code`, name: `vg.group_name_thai`, en: `vg.group_name_eng`, join: ['vg'] },
@@ -35,6 +38,10 @@ const DIMS = {
     month: { key: `to_char(v.doc_date, 'YYYY-MM')`, code: `to_char(v.doc_date, 'YYYY-MM')`, name: `NULL::text`, en: `NULL::text` },
     // ผู้บันทึกเอกสาร (ใบรับสินค้า IM หรือใบตั้งหนี้ AP ที่บันทึกเอง) — รายงานซื้อไม่ผ่านใบสั่งซื้อ
     creator: { key: `v.created_by`, code: `v.created_by`, name: `NULL::text`, en: `NULL::text` },
+    // เหตุผลการส่งคืน/ลดหนี้ (ระยะ 3, utils/poReturnReason.js): หัว IM '15'/'20' ก่อน แล้ว AP '30'/'55'
+    // บรรทัดที่ไม่ใช่ส่งคืน/ลดหนี้ → กลุ่ม '-' · ส่งคืน/ลดหนี้ที่ไม่ได้เลือกเหตุผล → NULL (ไม่ระบุ)
+    reason: { key: `${RET_ONLY}rr.id::text ELSE '-' END`, code: `rr.reason_code`, name: `rr.reason_name_thai`, en: `rr.reason_name_eng`, join: ['rr'] },
+    reason_cat: { key: `${RET_ONLY}rr.category ELSE '-' END`, code: `rr.category`, name: `NULL::text`, en: `NULL::text`, join: ['rr'] },
 };
 const COL_DIMS = {
     none: null,
@@ -55,6 +62,9 @@ const JOINS = {
     br: `LEFT JOIN cd_branch br ON br.id = v.branch_id`,
     wh: `LEFT JOIN im_warehouse wh ON wh.id = v.warehouse_id`,
     md: `LEFT JOIN sa_module_document md ON md.id = v.doc_id`,
+    rr: `LEFT JOIN im_transaction rit ON rit.id = v.im_transaction_id
+        LEFT JOIN ap_transaction rat ON rat.id = v.ap_transaction_id
+        LEFT JOIN po_return_reason rr ON rr.id = COALESCE(rit.po_return_reason_id, rat.po_return_reason_id)`,
 };
 const SOURCES = ['IM', 'AP', 'IM_RECV'];
 
@@ -66,6 +76,8 @@ const buildBase = (q, dims) => {
     for (const d of dims) for (const j of (DIMS[d]?.join || [])) need.add(j);
     if (dims.includes('doc_type') || q.col_dim === 'doc_type') need.add('md');
     if (q.col_dim === 'branch') need.add('br');
+    const rids = ints(q.reason_ids);
+    if (rids.length || q.with_reason === '1') need.add('rr');
 
     const add = (sql, val) => { params.push(val); where.push(sql.replace(/\?/g, `$${params.length}`)); };
     // ผู้ขายมาตรฐาน AP: สาขาของบรรทัดซื้อ · สกุลเงินกรองแยกด้วย currency_id (วิวไม่มี currency_code)
@@ -85,6 +97,8 @@ const buildBase = (q, dims) => {
     if (q.po_link === 'with') where.push(`v.po_id IS NOT NULL`);
     if (q.po_link === 'without') where.push(`v.po_id IS NULL`);
     if (q.include_free === '0') where.push(`NOT v.is_free`);
+    // กรองเหตุผล — เหลือเฉพาะส่งคืน/ลดหนี้ที่มีเหตุผลนั้น
+    if (rids.length) add(`rr.id = ANY(?::int[])`, rids);
     // กรองสินค้าแล้ว บรรทัดค่าใช้จ่ายที่ไม่มีรหัสสินค้าไม่เข้าเงื่อนไขใด ๆ จึงตกไปเอง
     where.push(...imItemFilters(q, params, 'it'));
 
@@ -127,6 +141,7 @@ const fetchReport = async (req, res) => {
     const colDim = Object.prototype.hasOwnProperty.call(COL_DIMS, q.col_dim) ? q.col_dim : 'none';
     try {
         await ensurePurchaseLineView(req.dbPool);
+        await ensurePoReturnReasonSchema(req.dbPool);
         const { from, where, params } = buildBase({ ...q, col_dim: colDim }, [rowDim]);
         const d = DIMS[rowDim];
         const colKey = COL_DIMS[colDim] || `''`;
@@ -155,7 +170,8 @@ const fetchLines = async (req, res) => {
     const dim = DIMS[q.drill_dim] ? q.drill_dim : null;
     try {
         await ensurePurchaseLineView(req.dbPool);
-        const { from, where, params } = buildBase(q, dim ? [dim] : []);
+        await ensurePoReturnReasonSchema(req.dbPool);
+        const { from, where, params } = buildBase({ ...q, with_reason: '1' }, dim ? [dim] : []);
         if (dim) {
             if (q.drill_key === undefined || q.drill_key === '') where.push(`${DIMS[dim].key} IS NULL`);
             else { params.push(String(q.drill_key)); where.push(`${DIMS[dim].key} = $${params.length}`); }
@@ -166,7 +182,8 @@ const fetchLines = async (req, res) => {
                    COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
                    v.is_free, v.unit_code, ROUND(v.qty_base, 4) AS qty, ROUND(v.qty_doc, 4) AS qty_doc,
                    ROUND(v.gross_lc, 2) AS gross, ROUND(v.discount_lc, 2) AS discount, ROUND(v.net_lc, 2) AS net,
-                   v.po_id, po.doc_no AS po_doc_no
+                   v.po_id, po.doc_no AS po_doc_no,
+                   rr.reason_code, rr.reason_name_thai AS reason_name, rr.reason_name_eng AS reason_name_en
               FROM ${from}
               LEFT JOIN po_transaction po ON po.id = v.po_id
              WHERE ${where.join('\n               AND ')}
@@ -188,6 +205,7 @@ const fetchDaily = async (req, res) => {
     if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
     try {
         await ensurePurchaseLineView(req.dbPool);
+        await ensurePoReturnReasonSchema(req.dbPool);
         const { from, where, params } = buildBase(q, []);
         params.push(DAILY_LIMIT + 1);
         const r = await req.dbPool.query(`
@@ -227,6 +245,7 @@ const fetchPrice = async (req, res) => {
     if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
     try {
         await ensurePurchaseLineView(req.dbPool);
+        await ensurePoReturnReasonSchema(req.dbPool);
         const { from, where, params } = buildBase({ ...q, line_kind: 'item', include_free: '0' }, []);
         // เฉพาะเอกสารซื้อ (IM รับสินค้า '10','11','12','14' / AP ใบตั้งหนี้ '10') — เพิ่มหนี้ ('25', AP '35','50') เป็นการปรับราคา
         // ย้อนหลัง จำนวนในเอกสารไม่ใช่จำนวนที่ซื้อ จึงไม่นับเป็นราคาต่อหน่วย
@@ -284,6 +303,7 @@ const fetchPriceMatch = async (req, res) => {
     if (!q.date_from || !q.date_to) return badRequest(res, 'ต้องระบุช่วงวันที่');
     try {
         await ensurePurchaseLineView(req.dbPool);
+        await ensurePoReturnReasonSchema(req.dbPool);
         const { from, where, params } = buildBase({ ...q, line_kind: 'item' }, []);
         where.push(`v.po_detail_id IS NOT NULL`, `v.sys_doc_type IN ('10', '11', '12', '14')`, `v.qty_base > 0`);
         const r = await req.dbPool.query(`

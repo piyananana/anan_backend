@@ -10,6 +10,7 @@ const poBulkCloseController = require('../controllers/po/poBulkCloseController')
 const poPurchaseAnalysisController = require('../controllers/po/poPurchaseAnalysisController');
 const poVendorDeliveryController = require('../controllers/po/poVendorDeliveryController');
 const poPurchaseProcessController = require('../controllers/po/poPurchaseProcessController');
+const poReturnReason = require('../utils/poReturnReason');
 
 // po_transaction (ใบสั่งซื้อ — Draft->Approved->[PartiallyReceived/FullyReceived คำนวณอัตโนมัติจาก GRN ที่อ้างอิง]
 // ->Closed, กิ่ง Void แยกได้ แต่บล็อกถ้ามี GRN อ้างอิงแล้ว) receivable_lines/closable_list ต้องมาก่อน /:id ด้านล่าง
@@ -67,5 +68,10 @@ router.get('/price_match', poPurchaseAnalysisController.fetchPriceMatch);
 router.get('/cycle_time', poPurchaseProcessController.fetchCycleTime);
 router.get('/payment_terms', poPurchaseProcessController.fetchPaymentTerms);
 router.get('/commitments', poPurchaseProcessController.fetchCommitments);
+// เหตุผลการส่งคืนสินค้าให้ผู้ขาย (ระยะ 3) — utils/poReturnReason.js
+router.get('/return_reason', poReturnReason.fetchReasons);
+router.post('/return_reason', poReturnReason.addReason);
+router.put('/return_reason/:id', poReturnReason.updateReason);
+router.delete('/return_reason/:id', poReturnReason.deleteReason);
 
 module.exports = router;

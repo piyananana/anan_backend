@@ -27,6 +27,10 @@ const EXTRA = {
   'POST /api/so/lost_reason': ['SoLostReasonScreen'],
   'PUT /api/so/lost_reason/:id': ['SoLostReasonScreen'],
   'DELETE /api/so/lost_reason/:id': ['SoLostReasonScreen'],
+  // เหตุผลการส่งคืนสินค้าให้ผู้ขาย — หน้าจอเดียวกัน (PoReturnReasonScreen) url มาจาก SoReasonKind.poRet
+  'POST /api/po/return_reason': ['PoReturnReasonScreen'],
+  'PUT /api/po/return_reason/:id': ['PoReturnReasonScreen'],
+  'DELETE /api/po/return_reason/:id': ['PoReturnReasonScreen'],
   // ล้างข้อมูลหลัก (sa_master_reset_view ประกอบ path จากพารามิเตอร์)
   'DELETE /api/ap/ap_reset_master': ['ApResetScreen'],
   'DELETE /api/ar/ar_reset_master': ['ArResetScreen'],

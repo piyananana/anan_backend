@@ -233,6 +233,9 @@
  "DELETE /api/po/pr_transaction/:id": [
   "PrTransactionScreen"
  ],
+ "DELETE /api/po/return_reason/:id": [
+  "PoReturnReasonScreen"
+ ],
  "DELETE /api/sa/access_review/sod_rule/:id": [
   "SaAccessReviewReportScreen"
  ],
@@ -1034,6 +1037,9 @@
   "PoReplenishmentReportScreen",
   "PrTransactionScreen"
  ],
+ "POST /api/po/return_reason": [
+  "PoReturnReasonScreen"
+ ],
  "POST /api/sa/access_review/sod_rule": [
   "SaAccessReviewReportScreen"
  ],
@@ -1773,6 +1779,9 @@
  ],
  "PUT /api/po/pr_transaction/:id/void": [
   "PrTransactionScreen"
+ ],
+ "PUT /api/po/return_reason/:id": [
+  "PoReturnReasonScreen"
  ],
  "PUT /api/sa/access_review/sod_rule/:id": [
   "SaAccessReviewReportScreen"
