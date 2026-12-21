@@ -22,4 +22,14 @@ const makeEnsureOnce = (markers, run, { strict = true } = {}) => {
     };
 };
 
-module.exports = { makeEnsureOnce };
+// เปลี่ยนชนิดคอลัมน์ตัวเลขเฉพาะเมื่อยังไม่ตรง (user 2026-12-21) — PostgreSQL ปฏิเสธ ALTER COLUMN TYPE ทุกครั้งที่มีวิวอ้างคอลัมน์
+// (v_sales_line / v_purchase_line อ้าง im_transaction_detail.discount_percent) แม้ชนิดเดิมจะตรงอยู่แล้ว และเมื่อเรียกหลัง BEGIN
+// error นั้นทำให้ทั้ง transaction ใช้ต่อไม่ได้ แม้จะ .catch ไว้ (เช่น บันทึกเอกสาร IM ล้มทั้งใบ) — ตรวจชนิดก่อนจึงไม่เกิด error
+const setNumericType = async (db, table, col, precision, scale) => {
+    const c = (await db.query(`SELECT numeric_precision, numeric_scale FROM information_schema.columns
+                                WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`, [table, col])).rows[0];
+    if (!c || (Number(c.numeric_precision) === precision && Number(c.numeric_scale) === scale)) return;
+    await db.query(`ALTER TABLE ${table} ALTER COLUMN ${col} TYPE NUMERIC(${precision},${scale})`);
+};
+
+module.exports = { makeEnsureOnce, setNumericType };

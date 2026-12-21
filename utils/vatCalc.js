@@ -4,7 +4,7 @@
 //   ราคารวม VAT:   total = จำนวน × ราคา × (1 − %), vat = total × อัตรา / (100 + อัตรา), net = total − vat
 // ปัดทศนิยม 2 ตำแหน่งต่อบรรทัด — ส่วนลดคือส่วนต่าง gross − net เพื่อให้ gross − ส่วนลด = net พอดี
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const { makeEnsureOnce } = require('./schemaOnce');
+const { makeEnsureOnce, setNumericType } = require('./schemaOnce');
 
 // discountAmount (ระบุ = ใช้แทน %) = ส่วนลดรวมของบรรทัดในหน่วยเดียวกับราคาที่กรอก — เอกสารขายที่มีส่วนลดขั้นบันได/
 // ส่วนลดเงิน/ส่วนลดท้ายบิล (ดู computeSalesDiscounts) เก็บเป็น discount_amount เพื่อให้ยอดตรงเป๊ะไม่ผ่าน %
@@ -59,7 +59,7 @@ const ensureImPriceColumns = makeEnsureOnce([['im_transaction', 'cash_discount_a
 // ส่วนลดเอกสารขายของ AR (ใบแจ้งหนี้/ใบเพิ่มหนี้/ใบลดหนี้ — ดู computeSalesDiscounts) discount_percent = % เทียบเท่า
 // จึงต้องเก็บทศนิยมละเอียด, discount_amount_fc ยังเป็นส่วนลดรวมก่อน VAT เหมือนเดิม
 const ensureArDiscountColumns = makeEnsureOnce([['ar_transaction', 'cash_discount_amount'], ['ar_transaction_detail', 'bill_discount_amount']], async (db) => {
-    await db.query(`ALTER TABLE IF EXISTS ar_transaction_detail ALTER COLUMN discount_percent TYPE NUMERIC(14,8)`).catch(() => {});
+    await setNumericType(db, 'ar_transaction_detail', 'discount_percent', 14, 8).catch(() => {});
     await db.query(`ALTER TABLE IF EXISTS ar_transaction_detail
         ADD COLUMN IF NOT EXISTS discount_text VARCHAR(40),
         ADD COLUMN IF NOT EXISTS line_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
@@ -85,7 +85,7 @@ const addSalesPriceColumns = async (db, table) => {
 // ส่วนลดเอกสารขาย (ดู computeSalesDiscounts) ของใบสั่งขาย/ใบเสนอราคา — discount_percent = % เทียบเท่าของส่วนลดรวม
 // (รายงาน/วงเงิน/ใบส่งสินค้าที่ดึงจาก SO ใช้ % นี้กับจำนวนคงเหลือได้ตรงสัดส่วน) จึงต้องเก็บทศนิยมละเอียด
 const addSalesDiscountColumns = async (db, table) => {
-    await db.query(`ALTER TABLE IF EXISTS ${table}_detail ALTER COLUMN discount_percent TYPE NUMERIC(14,8)`).catch(() => {});
+    await setNumericType(db, `${table}_detail`, 'discount_percent', 14, 8).catch(() => {});
     await db.query(`ALTER TABLE IF EXISTS ${table}_detail
         ADD COLUMN IF NOT EXISTS discount_text VARCHAR(40),
         ADD COLUMN IF NOT EXISTS line_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0,

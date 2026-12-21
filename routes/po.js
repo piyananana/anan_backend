@@ -64,6 +64,7 @@ router.get('/purchase_analysis', poPurchaseAnalysisController.fetchReport);
 router.get('/purchase_daily', poPurchaseAnalysisController.fetchDaily);
 router.get('/purchase_price', poPurchaseAnalysisController.fetchPrice);
 router.get('/vendor_delivery', poVendorDeliveryController.fetchReport);
+router.get('/receiving_inspection', require('../controllers/po/poReceivingInspectionController').fetchReport); // ผลการตรวจรับ (ระยะ 3)
 router.get('/price_match', poPurchaseAnalysisController.fetchPriceMatch);
 router.get('/cycle_time', poPurchaseProcessController.fetchCycleTime);
 router.get('/payment_terms', poPurchaseProcessController.fetchPaymentTerms);

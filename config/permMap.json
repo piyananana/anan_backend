@@ -1654,6 +1654,9 @@
  "PUT /api/im/im_transaction/:id/credit_withdraw": [
   "ImTransactionScreen"
  ],
+ "PUT /api/im/im_transaction/:id/inspection": [
+  "ImTransactionScreen"
+ ],
  "PUT /api/im/im_transaction/:id/payment_approve": [
   "ImTransactionScreen"
  ],

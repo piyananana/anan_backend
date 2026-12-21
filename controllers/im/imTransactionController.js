@@ -296,7 +296,8 @@ const ensureImTransactionTable = async (client) => {
     // ส่วนลดเอกสารขาย (ดู computeSalesDiscounts ใน utils/vatCalc.js): ขั้นบันได "10+5+2" + ส่วนลดเงินของบรรทัด +
     // ส่วนที่ปันมาจากส่วนลดท้ายบิล % และส่วนลดเงินสดท้ายบิล — discount_amount = รวมทั้งหมด (หน่วยเดียวกับราคาที่กรอก)
     // ใช้คำนวณยอดแทน discount_percent เมื่อมีค่า; discount_percent เก็บเป็น % เทียบเท่า (ทศนิยม 8 ตำแหน่ง) ให้ query ที่คิด %
-    await client.query(`ALTER TABLE im_transaction_detail ALTER COLUMN discount_percent TYPE NUMERIC(14,8)`).catch(() => {});
+    // ตรวจชนิดก่อน — มีวิว v_sales_line/v_purchase_line อ้างคอลัมน์นี้ ALTER TYPE จะล้มเสมอและทำให้ transaction ของ createTransaction ใช้ไม่ได้
+    await require('../../utils/schemaOnce').setNumericType(client, 'im_transaction_detail', 'discount_percent', 14, 8).catch(() => {});
     await client.query(`ALTER TABLE im_transaction_detail
         ADD COLUMN IF NOT EXISTS discount_text VARCHAR(40),
         ADD COLUMN IF NOT EXISTS line_discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
@@ -2602,6 +2603,7 @@ const CASH_SALE_TYPE = '33';
 const CP = require('./imCashPurchase'); // ซื้อเงินสด ('14')
 const { saveImReturnReason, copyImReturnReasonToAr } = require('../../utils/returnReason');
 const { saveImPoReturnReason, copyImReturnReasonToAp } = require('../../utils/poReturnReason');
+const { saveImInspection } = require('../../utils/poInspection');
 const BILL_TO_COLS = `ADD COLUMN IF NOT EXISTS bill_to_name VARCHAR(200), ADD COLUMN IF NOT EXISTS bill_to_address TEXT,
         ADD COLUMN IF NOT EXISTS bill_to_tax_id VARCHAR(20), ADD COLUMN IF NOT EXISTS bill_to_branch VARCHAR(10)`;
 const ensureCashSaleSchema = async (db) => {
@@ -3362,6 +3364,7 @@ const insertAndPostAdjustment = async (client, {
     await saveImLineFooter(client, newHeaderId, cashSale?.header);
     await saveImReturnReason(client, newHeaderId, cashSale?.header); // ก่อน Post — ใบลดหนี้ AR คัดลอกเหตุผลไป
     await saveImPoReturnReason(client, newHeaderId, cashSale?.header); // ส่งคืน/ลดหนี้ผู้ขาย ('15'/'20') — ใบลดหนี้ AP คัดลอกตอน Post
+    await saveImInspection(client, newHeaderId, cashSale?.header, lines, createdBy); // ผลตรวจรับ ('10'/'11'/'12'/'14') — utils/poInspection.js
 
     if ((action || 'Post') === 'Post') {
         const headerForPost = {
@@ -3837,6 +3840,7 @@ const updateTransaction = async (req, res) => {
         await LOT.assertLotsOnLines(client, id);
         await SER.saveLineSerials(client, id, details);
         await SER.assertSerialsOnLines(client, id);
+        await saveImInspection(client, id, header, details, header.updated_by); // ผลตรวจรับ — บรรทัดถูกสร้างใหม่ จึงบันทึกหลัง INSERT
 
         await client.query('COMMIT');
         const full = await fetchRowById(req.dbPool, id);
