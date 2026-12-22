@@ -29,6 +29,8 @@ const ensureImAccountingSettingTable = async (client) => {
     // ต้นทุน B3 (2026-12-22): ราคาใบแจ้งหนี้ต่างจากใบรับ ('12' Post AP/GL) — false = ลงบัญชีผลต่างทั้งหมด (เดิม)
     // true = ส่วนที่ยังอยู่ในคลังเข้าต้นทุนสินค้า ส่วนที่ขายแล้วเข้าต้นทุนขาย (ระบบสร้างใบปันต้นทุนแฝงอัตโนมัติ imLandedCostController.autoPriceDiff)
     await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS price_diff_to_stock BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
+    // ต้นทุน B4: บัญชีค่าเผื่อสินค้าลดมูลค่า (ใบทบทวนค่าเผื่อ imNrvController.js — Cr เมื่อค่าเผื่อเพิ่ม)
+    await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS nrv_allowance_account_id INTEGER`).catch(() => {});
 };
 
 // เกณฑ์เตือนผลต่างการตรวจนับ — ไม่มีแถว = ค่าเริ่มต้น 1,000 บาท / 20%
@@ -52,12 +54,14 @@ const SETTING_SELECT = `
            ia.account_code AS inventory_account_code, ia.account_name_thai AS inventory_account_name, ia.account_name_eng AS inventory_account_name_eng,
            ca.account_code AS cogs_account_code,       ca.account_name_thai AS cogs_account_name, ca.account_name_eng AS cogs_account_name_eng,
            pa.account_code AS purchases_account_code,  pa.account_name_thai AS purchases_account_name, pa.account_name_eng AS purchases_account_name_eng,
+           na.account_code AS nrv_allowance_account_code, na.account_name_thai AS nrv_allowance_account_name, na.account_name_eng AS nrv_allowance_account_name_eng,
            p.period_name AS mode_effective_period_name,
            d.doc_code AS closing_doc_code, d.doc_name_thai AS closing_doc_name_thai, d.doc_name_eng AS closing_doc_name_eng
     FROM im_accounting_setting s
     LEFT JOIN gl_account ia ON ia.id = s.inventory_account_id
     LEFT JOIN gl_account ca ON ca.id = s.cogs_account_id
     LEFT JOIN gl_account pa ON pa.id = s.purchases_account_id
+    LEFT JOIN gl_account na ON na.id = s.nrv_allowance_account_id
     LEFT JOIN gl_posting_period p ON p.id = s.mode_effective_period_id
     LEFT JOIN sa_module_document d ON d.id = s.closing_gl_doc_id
 `;
@@ -85,7 +89,7 @@ const upsertSetting = async (req, res) => {
     const {
         inventory_accounting_mode, mode_effective_period_id,
         inventory_account_id, cogs_account_id, purchases_account_id, closing_gl_doc_id,
-        count_variance_value, count_variance_pct, price_diff_to_stock,
+        count_variance_value, count_variance_pct, price_diff_to_stock, nrv_allowance_account_id,
     } = req.body;
     const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
@@ -132,6 +136,9 @@ const upsertSetting = async (req, res) => {
                 WHERE id = $3`, [Number.isFinite(v) && v >= 0 ? v : null, Number.isFinite(p) && p >= 0 ? p : null, result.rows[0].id]);
         }
 
+        if (nrv_allowance_account_id !== undefined) {
+            await client.query(`UPDATE im_accounting_setting SET nrv_allowance_account_id = $1 WHERE id = $2`, [Number(nrv_allowance_account_id) || null, result.rows[0].id]);
+        }
         if (price_diff_to_stock !== undefined) {
             await client.query(`UPDATE im_accounting_setting SET price_diff_to_stock = $1 WHERE id = $2`, [price_diff_to_stock === true, result.rows[0].id]);
         }

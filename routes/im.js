@@ -151,6 +151,22 @@ router.put('/im_cost_adj/docs/:id/reverse', require('../controllers/im/imCostAdj
 router.put('/im_cost_adj/docs/:id/void', require('../controllers/im/imCostAdjController').voidDoc);
 router.delete('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').deleteDoc);
 // ใบปันต้นทุนแฝง (ต้นทุน B2) — controllers/im/imLandedCostController.js
+// ใบทบทวนค่าเผื่อสินค้าลดมูลค่า (ต้นทุน B4) — imNrvController.js
+router.get('/im_nrv/my_pending', require('../controllers/im/imNrvController').fetchMyPending); // ต้องมาก่อน /:id
+router.get('/im_nrv/balance', require('../controllers/im/imNrvController').fetchBalance);
+router.post('/im_nrv/propose', require('../controllers/im/imNrvController').fetchProposal);
+router.get('/im_nrv/docs', require('../controllers/im/imNrvController').fetchDocs);
+router.get('/im_nrv/docs/:id', require('../controllers/im/imNrvController').fetchDoc);
+router.post('/im_nrv/docs', require('../controllers/im/imNrvController').createDoc);
+router.put('/im_nrv/docs/:id', require('../controllers/im/imNrvController').updateDoc);
+router.put('/im_nrv/docs/:id/submit', require('../controllers/im/imNrvController').submitDoc);
+router.put('/im_nrv/docs/:id/approve', require('../controllers/im/imNrvController').approveDoc);
+router.put('/im_nrv/docs/:id/reject', require('../controllers/im/imNrvController').rejectDoc);
+router.post('/im_nrv/docs/:id/preview', require('../controllers/im/imNrvController').previewJournal);
+router.put('/im_nrv/docs/:id/post', require('../controllers/im/imNrvController').postDoc);
+router.put('/im_nrv/docs/:id/reverse', require('../controllers/im/imNrvController').reverseDoc);
+router.put('/im_nrv/docs/:id/void', require('../controllers/im/imNrvController').voidDoc);
+router.delete('/im_nrv/docs/:id', require('../controllers/im/imNrvController').deleteDoc);
 router.get('/im_landed_cost/my_pending', require('../controllers/im/imLandedCostController').fetchMyPending); // ต้องมาก่อน /:id
 router.get('/im_landed_cost/ap_charges', require('../controllers/im/imLandedCostController').fetchApCharges);
 router.get('/im_landed_cost/receipts', require('../controllers/im/imLandedCostController').fetchReceipts);

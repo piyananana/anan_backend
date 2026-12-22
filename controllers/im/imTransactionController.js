@@ -3187,6 +3187,7 @@ const insertAndPostAdjustment = async (client, {
     // '75' ปรับมูลค่าสินค้า / '76' ปันต้นทุนแฝง สร้างจากหน้าจอของตัวเองเท่านั้น (imCostAdjController.js / imLandedCostController.js)
     if (resolvedSysDocType === '75') throw Object.assign(new Error('ประเภทเอกสารปรับมูลค่าสินค้า ให้บันทึกที่เมนูใบปรับมูลค่าสินค้า'), { status: 400 });
     if (resolvedSysDocType === '76') throw Object.assign(new Error('ประเภทเอกสารปันต้นทุนแฝง ให้บันทึกที่เมนูใบปันต้นทุนแฝง'), { status: 400 });
+    if (resolvedSysDocType === '77') throw Object.assign(new Error('ประเภทเอกสารทบทวนค่าเผื่อสินค้าลดมูลค่า ให้บันทึกที่เมนูใบทบทวนค่าเผื่อ'), { status: 400 }); // imNrvController.js
     if (resolvedSysDocType === '70' && !toWarehouseId) {
         throw new Error('กรุณาระบุคลังปลายทาง (to_warehouse_id) สำหรับเอกสารประเภทโอนสินค้า');
     }
