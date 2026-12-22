@@ -131,6 +131,10 @@ router.get('/im_report/pending_drafts', imReportController.getPendingDrafts);
 router.get('/im_transaction_report', imTransactionReportController.getTransactionReport);
 router.get('/im_item_transaction_report', imItemTransactionReportController.getItemTransactionReport);
 router.get('/im_stock_movement_report', imStockMovementReportController.getStockMovementReport);
+// วิเคราะห์ต้นทุนสินค้า ระยะ A (อ่านอย่างเดียว) — controllers/im/imCostAnalysisController.js
+router.get('/im_cost_recon', require('../controllers/im/imCostAnalysisController').fetchCostRecon);
+router.get('/im_cost_variance', require('../controllers/im/imCostAnalysisController').fetchCostVariance);
+router.get('/im_cost_health', require('../controllers/im/imCostAnalysisController').fetchCostHealth);
 router.get('/im_stock_balance_by_item_report', imStockBalanceByItemReportController.getStockBalanceByItemReport);
 router.get('/im_stock_aging_report', imStockAgingReportController.getStockAgingReport);
 router.get('/im_consignment_settlement/pending', imConsignmentSettlementController.fetchPending);
