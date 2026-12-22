@@ -156,6 +156,9 @@
  "DELETE /api/im/im_consignment_settlement/:id": [
   "ImConsignmentSettlementScreen"
  ],
+ "DELETE /api/im/im_cost_adj/docs/:id": [
+  "ImCostAdjScreen"
+ ],
  "DELETE /api/im/im_item/:id": [
   "ImItemScreen"
  ],
@@ -405,6 +408,7 @@
   "CmBankReconcileScreen",
   "CmTransactionScreen",
   "GlEntryScreen",
+  "ImCostAdjScreen",
   "ImPriceChangeScreen",
   "ImTransactionScreen",
   "MoExplodeSubAssemblyScreen",
@@ -844,6 +848,12 @@
  ],
  "POST /api/im/im_consignment_settlement/return": [
   "ImConsignmentSettlementScreen"
+ ],
+ "POST /api/im/im_cost_adj/docs": [
+  "ImCostAdjScreen"
+ ],
+ "POST /api/im/im_cost_adj/docs/:id/preview": [
+  "ImCostAdjScreen"
  ],
  "POST /api/im/im_gl_account_setup/:doc_code": [
   "ImGlAccountSetupScreen"
@@ -1544,6 +1554,27 @@
  ],
  "PUT /api/im/im_consignment_settlement/:id/void": [
   "ImConsignmentSettlementScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/approve": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/post": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/reject": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/reverse": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/submit": [
+  "ImCostAdjScreen"
+ ],
+ "PUT /api/im/im_cost_adj/docs/:id/void": [
+  "ImCostAdjScreen"
  ],
  "PUT /api/im/im_item/:id": [
   "ImItemScreen"

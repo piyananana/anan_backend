@@ -135,6 +135,21 @@ router.get('/im_stock_movement_report', imStockMovementReportController.getStock
 router.get('/im_cost_recon', require('../controllers/im/imCostAnalysisController').fetchCostRecon);
 router.get('/im_cost_variance', require('../controllers/im/imCostAnalysisController').fetchCostVariance);
 router.get('/im_cost_health', require('../controllers/im/imCostAnalysisController').fetchCostHealth);
+// ใบปรับมูลค่าสินค้า (ต้นทุน B1) — Draft → Submitted → Approved → Posted · ถอย/ยกเลิก/ลบ (controllers/im/imCostAdjController.js)
+router.get('/im_cost_adj/my_pending', require('../controllers/im/imCostAdjController').fetchMyPending); // ต้องมาก่อน /:id
+router.get('/im_cost_adj/item_costs', require('../controllers/im/imCostAdjController').fetchItemCosts);
+router.get('/im_cost_adj/docs', require('../controllers/im/imCostAdjController').fetchDocs);
+router.get('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').fetchDoc);
+router.post('/im_cost_adj/docs', require('../controllers/im/imCostAdjController').createDoc);
+router.put('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').updateDoc);
+router.put('/im_cost_adj/docs/:id/submit', require('../controllers/im/imCostAdjController').submitDoc);
+router.put('/im_cost_adj/docs/:id/approve', require('../controllers/im/imCostAdjController').approveDoc);
+router.put('/im_cost_adj/docs/:id/reject', require('../controllers/im/imCostAdjController').rejectDoc);
+router.post('/im_cost_adj/docs/:id/preview', require('../controllers/im/imCostAdjController').previewJournal);
+router.put('/im_cost_adj/docs/:id/post', require('../controllers/im/imCostAdjController').postDoc);
+router.put('/im_cost_adj/docs/:id/reverse', require('../controllers/im/imCostAdjController').reverseDoc);
+router.put('/im_cost_adj/docs/:id/void', require('../controllers/im/imCostAdjController').voidDoc);
+router.delete('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').deleteDoc);
 router.get('/im_stock_balance_by_item_report', imStockBalanceByItemReportController.getStockBalanceByItemReport);
 router.get('/im_stock_aging_report', imStockAgingReportController.getStockAgingReport);
 router.get('/im_consignment_settlement/pending', imConsignmentSettlementController.fetchPending);

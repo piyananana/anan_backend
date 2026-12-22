@@ -3184,6 +3184,8 @@ const insertAndPostAdjustment = async (client, {
 
     const resolvedTypeRes = await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id = $1`, [resolvedDocId]);
     const resolvedSysDocType = resolvedTypeRes.rows[0]?.sys_doc_type || '';
+    // '75' ปรับมูลค่าสินค้า สร้างจากหน้าใบปรับมูลค่าสินค้าเท่านั้น (controllers/im/imCostAdjController.js)
+    if (resolvedSysDocType === '75') throw Object.assign(new Error('ประเภทเอกสารปรับมูลค่าสินค้า ให้บันทึกที่เมนูใบปรับมูลค่าสินค้า'), { status: 400 });
     if (resolvedSysDocType === '70' && !toWarehouseId) {
         throw new Error('กรุณาระบุคลังปลายทาง (to_warehouse_id) สำหรับเอกสารประเภทโอนสินค้า');
     }
@@ -4122,6 +4124,7 @@ const IM_BLOCK_MESSAGES = {
     NOT_POSTED:          'ยกเลิกได้เฉพาะเอกสารที่โพสต์แล้ว (เอกสารร่างให้ลบแทน)',
     NOT_DRAFT:           'เอกสารที่โพสต์แล้วลบไม่ได้ กรุณาถอยเป็นร่างก่อน',
     STOCK_COUNT:         'เอกสารนี้สร้างจากใบตรวจนับสต็อก กรุณาทำจากหน้าจอตรวจนับสต็อก',
+    COST_ADJ:            'เอกสารนี้สร้างจากใบปรับมูลค่าสินค้า กรุณาถอยหรือยกเลิกที่หน้าใบปรับมูลค่าสินค้า',
     MO_CLOSED:           'ใบสั่งผลิตที่อ้างอิงปิดแล้ว',
     PERIOD_CLOSED:       'งวดบัญชีของเอกสารนี้ปิดแล้ว ถอยไม่ได้',
     IM_CLOSED:           'งวดของเอกสารนี้โพสต์ปิดงวดสต็อกแล้ว — ถอยการปิดงวดสต็อกก่อน',
@@ -4160,6 +4163,7 @@ const computeImBlocks = async (db, id, opts = {}) => {
 
     const sourceBlock = () => {
         if (r.stock_count && !opts.ignoreStockCount) return { code: 'STOCK_COUNT', ref: r.stock_count };
+        if (r.sys_doc_type === '75') return { code: 'COST_ADJ', ref: r.doc_no };
         if (r.mo_closed) return { code: 'MO_CLOSED', ref: r.mo_closed };
         return null;
     };
