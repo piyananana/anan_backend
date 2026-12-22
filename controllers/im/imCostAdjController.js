@@ -94,13 +94,15 @@ const ensureCostAdjSchema = makeEnsureOnce([['im_cost_adj_log', 'phase'], ['im_c
 
 // ── ต้นทุนปัจจุบันของสินค้า × คลัง ─────────────────────────────────────────
 // rows: แถวที่ถือต้นทุน (ยอดคงเหลือ AVG หรือชั้นต้นทุน FIFO/SPECIFIC) ที่มีจำนวน > 0
-const costState = async (db, itemId, warehouseId, { lock = false } = {}) => {
+// sourceDocId: เฉพาะชั้นต้นทุน FIFO/SPECIFIC ที่เกิดจากเอกสาร IM ใบนั้น (ใบปันต้นทุนแฝง — ปันเข้าชั้นของใบรับที่เลือก)
+const costState = async (db, itemId, warehouseId, { lock = false, sourceDocId = null } = {}) => {
     const item = (await db.query(`SELECT id, item_code, item_name_th, item_name_en, costing_method, item_type, is_active FROM im_item WHERE id = $1`, [itemId])).rows[0];
     if (!item) throw err(400, `ไม่พบสินค้า id=${itemId}`);
     const layered = ['FIFO', 'SPECIFIC'].includes(item.costing_method);
     const rows = layered
         ? (await db.query(`SELECT id, location_id, lot_no, remaining_qty AS qty, unit_cost AS cost FROM im_stock_layer
-                            WHERE item_id = $1 AND warehouse_id = $2 AND remaining_qty > 0 AND voided_date IS NULL ORDER BY id${lock ? ' FOR UPDATE' : ''}`, [itemId, warehouseId])).rows
+                            WHERE item_id = $1 AND warehouse_id = $2 AND remaining_qty > 0 AND voided_date IS NULL${sourceDocId ? ' AND source_doc_id = $3 AND source_doc_type <> \'OPBAL\'' : ''}
+                            ORDER BY id${lock ? ' FOR UPDATE' : ''}`, sourceDocId ? [itemId, warehouseId, sourceDocId] : [itemId, warehouseId])).rows
         : (await db.query(`SELECT id, location_id, lot_no, qty_on_hand AS qty, avg_unit_cost AS cost FROM im_stock_balance
                             WHERE item_id = $1 AND warehouse_id = $2 AND qty_on_hand > 0 ORDER BY id${lock ? ' FOR UPDATE' : ''}`, [itemId, warehouseId])).rows;
     for (const r of rows) { r.qty = Number(r.qty); r.cost = Number(r.cost); }
@@ -136,7 +138,8 @@ const planLine = (state, line) => {
 };
 
 // เขียนต้นทุนใหม่ + log · คืน ตำแหน่ง/ล็อตที่ต้องคิดยอดคงเหลือใหม่ (FIFO/SPECIFIC)
-const applyCosts = async (client, { headerId, lineId, phase, state, costs, warehouseId, userName }) => {
+// logTable: ตาราง log ของเอกสาร (โครงเดียวกับ im_cost_adj_log) — ใบปันต้นทุนแฝงใช้ im_landed_cost_log
+const applyCosts = async (client, { headerId, lineId, phase, state, costs, warehouseId, userName, logTable = 'im_cost_adj_log' }) => {
     const touched = new Map();
     for (let i = 0; i < state.rows.length; i++) {
         const r = state.rows[i];
@@ -147,7 +150,7 @@ const applyCosts = async (client, { headerId, lineId, phase, state, costs, wareh
         } else {
             await client.query(`UPDATE im_stock_balance SET avg_unit_cost = $1, updated_at = NOW(), updated_by = $3 WHERE id = $2`, [costs[i], r.id, userName]);
         }
-        await client.query(`INSERT INTO im_cost_adj_log (header_id, line_id, target, target_id, qty, old_cost, new_cost, phase) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        await client.query(`INSERT INTO ${logTable} (header_id, line_id, target, target_id, qty, old_cost, new_cost, phase) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
             [headerId, lineId, state.target, r.id, r.qty, r.cost, costs[i], phase]);
     }
     for (const t of touched.values()) {
@@ -627,6 +630,8 @@ const deleteDoc = reasonAction('delete_block', 'การลบ', async (client,
 
 module.exports = {
     SYS_DOC_TYPE, KIND, ensureCostAdjSchema,
+    // ใช้ร่วมกับใบปันต้นทุนแฝง (imLandedCostController.js)
+    costState, applyCosts, openPeriodFor, insertGl, journalJson, accountName,
     fetchDocs, fetchDoc, fetchItemCosts, fetchMyPending, createDoc, updateDoc, submitDoc, approveDoc, rejectDoc,
     previewJournal, postDoc, reverseDoc, voidDoc, deleteDoc,
 };

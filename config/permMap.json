@@ -168,6 +168,9 @@
  "DELETE /api/im/im_item_category/:id": [
   "ImItemCategoryScreen"
  ],
+ "DELETE /api/im/im_landed_cost/docs/:id": [
+  "ImLandedCostScreen"
+ ],
  "DELETE /api/im/im_location/:id": [
   "ImLocationScreen"
  ],
@@ -409,6 +412,7 @@
   "CmTransactionScreen",
   "GlEntryScreen",
   "ImCostAdjScreen",
+  "ImLandedCostScreen",
   "ImPriceChangeScreen",
   "ImTransactionScreen",
   "MoExplodeSubAssemblyScreen",
@@ -878,6 +882,12 @@
  "POST /api/im/im_item_running": [
   "ImItemRunningScreen",
   "ImResetScreen"
+ ],
+ "POST /api/im/im_landed_cost/docs": [
+  "ImLandedCostScreen"
+ ],
+ "POST /api/im/im_landed_cost/docs/:id/preview": [
+  "ImLandedCostScreen"
  ],
  "POST /api/im/im_location": [
   "ImLocationScreen",
@@ -1587,6 +1597,27 @@
  ],
  "PUT /api/im/im_item_category/:id/move": [
   "ImItemCategoryScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/approve": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/post": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/reject": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/reverse": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/submit": [
+  "ImLandedCostScreen"
+ ],
+ "PUT /api/im/im_landed_cost/docs/:id/void": [
+  "ImLandedCostScreen"
  ],
  "PUT /api/im/im_location/:id": [
   "ImLocationScreen"

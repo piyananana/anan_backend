@@ -150,6 +150,23 @@ router.put('/im_cost_adj/docs/:id/post', require('../controllers/im/imCostAdjCon
 router.put('/im_cost_adj/docs/:id/reverse', require('../controllers/im/imCostAdjController').reverseDoc);
 router.put('/im_cost_adj/docs/:id/void', require('../controllers/im/imCostAdjController').voidDoc);
 router.delete('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').deleteDoc);
+// ใบปันต้นทุนแฝง (ต้นทุน B2) — controllers/im/imLandedCostController.js
+router.get('/im_landed_cost/my_pending', require('../controllers/im/imLandedCostController').fetchMyPending); // ต้องมาก่อน /:id
+router.get('/im_landed_cost/ap_charges', require('../controllers/im/imLandedCostController').fetchApCharges);
+router.get('/im_landed_cost/receipts', require('../controllers/im/imLandedCostController').fetchReceipts);
+router.get('/im_landed_cost/receipt_lines', require('../controllers/im/imLandedCostController').fetchReceiptLines);
+router.get('/im_landed_cost/docs', require('../controllers/im/imLandedCostController').fetchDocs);
+router.get('/im_landed_cost/docs/:id', require('../controllers/im/imLandedCostController').fetchDoc);
+router.post('/im_landed_cost/docs', require('../controllers/im/imLandedCostController').createDoc);
+router.put('/im_landed_cost/docs/:id', require('../controllers/im/imLandedCostController').updateDoc);
+router.put('/im_landed_cost/docs/:id/submit', require('../controllers/im/imLandedCostController').submitDoc);
+router.put('/im_landed_cost/docs/:id/approve', require('../controllers/im/imLandedCostController').approveDoc);
+router.put('/im_landed_cost/docs/:id/reject', require('../controllers/im/imLandedCostController').rejectDoc);
+router.post('/im_landed_cost/docs/:id/preview', require('../controllers/im/imLandedCostController').previewJournal);
+router.put('/im_landed_cost/docs/:id/post', require('../controllers/im/imLandedCostController').postDoc);
+router.put('/im_landed_cost/docs/:id/reverse', require('../controllers/im/imLandedCostController').reverseDoc);
+router.put('/im_landed_cost/docs/:id/void', require('../controllers/im/imLandedCostController').voidDoc);
+router.delete('/im_landed_cost/docs/:id', require('../controllers/im/imLandedCostController').deleteDoc);
 router.get('/im_stock_balance_by_item_report', imStockBalanceByItemReportController.getStockBalanceByItemReport);
 router.get('/im_stock_aging_report', imStockAgingReportController.getStockAgingReport);
 router.get('/im_consignment_settlement/pending', imConsignmentSettlementController.fetchPending);
