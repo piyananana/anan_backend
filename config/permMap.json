@@ -189,6 +189,9 @@
  "DELETE /api/im/im_reset_master": [
   "ImResetScreen"
  ],
+ "DELETE /api/im/im_std_cost/docs/:id": [
+  "ImStdCostScreen"
+ ],
  "DELETE /api/im/im_stock_count/:id": [
   "ImStockCountCreateScreen",
   "ImStockCountPrintScreen",
@@ -418,6 +421,7 @@
   "ImLandedCostScreen",
   "ImNrvScreen",
   "ImPriceChangeScreen",
+  "ImStdCostScreen",
   "ImTransactionScreen",
   "MoExplodeSubAssemblyScreen",
   "MoHeaderScreen",
@@ -938,6 +942,12 @@
  ],
  "POST /api/im/im_price_list/import/parse": [
   "ImPriceListScreen"
+ ],
+ "POST /api/im/im_std_cost/docs": [
+  "ImStdCostScreen"
+ ],
+ "POST /api/im/im_std_cost/docs/:id/preview": [
+  "ImStdCostScreen"
  ],
  "POST /api/im/im_stock_count": [
   "ImConsignmentSettlementScreen",
@@ -1688,6 +1698,27 @@
  ],
  "PUT /api/im/im_price_list/:id": [
   "ImPriceListScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/approve": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/post": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/reject": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/reverse": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/submit": [
+  "ImStdCostScreen"
+ ],
+ "PUT /api/im/im_std_cost/docs/:id/void": [
+  "ImStdCostScreen"
  ],
  "PUT /api/im/im_stock_count/:id": [
   "ImStockCountCreateScreen",

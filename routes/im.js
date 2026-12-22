@@ -151,6 +151,21 @@ router.put('/im_cost_adj/docs/:id/reverse', require('../controllers/im/imCostAdj
 router.put('/im_cost_adj/docs/:id/void', require('../controllers/im/imCostAdjController').voidDoc);
 router.delete('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').deleteDoc);
 // ใบปันต้นทุนแฝง (ต้นทุน B2) — controllers/im/imLandedCostController.js
+// ใบปรับต้นทุนมาตรฐาน (ต้นทุน B5) — imStdCostController.js
+router.get('/im_std_cost/my_pending', require('../controllers/im/imStdCostController').fetchMyPending); // ต้องมาก่อน /:id
+router.get('/im_std_cost/item_info', require('../controllers/im/imStdCostController').fetchItemInfo);
+router.get('/im_std_cost/docs', require('../controllers/im/imStdCostController').fetchDocs);
+router.get('/im_std_cost/docs/:id', require('../controllers/im/imStdCostController').fetchDoc);
+router.post('/im_std_cost/docs', require('../controllers/im/imStdCostController').createDoc);
+router.put('/im_std_cost/docs/:id', require('../controllers/im/imStdCostController').updateDoc);
+router.put('/im_std_cost/docs/:id/submit', require('../controllers/im/imStdCostController').submitDoc);
+router.put('/im_std_cost/docs/:id/approve', require('../controllers/im/imStdCostController').approveDoc);
+router.put('/im_std_cost/docs/:id/reject', require('../controllers/im/imStdCostController').rejectDoc);
+router.post('/im_std_cost/docs/:id/preview', require('../controllers/im/imStdCostController').previewJournal);
+router.put('/im_std_cost/docs/:id/post', require('../controllers/im/imStdCostController').postDoc);
+router.put('/im_std_cost/docs/:id/reverse', require('../controllers/im/imStdCostController').reverseDoc);
+router.put('/im_std_cost/docs/:id/void', require('../controllers/im/imStdCostController').voidDoc);
+router.delete('/im_std_cost/docs/:id', require('../controllers/im/imStdCostController').deleteDoc);
 // ใบทบทวนค่าเผื่อสินค้าลดมูลค่า (ต้นทุน B4) — imNrvController.js
 router.get('/im_nrv/my_pending', require('../controllers/im/imNrvController').fetchMyPending); // ต้องมาก่อน /:id
 router.get('/im_nrv/balance', require('../controllers/im/imNrvController').fetchBalance);

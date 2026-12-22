@@ -343,7 +343,7 @@ const updateRow = async (req, res) => {
         if (enumErr) { await client.query('ROLLBACK'); return res.status(400).json({ message: enumErr }); }
 
         const currentResult = await client.query(
-            `SELECT category_id, is_code_auto_generated, accounting_mode, base_uom_id, is_lot_tracked, is_serial_tracked FROM im_item WHERE id = $1`, [id]
+            `SELECT category_id, is_code_auto_generated, accounting_mode, base_uom_id, is_lot_tracked, is_serial_tracked, costing_method, standard_cost FROM im_item WHERE id = $1`, [id]
         );
         if (currentResult.rows.length === 0) {
             await client.query('ROLLBACK');
@@ -357,6 +357,16 @@ const updateRow = async (req, res) => {
         } catch (e) {
             await client.query('ROLLBACK');
             return res.status(e.status || 409).json({ message: e.message, code: e.code });
+        }
+        // ต้นทุน B5 (2026-12-22): สินค้าต้นทุนมาตรฐานที่มีคงเหลือ — แก้ต้นทุนมาตรฐานผ่านใบปรับต้นทุนมาตรฐาน (ตีมูลค่าคงเหลือ + ลงบัญชี)
+        // เดิมแก้ที่นี่แล้วมูลค่าสต็อกเปลี่ยนเงียบ ๆ ตอนเคลื่อนไหวครั้งถัดไปโดยไม่มีรายการบัญชี
+        if (current.costing_method === 'STANDARD' && (b.costing_method || 'AVG') === 'STANDARD'
+            && Math.abs(Number(b.standard_cost ?? 0) - Number(current.standard_cost || 0)) >= 0.00005) {
+            const q = await require('./imStdCostController').onHandQty(client, id);
+            if (q > 0) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ code: 'STD_COST_ON_HAND', message: `สินค้านี้มีคงเหลือ ${q} หน่วย — เปลี่ยนต้นทุนมาตรฐานที่เมนู "ใบปรับต้นทุนมาตรฐาน" เพื่อตีมูลค่าคงเหลือและลงบัญชี` });
+            }
         }
         // หน่วยหลักล็อกเมื่อสินค้าถูกใช้แล้ว (ข้อตัดสินใจ 2026-11-20)
         if (Number(b.base_uom_id || 0) !== Number(current.base_uom_id || 0)) {

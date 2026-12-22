@@ -3187,6 +3187,7 @@ const insertAndPostAdjustment = async (client, {
     // '75' ปรับมูลค่าสินค้า / '76' ปันต้นทุนแฝง สร้างจากหน้าจอของตัวเองเท่านั้น (imCostAdjController.js / imLandedCostController.js)
     if (resolvedSysDocType === '75') throw Object.assign(new Error('ประเภทเอกสารปรับมูลค่าสินค้า ให้บันทึกที่เมนูใบปรับมูลค่าสินค้า'), { status: 400 });
     if (resolvedSysDocType === '76') throw Object.assign(new Error('ประเภทเอกสารปันต้นทุนแฝง ให้บันทึกที่เมนูใบปันต้นทุนแฝง'), { status: 400 });
+    if (resolvedSysDocType === '78') throw Object.assign(new Error('ประเภทเอกสารปรับต้นทุนมาตรฐาน ให้บันทึกที่เมนูใบปรับต้นทุนมาตรฐาน'), { status: 400 }); // imStdCostController.js
     if (resolvedSysDocType === '77') throw Object.assign(new Error('ประเภทเอกสารทบทวนค่าเผื่อสินค้าลดมูลค่า ให้บันทึกที่เมนูใบทบทวนค่าเผื่อ'), { status: 400 }); // imNrvController.js
     if (resolvedSysDocType === '70' && !toWarehouseId) {
         throw new Error('กรุณาระบุคลังปลายทาง (to_warehouse_id) สำหรับเอกสารประเภทโอนสินค้า');
@@ -4130,6 +4131,7 @@ const IM_BLOCK_MESSAGES = {
     STOCK_COUNT:         'เอกสารนี้สร้างจากใบตรวจนับสต็อก กรุณาทำจากหน้าจอตรวจนับสต็อก',
     COST_ADJ:            'เอกสารนี้สร้างจากใบปรับมูลค่าสินค้า กรุณาถอยหรือยกเลิกที่หน้าใบปรับมูลค่าสินค้า',
     LANDED_COST:         'เอกสารนี้สร้างจากใบปันต้นทุนแฝง กรุณาถอยหรือยกเลิกที่หน้าใบปันต้นทุนแฝง',
+    STD_COST:            'เอกสารนี้สร้างจากใบปรับต้นทุนมาตรฐาน กรุณาถอยหรือยกเลิกที่หน้าใบปรับต้นทุนมาตรฐาน',
     MO_CLOSED:           'ใบสั่งผลิตที่อ้างอิงปิดแล้ว',
     PERIOD_CLOSED:       'งวดบัญชีของเอกสารนี้ปิดแล้ว ถอยไม่ได้',
     IM_CLOSED:           'งวดของเอกสารนี้โพสต์ปิดงวดสต็อกแล้ว — ถอยการปิดงวดสต็อกก่อน',
@@ -4170,6 +4172,7 @@ const computeImBlocks = async (db, id, opts = {}) => {
         if (r.stock_count && !opts.ignoreStockCount) return { code: 'STOCK_COUNT', ref: r.stock_count };
         if (r.sys_doc_type === '75') return { code: 'COST_ADJ', ref: r.doc_no };
         if (r.sys_doc_type === '76') return { code: 'LANDED_COST', ref: r.doc_no };
+        if (r.sys_doc_type === '78') return { code: 'STD_COST', ref: r.doc_no };
         if (r.mo_closed) return { code: 'MO_CLOSED', ref: r.mo_closed };
         return null;
     };
