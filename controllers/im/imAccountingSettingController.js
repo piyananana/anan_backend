@@ -26,6 +26,9 @@ const ensureImAccountingSettingTable = async (client) => {
     // เกณฑ์เตือนผลต่างการตรวจนับสูง (IM ส่วนที่ 2 ข้อ 16, 2026-12-03) — มูลค่า (บาท) หรือ % ของยอดระบบ
     await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS count_variance_value NUMERIC(18,2) NOT NULL DEFAULT 1000`).catch(() => {});
     await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS count_variance_pct   NUMERIC(9,2)  NOT NULL DEFAULT 20`).catch(() => {});
+    // ต้นทุน B3 (2026-12-22): ราคาใบแจ้งหนี้ต่างจากใบรับ ('12' Post AP/GL) — false = ลงบัญชีผลต่างทั้งหมด (เดิม)
+    // true = ส่วนที่ยังอยู่ในคลังเข้าต้นทุนสินค้า ส่วนที่ขายแล้วเข้าต้นทุนขาย (ระบบสร้างใบปันต้นทุนแฝงอัตโนมัติ imLandedCostController.autoPriceDiff)
+    await client.query(`ALTER TABLE im_accounting_setting ADD COLUMN IF NOT EXISTS price_diff_to_stock BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
 };
 
 // เกณฑ์เตือนผลต่างการตรวจนับ — ไม่มีแถว = ค่าเริ่มต้น 1,000 บาท / 20%
@@ -82,7 +85,7 @@ const upsertSetting = async (req, res) => {
     const {
         inventory_accounting_mode, mode_effective_period_id,
         inventory_account_id, cogs_account_id, purchases_account_id, closing_gl_doc_id,
-        count_variance_value, count_variance_pct,
+        count_variance_value, count_variance_pct, price_diff_to_stock,
     } = req.body;
     const userName = req.headers.username || null;
     const client = await req.dbPool.connect();
@@ -127,6 +130,10 @@ const upsertSetting = async (req, res) => {
                 UPDATE im_accounting_setting SET
                     count_variance_value = COALESCE($1, count_variance_value), count_variance_pct = COALESCE($2, count_variance_pct)
                 WHERE id = $3`, [Number.isFinite(v) && v >= 0 ? v : null, Number.isFinite(p) && p >= 0 ? p : null, result.rows[0].id]);
+        }
+
+        if (price_diff_to_stock !== undefined) {
+            await client.query(`UPDATE im_accounting_setting SET price_diff_to_stock = $1 WHERE id = $2`, [price_diff_to_stock === true, result.rows[0].id]);
         }
 
         if (isSwitchingMode) {

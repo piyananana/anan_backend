@@ -3972,6 +3972,8 @@ const postBillingForGrn = async (req, res) => {
             header: headerForBilling, details: billedDetails, docNo: tx.doc_no, vendorInvoiceNo: refNo,
             advances: await loadImAdvances(client, id),
         });
+        // ต้นทุน B3: ผลต่างราคาใบแจ้งหนี้ − ต้นทุนตอนรับ เข้าต้นทุนสินค้าส่วนคงเหลือ (เมื่อเปิดใช้ที่หน้าโหมดบัญชีสินค้าคงคลัง)
+        await require('./imLandedCostController').autoPriceDiff(client, { imId: Number(id), apId: apTransactionId, userName });
 
         await client.query(`
             UPDATE im_transaction SET status='Posted', linked_ap_transaction_id=$1, updated_by=$2, updated_at=NOW() WHERE id=$3
@@ -4275,6 +4277,7 @@ const reverseToDraft = async (req, res) => {
             const payDocNo = (await CP.removeLinkedPayment(client, tx.linked_ap_payment_id, removeLinkedBill)) || tx.linked_ap_payment_doc_no;
             await client.query(`UPDATE im_transaction SET linked_ap_payment_id=NULL, linked_ap_payment_doc_no=$1 WHERE id=$2`, [payDocNo, id]);
         }
+        if (tx.linked_ap_transaction_id) await require('./imLandedCostController').undoPriceDiff(client, tx.linked_ap_transaction_id, userName);
         if (tx.linked_ap_transaction_id) apDocNo = (await removeLinkedBill(client, 'ap_transaction', 'AP', tx.linked_ap_transaction_id)) || apDocNo;
         if (tx.linked_ar_transaction_id) arDocNo = (await removeLinkedBill(client, 'ar_transaction', 'AR', tx.linked_ar_transaction_id)) || arDocNo;
         if (to === 'Draft') {
@@ -4332,6 +4335,7 @@ const voidImDocument = async (client, id, { reason, userId, userName, ignoreStoc
         if (r.message) return { message: r.message, code: r.code };
     }
     if (tx.linked_ap_transaction_id) {
+        await require('./imLandedCostController').voidPriceDiff(client, tx.linked_ap_transaction_id, billArgs.voidReason, userName); // ต้นทุน B3
         const r = await require('../ap/apTransactionController').voidApDocument(client, tx.linked_ap_transaction_id, billArgs);
         if (r.message) return { message: r.message, code: r.code };
     }

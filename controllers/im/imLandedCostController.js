@@ -15,6 +15,11 @@
 //     STANDARD: ทั้งหมดลงบัญชีผลต่างของประเภทเอกสาร (สต็อกยังเป็นต้นทุนมาตรฐาน)
 //   สร้างเอกสาร IM '76' (ระบบสร้าง, จำนวน 0 มูลค่า = ส่วนที่เข้าสต็อก) · รายการบัญชี: Dr สินค้าคงคลัง / Dr ต้นทุนขาย (หรือผลต่าง) / Cr บัญชีของบรรทัดใบตั้งหนี้
 // ถอยกลับเป็นร่าง / ยกเลิก: แบบเดียวกับใบปรับมูลค่าสินค้า (imCostAdjController.js)
+// ต้นทุน B3 — ผลต่างราคาใบแจ้งหนี้ (source = 'PRICE_DIFF', ระบบสร้างและโพสต์เอง autoPriceDiff):
+//   เมื่อเปิด im_accounting_setting.price_diff_to_stock และ Post AP/GL ของใบรับ '12' ที่ราคาใบแจ้งหนี้ต่างจากต้นทุนตอนรับ
+//   ผลต่างต่อบรรทัด = ยอดสุทธิในใบแจ้งหนี้ − มูลค่าสต็อกตอนรับ (เฉพาะบรรทัด Perpetual ที่ไม่ใช่ต้นทุนมาตรฐาน) → ปันเข้าบรรทัดนั้นเอง
+//   ส่วนที่ยังอยู่ในคลังเข้าต้นทุนสินค้า ส่วนที่ขายแล้วเข้าต้นทุนขาย ด้านตรงข้าม = บัญชีผลต่างของประเภทเอกสารใบรับ (ที่ใบแจ้งหนี้ลงไว้)
+//   ถอย/ยกเลิกที่หน้าจอนี้ไม่ได้ — ทำพร้อมกับการถอย/ยกเลิกใบรับ (undoPriceDiff / voidPriceDiff เรียกจาก imTransactionController)
 'use strict';
 
 const DA = require('../../utils/docApproval');
@@ -35,7 +40,7 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const r4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
 const err = (status, message) => Object.assign(new Error(message), { status });
 
-const ensureLandedSchema = makeEnsureOnce([['im_landed_cost_log', 'phase'], ['im_landed_cost_line', 'cogs_account_id']], async (db) => {
+const ensureLandedSchema = makeEnsureOnce([['im_landed_cost_log', 'phase'], ['im_landed_cost_line', 'cogs_account_id'], ['im_landed_cost', 'source_ap_id']], async (db) => {
     await CA.ensureCostAdjSchema(db);
     await db.query(`
         CREATE TABLE IF NOT EXISTS im_landed_cost (
@@ -49,6 +54,8 @@ const ensureLandedSchema = makeEnsureOnce([['im_landed_cost_log', 'phase'], ['im
             void_reason TEXT, voided_by VARCHAR(100), voided_at TIMESTAMPTZ, void_date DATE,
             created_by VARCHAR(100), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by VARCHAR(100), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
     await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_im_landed_cost_doc_no ON im_landed_cost (doc_id, doc_no)`);
+    await db.query(`ALTER TABLE im_landed_cost ADD COLUMN IF NOT EXISTS source VARCHAR(12) NOT NULL DEFAULT 'MANUAL',
+                    ADD COLUMN IF NOT EXISTS source_ap_id INTEGER, ADD COLUMN IF NOT EXISTS source_im_id INTEGER`);
     await db.query(`
         CREATE TABLE IF NOT EXISTS im_landed_cost_charge (
             id SERIAL PRIMARY KEY, header_id INTEGER NOT NULL REFERENCES im_landed_cost(id) ON DELETE CASCADE, line_no INTEGER NOT NULL,
@@ -182,7 +189,7 @@ const planDoc = async (db, h, { lock = false } = {}) => {
     if (!lines.length) throw err(400, 'กรุณาเลือกใบรับสินค้าที่จะปันเข้า');
     const total = r2(charges.reduce((s, c) => s + Number(c.amount), 0));
     // ตรวจยอดที่ยังปันได้ของบรรทัดใบตั้งหนี้ (ใบอื่นอาจปันไปแล้วหลังบันทึกร่างนี้)
-    for (const c of charges) {
+    for (const c of (h.source === 'PRICE_DIFF' ? [] : charges)) {
         const a = (await db.query(`SELECT d.subtotal_lc, ${ALLOCATED_SQL('d', '$2::int')} AS used FROM ap_transaction_detail d WHERE d.id = $1`, [c.ap_detail_id, h.id])).rows[0];
         if (!a) throw err(400, 'ไม่พบบรรทัดใบตั้งหนี้');
         if (Number(c.amount) > r2(Number(a.subtotal_lc) - Number(a.used)) + 0.005) throw err(400, `${c.description || 'ค่าใช้จ่าย'}: ยอดปันเกินยอดที่ยังปันได้ ${r2(Number(a.subtotal_lc) - Number(a.used)).toFixed(2)}`);
@@ -192,7 +199,7 @@ const planDoc = async (db, h, { lock = false } = {}) => {
     for (let i = 0; i < lines.length; i++) {
         const l = lines[i];
         const { ratio, costing } = await onhandRatio(db, l, h.warehouse_id);
-        const toStock = costing === 'STANDARD' ? 0 : r2(alloc[i] * ratio);
+        let toStock = costing === 'STANDARD' ? 0 : r2(alloc[i] * ratio);
         let state = null, costs = null;
         if (Math.abs(toStock) >= 0.005) {
             state = await CA.costState(db, l.item_id, h.warehouse_id, { lock, sourceDocId: ['FIFO', 'SPECIFIC'].includes(costing) ? l.im_transaction_id : null });
@@ -200,7 +207,11 @@ const planDoc = async (db, h, { lock = false } = {}) => {
                 plans.push({ line: l, allocated: alloc[i], ratio: 0, toStock: 0, toCogs: alloc[i], costing });
                 continue;
             }
-            costs = state.rows.map((r) => r4(r.cost + toStock / state.qty));
+            // ลดมูลค่า (ผลต่างราคาติดลบ): ไม่เกินมูลค่าคงเหลือ ลดตามสัดส่วนมูลค่า (ต้นทุนไม่ติดลบ) ส่วนที่เกินเข้าต้นทุนขาย
+            if (toStock < 0 && state.value + toStock < 0) toStock = -r2(state.value);
+            costs = toStock >= 0 || state.value <= 0
+                ? state.rows.map((r) => r4(r.cost + toStock / state.qty))
+                : state.rows.map((r) => r4(r.cost * (1 + toStock / state.value)));
         }
         plans.push({ line: l, allocated: alloc[i], ratio, toStock, toCogs: r2(alloc[i] - toStock), costing, state, costs });
     }
@@ -265,14 +276,18 @@ const fetchDocs = async (req, res) => {
 const laterMovements = async (db, h) => (await db.query(`
     SELECT string_agg(DISTINCT t.doc_no, ', ') AS docs
       FROM im_transaction t JOIN im_transaction_detail d ON d.header_id = t.id
-     WHERE t.id <> $2 AND t.status IN ('Posted', 'Received', 'Delivered', 'Void') AND t.updated_at > $3
+     WHERE t.id <> $2 AND t.id IS DISTINCT FROM $5 AND t.status IN ('Posted', 'Received', 'Delivered', 'Void') AND t.updated_at > $3
        AND (t.warehouse_id = $4 OR t.to_warehouse_id = $4)
        AND d.item_id IN (SELECT item_id FROM im_landed_cost_line WHERE header_id = $1)`,
-    [h.id, h.im_transaction_id, h.posted_at, h.warehouse_id])).rows[0].docs;
+    [h.id, h.im_transaction_id, h.posted_at, h.warehouse_id, h.source === 'PRICE_DIFF' ? h.source_im_id : null])).rows[0].docs;
 
 const computeBlocks = async (db, h) => {
     const out = { reverse_block: null, void_block: null, delete_block: null };
     const voided = blk('VOIDED', 'ใบนี้ถูกยกเลิกหรือลบแล้ว');
+    if (h.source === 'PRICE_DIFF') {
+        const b = blk('PRICE_DIFF', 'ใบนี้ระบบสร้างจากผลต่างราคาใบแจ้งหนี้ — ถอยหรือยกเลิกที่เอกสารรับสินค้า (ถอยการตั้งหนี้ / ยกเลิก)');
+        return { reverse_block: ['Void', 'Deleted'].includes(h.status) ? voided : b, void_block: ['Void', 'Deleted'].includes(h.status) ? voided : b, delete_block: b };
+    }
     switch (h.status) {
         case 'Draft':
             out.reverse_block = blk('NOT_REVERSIBLE', 'ถอยได้เฉพาะใบที่ส่งขออนุมัติ อนุมัติ หรือโพสต์แล้ว');
@@ -492,7 +507,12 @@ const previewJournal = async (req, res) => {
 const postDoc = (req, res) => txn(req, res, async (client) => {
     const h = await lockHeader(client, req.params.id);
     if (h.status !== 'Approved') throw err(400, 'โพสต์ได้เฉพาะใบที่อนุมัติแล้ว');
-    const user = req.headers.username || null;
+    await postInternal(client, h, req.headers.username || null);
+    return h.id;
+});
+
+// โพสต์ (ใช้ทั้งปุ่มโพสต์ และผลต่างราคาอัตโนมัติ) — h.doc_date เป็น 'YYYY-MM-DD'
+const postInternal = async (client, h, user) => {
     const periodId = await CA.openPeriodFor(client, h.doc_date);
     const plan = await planDoc(client, h, { lock: true });
     const { setup, lines: glLines } = await buildJournal(client, h, plan);
@@ -517,8 +537,7 @@ const postDoc = (req, res) => txn(req, res, async (client) => {
     const gid = await CA.insertGl(client, { setup, h, lines: glLines, docDate: h.doc_date, periodId, imId, description: `ปันต้นทุนแฝง ${h.doc_no}${h.description ? ` ${h.description}` : ''}`, keptNo: h.kept_gl_doc_no });
     await client.query(`UPDATE im_transaction SET gl_entry_id = $1 WHERE id = $2`, [gid, imId]);
     await client.query(`UPDATE im_landed_cost SET status = 'Posted', im_transaction_id = $1, kept_gl_doc_no = NULL, posted_at = NOW(), posted_by = $2, updated_by = $2, updated_at = NOW() WHERE id = $3`, [imId, user, h.id]);
-    return h.id;
-});
+};
 
 // ── ถอย / ยกเลิก / ลบ ───────────────────────────────────────────────────────
 const reasonAction = (kind, label, work) => async (req, res) => {
@@ -582,6 +601,11 @@ const reverseDoc = reasonAction('reverse_block', 'การถอยเอกส
 
 // Posted → Void: ดึงส่วนที่เข้าสต็อกออกจากยอดคงเหลือปัจจุบัน (ตามสัดส่วนมูลค่า) ณ วันนี้ + กลับรายการบัญชีทั้งใบ
 const voidDoc = reasonAction('void_block', 'การยกเลิก', async (client, h, { reason, user }) => {
+    await voidInternal(client, h, reason, user);
+    return 'Void';
+});
+
+const voidInternal = async (client, h, reason, user) => {
     const voidDate = todayYmd();
     const periodId = await CA.openPeriodFor(client, voidDate);
     const lines = (await client.query(`SELECT l.*, i.item_code, i.costing_method FROM im_landed_cost_line l JOIN im_item i ON i.id = l.item_id WHERE l.header_id = $1 ORDER BY l.line_no`, [h.id])).rows;
@@ -604,15 +628,104 @@ const voidDoc = reasonAction('void_block', 'การยกเลิก', async 
     await client.query(`UPDATE im_transaction SET status = 'Void', void_reason = $1, voided_by = $2, voided_at = NOW(), void_date = $3, void_gl_entry_id = $4, updated_by = $2, updated_at = NOW() WHERE id = $5`,
         [reason, user, voidDate, revId, h.im_transaction_id]);
     await client.query(`UPDATE im_landed_cost SET status = 'Void', void_reason = $1, voided_by = $2, voided_at = NOW(), void_date = $3, updated_by = $2, updated_at = NOW() WHERE id = $4`, [reason, user, voidDate, h.id]);
-    return 'Void';
-});
+};
 
 const deleteDoc = reasonAction('delete_block', 'การลบ', async (client, h, { user }) => {
     await client.query(`UPDATE im_landed_cost SET status = 'Deleted', updated_by = $1, updated_at = NOW() WHERE id = $2`, [user, h.id]);
     return 'Deleted';
 });
 
+// ── ต้นทุน B3: ผลต่างราคาใบแจ้งหนี้อัตโนมัติ ─────────────────────────────────
+// เรียกจาก postBillingForGrn ('12' Post AP/GL) หลังสร้างใบแจ้งหนี้ — คืนเลขที่ใบปันที่สร้าง (null = ไม่มีผลต่าง/ปิดการตั้งค่า)
+const autoPriceDiff = async (client, { imId, apId, userName }) => {
+    // อ่านแบบไม่ทำให้ transaction ล้ม: ตาราง/คอลัมน์อาจยังไม่ถูกสร้าง (ยังไม่เคยเปิดหน้าโหมดบัญชีสินค้าคงคลัง)
+    const hasTable = (await client.query(`SELECT to_regclass('public.im_accounting_setting') IS NOT NULL AS ok`)).rows[0].ok;
+    if (!hasTable) return null;
+    const on = (await client.query(`SELECT to_jsonb(s)->>'price_diff_to_stock' AS v FROM im_accounting_setting s ORDER BY s.id LIMIT 1`)).rows[0]?.v === 'true';
+    if (!on) return null;
+    await ensureLandedSchema(client);
+    const t = (await client.query(`SELECT t.*, md.doc_code AS d_doc_code FROM im_transaction t JOIN sa_module_document md ON md.id = t.doc_id WHERE t.id = $1`, [imId])).rows[0];
+    const ap = (await client.query(`SELECT doc_no, to_char(doc_date, 'YYYY-MM-DD') AS doc_date, branch_id FROM ap_transaction WHERE id = $1`, [apId])).rows[0];
+    const imLines = (await client.query(`
+        SELECT dt.id, dt.item_id, ABS(dt.qty) AS qty, dt.unit_cost, dt.gl_mode, COALESCE(dt.is_non_stock, FALSE) AS ns, i.item_code, i.costing_method
+          FROM im_transaction_detail dt JOIN im_item i ON i.id = dt.item_id WHERE dt.header_id = $1 ORDER BY dt.line_no`, [imId])).rows;
+    const apLines = (await client.query(`SELECT id, subtotal_lc FROM ap_transaction_detail WHERE header_id = $1 ORDER BY line_no`, [apId])).rows;
+    const diffs = [];
+    for (let i = 0; i < imLines.length && i < apLines.length; i++) {
+        const l = imLines[i];
+        if (l.ns || l.gl_mode === 'PERIODIC' || l.costing_method === 'STANDARD') continue;
+        const stockValue = r2(Number(l.qty) * Number(l.unit_cost));
+        const diff = r2(Number(apLines[i].subtotal_lc) - stockValue);
+        if (Math.abs(diff) >= 0.005) diffs.push({ l, apDetailId: apLines[i].id, diff, stockValue });
+    }
+    if (!diffs.length) return null;
+    const varAcc = Number((await client.query(`SELECT variance_account_id FROM im_gl_account_setup WHERE doc_code = $1`, [t.doc_code || t.d_doc_code])).rows[0]?.variance_account_id) || null;
+    if (!varAcc) throw err(400, `ยังไม่ได้ตั้งบัญชีผลต่างต้นทุนของประเภทเอกสาร ${t.doc_code || t.d_doc_code}`);
+    const doc = (await client.query(`SELECT id, doc_code FROM sa_module_document WHERE sys_module = '31' AND sys_doc_type = $1 AND is_active = true ORDER BY id LIMIT 1`, [SYS_DOC_TYPE])).rows[0];
+    if (!doc) throw err(400, 'เปิดใช้ "ผลต่างราคาใบแจ้งหนี้เข้าต้นทุนสินค้า" แล้ว แต่ยังไม่มีประเภทเอกสารปันต้นทุนแฝง (ระบบ 76) — สร้างที่หน้าประเภทเอกสาร หรือปิดการตั้งค่าที่หน้าโหมดบัญชีสินค้าคงคลัง');
+    const docDate = ap.doc_date;
+    // ตั้งหนี้ใหม่หลังถอย: ใช้ใบเดิม (เลขที่เดิม) ที่ถูกถอยไว้
+    const old = (await client.query(`SELECT id, doc_no FROM im_landed_cost WHERE source = 'PRICE_DIFF' AND source_im_id = $1 AND status = 'Deleted' ORDER BY id DESC LIMIT 1 FOR UPDATE`, [imId])).rows[0];
+    if (old) {
+        await client.query(`DELETE FROM im_landed_cost_charge WHERE header_id = $1`, [old.id]);
+        await client.query(`DELETE FROM im_landed_cost_line WHERE header_id = $1`, [old.id]);
+        await client.query(`UPDATE im_landed_cost SET doc_date = $1, source_ap_id = $2, description = $3, status = 'Approved', approved_at = NOW(), approved_by = $4, updated_by = $4, updated_at = NOW() WHERE id = $5`,
+            [docDate, apId, `ผลต่างราคาใบแจ้งหนี้ ${ap.doc_no} / ใบรับ ${t.doc_no}`, userName, old.id]);
+    }
+    const docNo = old ? old.doc_no : await im().generateDocNo(client, doc.id, docDate, t.branch_id || ap.branch_id || null);
+    if (!docNo) throw err(400, 'ออกเลขที่ใบปันต้นทุนแฝงอัตโนมัติไม่ได้ ตรวจการตั้งเลขที่ของประเภทเอกสาร');
+    const id = old ? old.id : (await client.query(`
+        INSERT INTO im_landed_cost (doc_id, doc_code, doc_no, doc_date, warehouse_id, branch_id, description, method, status, source, source_ap_id, source_im_id,
+                                    submitted_at, submitted_by, approved_at, approved_by, created_by, updated_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'MANUAL','Approved','PRICE_DIFF',$8,$9,NOW(),$10,NOW(),$10,$10,$10) RETURNING id`,
+        [doc.id, doc.doc_code, docNo, docDate, t.warehouse_id, t.branch_id || ap.branch_id || null,
+            `ผลต่างราคาใบแจ้งหนี้ ${ap.doc_no} / ใบรับ ${t.doc_no}`, apId, imId, userName])).rows[0].id;
+    let n = 1;
+    for (const d of diffs) {
+        await client.query(`INSERT INTO im_landed_cost_charge (header_id, line_no, ap_transaction_id, ap_detail_id, account_id, description, amount) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+            [id, n, apId, d.apDetailId, varAcc, `ผลต่างราคา ${d.l.item_code}`, d.diff]);
+        await client.query(`INSERT INTO im_landed_cost_line (header_id, line_no, im_transaction_id, im_detail_id, item_id, manual_amount, qty, value_lc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [id, n++, imId, d.l.id, d.l.item_id, d.diff, d.l.qty, d.stockValue]);
+    }
+    const h = await lockHeader(client, id);
+    await postInternal(client, h, userName);
+    return docNo;
+};
+
+// ถอยการตั้งหนี้ของใบรับ: คืนต้นทุนตรงตัว (ไม่มีการเคลื่อนไหวหลังโพสต์) แล้วเก็บใบปันเป็น "ลบแล้ว"
+const undoPriceDiff = async (client, apId, userName) => {
+    if (!apId) return;
+    const ok = (await client.query(`SELECT to_regclass('public.im_landed_cost') IS NOT NULL AS ok`)).rows[0].ok;
+    if (!ok) return;
+    await ensureLandedSchema(client);
+    const docs = (await client.query(`SELECT id FROM im_landed_cost WHERE source = 'PRICE_DIFF' AND source_ap_id = $1 AND status = 'Posted' FOR UPDATE`, [apId])).rows;
+    for (const x of docs) {
+        const h = await lockHeader(client, x.id);
+        const later = await laterMovements(client, h);
+        if (later) throw err(400, `ใบปันผลต่างราคา ${h.doc_no}: มีการเคลื่อนไหวของสินค้าหลังโพสต์ (${later}) คืนต้นทุนตรงตัวไม่ได้ — ใช้ยกเลิกเอกสารรับสินค้าแทนการถอย`);
+        const kept = await undoPost(client, h, userName);
+        // เก็บเลขที่ใบปัน + เลขที่ GL ไว้ใช้ซ้ำเมื่อตั้งหนี้ใบรับนี้ใหม่ (autoPriceDiff)
+        await client.query(`UPDATE im_landed_cost SET status = 'Deleted', im_transaction_id = NULL, kept_gl_doc_no = COALESCE($3, kept_gl_doc_no), updated_by = $1, updated_at = NOW() WHERE id = $2`, [userName, h.id, kept]);
+        await logReverse(client, { sysModule: '31', tableName: 'im_landed_cost', recordId: Number(h.id), docNo: h.doc_no, fromStatus: 'Posted', toStatus: 'Deleted', reason: 'ถอยการตั้งหนี้ของใบรับสินค้า', userId: null });
+    }
+};
+
+// ยกเลิกใบรับ/ใบแจ้งหนี้: ยกเลิกใบปันผลต่างราคา ณ วันนี้
+const voidPriceDiff = async (client, apId, reason, userName) => {
+    if (!apId) return;
+    const ok = (await client.query(`SELECT to_regclass('public.im_landed_cost') IS NOT NULL AS ok`)).rows[0].ok;
+    if (!ok) return;
+    await ensureLandedSchema(client);
+    const docs = (await client.query(`SELECT id FROM im_landed_cost WHERE source = 'PRICE_DIFF' AND source_ap_id = $1 AND status = 'Posted' FOR UPDATE`, [apId])).rows;
+    for (const x of docs) {
+        const h = await lockHeader(client, x.id);
+        await voidInternal(client, h, reason, userName);
+        await logReverse(client, { sysModule: '31', tableName: 'im_landed_cost', recordId: Number(h.id), docNo: h.doc_no, fromStatus: 'Posted', toStatus: 'Void', reason, userId: null });
+    }
+};
+
 module.exports = {
+    autoPriceDiff, undoPriceDiff, voidPriceDiff,
     SYS_DOC_TYPE, KIND, ensureLandedSchema,
     fetchApCharges, fetchReceipts, fetchReceiptLines, fetchDocs, fetchDoc, fetchMyPending, createDoc, updateDoc, submitDoc, approveDoc, rejectDoc,
     previewJournal, postDoc, reverseDoc, voidDoc, deleteDoc,
