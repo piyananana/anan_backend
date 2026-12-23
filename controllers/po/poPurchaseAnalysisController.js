@@ -180,7 +180,8 @@ const fetchLines = async (req, res) => {
             SELECT v.source, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ap_doc_no, v.sys_doc_type, v.im_transaction_id, v.ap_transaction_id, v.is_billed,
                    vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
                    COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
-                   v.is_free, v.unit_code, ROUND(v.qty_base, 4) AS qty, ROUND(v.qty_doc, 4) AS qty_doc,
+                   v.is_free, v.unit_code, (SELECT xu.uom_name_th FROM im_uom xu WHERE xu.uom_code = v.unit_code LIMIT 1) AS unit_name_th,
+                   (SELECT xu.uom_name_en FROM im_uom xu WHERE xu.uom_code = v.unit_code LIMIT 1) AS unit_name_en, ROUND(v.qty_base, 4) AS qty, ROUND(v.qty_doc, 4) AS qty_doc,
                    ROUND(v.gross_lc, 2) AS gross, ROUND(v.discount_lc, 2) AS discount, ROUND(v.net_lc, 2) AS net,
                    v.po_id, po.doc_no AS po_doc_no,
                    rr.reason_code, rr.reason_name_thai AS reason_name, rr.reason_name_eng AS reason_name_en
@@ -214,7 +215,8 @@ const fetchDaily = async (req, res) => {
                    md.doc_code, md.doc_name_thai AS doc_name, md.doc_name_eng AS doc_name_en,
                    v.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
                    COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
-                   v.is_free, v.unit_code,
+                   v.is_free, v.unit_code, (SELECT xu.uom_name_th FROM im_uom xu WHERE xu.uom_code = v.unit_code LIMIT 1) AS unit_name_th,
+                   (SELECT xu.uom_name_en FROM im_uom xu WHERE xu.uom_code = v.unit_code LIMIT 1) AS unit_name_en,
                    ROUND(v.qty_doc, 6) AS qty, ROUND(v.qty_base, 6) AS qty_base,
                    ROUND(v.gross_lc, 2) AS gross, ROUND(v.discount_lc, 2) AS discount,
                    ROUND(v.net_lc, 2) AS net, ROUND(v.vat_lc, 2) AS vat,
@@ -269,7 +271,7 @@ const fetchPrice = async (req, res) => {
                   FROM l LEFT JOIN ap_vendor vd ON vd.id = l.vendor_id
                  GROUP BY l.item_id, l.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en`, params),
             req.dbPool.query(`${base}
-                SELECT l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code AS base_uom, it.standard_cost,
+                SELECT l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code AS base_uom, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en, it.standard_cost,
                        COUNT(*)::int AS n, COUNT(DISTINCT l.vendor_id)::int AS vendors,
                        ROUND(SUM(l.qty_base), 4) AS qty, ROUND(SUM(l.net_lc), 2) AS net,
                        ROUND(SUM(l.net_lc) / SUM(l.qty_base), 4) AS avg_price,
@@ -279,7 +281,7 @@ const fetchPrice = async (req, res) => {
                        to_char(MAX(l.doc_date), 'YYYY-MM-DD') AS last_date
                   FROM l JOIN im_item it ON it.id = l.item_id
                   LEFT JOIN im_uom u ON u.id = it.base_uom_id
-                 GROUP BY l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code, it.standard_cost
+                 GROUP BY l.item_id, it.item_code, it.item_name_th, it.item_name_en, u.uom_code, u.uom_name_th, u.uom_name_en, it.standard_cost
                  ORDER BY it.item_code`, params),
             req.dbPool.query(`${base}
                 SELECT l.item_id, to_char(l.doc_date, 'YYYY-MM') AS ym, ROUND(SUM(l.net_lc) / SUM(l.qty_base), 4) AS avg_price,
@@ -310,7 +312,7 @@ const fetchPriceMatch = async (req, res) => {
             SELECT v.source, v.is_billed, to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ap_doc_no, v.sys_doc_type,
                    v.im_transaction_id, v.vendor_id, vd.vendor_code, vd.vendor_name_th, vd.vendor_name_en,
                    v.item_id, COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
-                   u.uom_code AS base_uom, v.is_free, ROUND(v.qty_base, 4) AS qty,
+                   u.uom_code AS base_uom, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en, v.is_free, ROUND(v.qty_base, 4) AS qty,
                    po.id AS po_id, po.doc_no AS po_doc_no, to_char(po.doc_date, 'YYYY-MM-DD') AS po_date,
                    ROUND(${netUnitPriceSql('pod.unit_price_fc', 'pod', 'po')} / NULLIF(COALESCE(pod.conversion_factor, 1), 0) * COALESCE(po.exchange_rate, 1), 6) AS po_price,
                    ROUND(v.recv_net_lc / v.qty_base, 6) AS recv_price,

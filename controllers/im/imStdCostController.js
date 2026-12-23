@@ -137,7 +137,7 @@ const HEADER_SQL = `
       FROM im_std_cost h LEFT JOIN sa_module_document md ON md.id = h.doc_id`;
 
 const loadLines = async (db, id) => (await db.query(`
-    SELECT l.*, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, i.standard_cost AS cur_std, u.uom_code
+    SELECT l.*, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, i.standard_cost AS cur_std, u.uom_code, u.uom_name_th, u.uom_name_en
       FROM im_std_cost_line l JOIN im_item i ON i.id = l.item_id LEFT JOIN im_uom u ON u.id = i.base_uom_id
      WHERE l.header_id = $1 ORDER BY l.line_no`, [id])).rows;
 

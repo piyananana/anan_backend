@@ -61,7 +61,7 @@ const fetchReport = async (req, res) => {
                    (SELECT MAX(a.approved_at)::date FROM doc_approval a
                      WHERE a.doc_kind = 'PR' AND a.record_id = pr.id AND a.status = 'Approved') AS approved_date,
                    prd.id AS pr_detail_id, prd.line_no, prd.item_id, prd.item_code, prd.item_name, ii.item_name_en,
-                   u.uom_code, prd.qty_requested, COALESCE(prd.conversion_factor, 1) AS pr_factor, prd.needed_by_date,
+                   u.uom_code, u.uom_name_th, u.uom_name_en, prd.qty_requested, COALESCE(prd.conversion_factor, 1) AS pr_factor, prd.needed_by_date,
                    lk.ordered_base, lk.received_base, lk.po_docs, lk.first_po_date
               FROM pr_transaction_detail prd
               JOIN pr_transaction pr ON pr.id = prd.header_id
@@ -101,7 +101,7 @@ const fetchReport = async (req, res) => {
                 requested_by_name: r.requested_by_name, approver_names: r.approver_names, approved_date: approved,
                 warehouse_code: r.warehouse_code,
                 line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
-                uom_code: r.uom_code, qty_requested: requested, qty_ordered: ordered, qty_received: received,
+                uom_code: r.uom_code, uom_name_th: r.uom_name_th, uom_name_en: r.uom_name_en, qty_requested: requested, qty_ordered: ordered, qty_received: received,
                 po_docs: r.po_docs, first_po_date: firstPo, needed_by_date: ymdOf(r.needed_by_date),
                 progress: p,
                 // อายุของบรรทัดอนุมัติแล้วยังไม่ออก PO ครบ (วันอนุมัติ → ณ วันที่)
@@ -123,7 +123,7 @@ const fetchReport = async (req, res) => {
             const poRes = await client.query(`
                 SELECT po.id AS po_id, po.doc_no, po.doc_date, po.status, ${USER_NAME('cu')} AS created_by_name,
                        w.warehouse_code, COALESCE(v.vendor_code, po.vendor_code) AS vendor_code,
-                       pod.line_no, pod.item_id, pod.item_code, pod.item_name, ii.item_name_en, u.uom_code,
+                       pod.line_no, pod.item_id, pod.item_code, pod.item_name, ii.item_name_en, u.uom_code, u.uom_name_th, u.uom_name_en,
                        pod.qty_ordered, pod.conversion_factor, ${RECEIVED_BASE('pod')} AS received_base
                   FROM po_transaction_detail pod
                   JOIN po_transaction po ON po.id = pod.header_id
@@ -144,7 +144,7 @@ const fetchReport = async (req, res) => {
                     kind: 'PO', po_id: r.po_id, pr_doc_no: null, po_docs: r.doc_no, first_po_date: ymdOf(r.doc_date), status: r.status,
                     requested_by_name: r.created_by_name, vendor_code: r.vendor_code, warehouse_code: r.warehouse_code,
                     line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
-                    uom_code: r.uom_code, qty_requested: null, qty_ordered: ordered, qty_received: received,
+                    uom_code: r.uom_code, uom_name_th: r.uom_name_th, uom_name_en: r.uom_name_en, qty_requested: null, qty_ordered: ordered, qty_received: received,
                     progress: p, waiting_days: null, cycle_days: null, overdue_need: false,
                 });
             }

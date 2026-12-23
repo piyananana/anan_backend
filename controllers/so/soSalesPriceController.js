@@ -39,7 +39,7 @@ const fetchPriceCheck = async (req, res) => {
                        to_char(v.doc_date, 'YYYY-MM-DD') AS doc_date, v.doc_no, v.ar_doc_no, v.customer_id,
                        c.customer_code, c.customer_name_th, c.customer_name_en, v.item_id,
                        COALESCE(it.item_code, v.item_code) AS item_code, COALESCE(it.item_name_th, v.item_name) AS item_name, it.item_name_en,
-                       u.uom_code, h.currency_code, COALESCE(h.exchange_rate, 1) AS exchange_rate, COALESCE(h.price_includes_vat, false) AS doc_incl,
+                       u.uom_code, u.uom_name_th, u.uom_name_en, h.currency_code, COALESCE(h.exchange_rate, 1) AS exchange_rate, COALESCE(h.price_includes_vat, false) AS doc_incl,
                        CASE WHEN COALESCE(d.vat_type, 'NOVAT') <> 'NOVAT' THEN COALESCE(d.vat_rate, 0) ELSE 0 END AS vat_rate,
                        ABS(COALESCE(d.uom_qty, d.qty)) AS uom_qty,
                        COALESCE(d.uom_unit_price, d.unit_price) AS price,

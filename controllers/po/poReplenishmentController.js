@@ -116,7 +116,7 @@ const fetchSuggestions = async (req, res) => {
                    AND t.eff_date > ($2::date - $3::integer) AND t.eff_date <= $2::date
                  GROUP BY dt.item_id, t.warehouse_id
             )
-            SELECT iw2.item_id, i2.item_code, i2.item_name_th, i2.item_name_en, i2.base_uom_id, u.uom_code,
+            SELECT iw2.item_id, i2.item_code, i2.item_name_th, i2.item_name_en, i2.base_uom_id, u.uom_code, u.uom_name_th, u.uom_name_en,
                    COALESCE(u.decimal_places, 0) AS base_decimals,
                    cat.category_code, cat.category_name_th, cat.category_name_en,
                    iw2.warehouse_id, w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
@@ -127,7 +127,7 @@ const fetchSuggestions = async (req, res) => {
                    COALESCE(pr.qty, 0) AS pr_open_qty, pr.docs AS pr_open_docs,
                    COALESCE(dm.sold, 0) AS sold, COALESCE(dm.returned, 0) AS returned,
                    COALESCE(dm.issued, 0) AS issued, COALESCE(dm.mo_issued, 0) AS mo_issued,
-                   pc.uom_id AS purchase_uom_id, pu.uom_code AS purchase_uom_code, pc.conversion_factor AS purchase_factor,
+                   pc.uom_id AS purchase_uom_id, pu.uom_code AS purchase_uom_code, pu.uom_name_th AS purchase_uom_name_th, pu.uom_name_en AS purchase_uom_name_en, pc.conversion_factor AS purchase_factor,
                    COALESCE(pu.decimal_places, 0) AS purchase_decimals
               FROM item_wh iw2
               JOIN im_item i2 ON i2.id = iw2.item_id
@@ -180,7 +180,7 @@ const fetchSuggestions = async (req, res) => {
             suggestions.push({
                 item_id: r.item_id, item_code: r.item_code, item_name_th: r.item_name_th, item_name_en: r.item_name_en,
                 category_code: r.category_code, category_name_th: r.category_name_th, category_name_en: r.category_name_en,
-                uom_id: r.base_uom_id, uom_code: r.uom_code,
+                uom_id: r.base_uom_id, uom_code: r.uom_code, uom_name_th: r.uom_name_th, uom_name_en: r.uom_name_en,
                 warehouse_id: r.warehouse_id, warehouse_code: r.warehouse_code,
                 warehouse_name_th: r.warehouse_name_th, warehouse_name_en: r.warehouse_name_en,
                 on_hand: onHand, incoming,
@@ -194,12 +194,14 @@ const fetchSuggestions = async (req, res) => {
                 suggested_base_qty: suggestedBase,
                 order_uom_id: hasPu ? r.purchase_uom_id : r.base_uom_id,
                 order_uom_code: hasPu ? r.purchase_uom_code : r.uom_code,
+                order_uom_name_th: hasPu ? r.purchase_uom_name_th : r.uom_name_th,
+                order_uom_name_en: hasPu ? r.purchase_uom_name_en : r.uom_name_en,
                 order_factor: hasPu ? factor : 1,
                 order_decimals: hasPu ? Number(r.purchase_decimals) : Number(r.base_decimals),
                 order_qty: orderQty,
                 is_purchase_uom: hasPu,
                 vendor_id: null, vendor_code: null, vendor_name_th: null, vendor_name_en: null,
-                last_price: null, last_price_uom_code: null, order_unit_price: null,
+                last_price: null, last_price_uom_code: null, last_price_uom_name_th: null, last_price_uom_name_en: null, order_unit_price: null,
                 currency_id: null, currency_code: null, exchange_rate: null, last_po_doc_no: null, last_purchase_date: null,
             });
         }
@@ -211,7 +213,7 @@ const fetchSuggestions = async (req, res) => {
                 SELECT DISTINCT ON (pod.item_id)
                        pod.item_id, po.vendor_id, po.vendor_code, po.vendor_name_th, v.vendor_name_en,
                        ${netUnitPriceSql('pod.unit_price_fc', 'pod', 'po')} AS unit_price_fc, pod.conversion_factor,
-                       u.uom_code, po.currency_id, po.currency_code, po.exchange_rate, po.doc_no, po.doc_date
+                       u.uom_code, u.uom_name_th, u.uom_name_en, po.currency_id, po.currency_code, po.exchange_rate, po.doc_no, po.doc_date
                   FROM po_transaction_detail pod
                   JOIN po_transaction po ON po.id = pod.header_id
                   LEFT JOIN ap_vendor v ON v.id = po.vendor_id
@@ -227,7 +229,7 @@ const fetchSuggestions = async (req, res) => {
                 const perBase = (Number(v.unit_price_fc) || 0) / (Number(v.conversion_factor) || 1);
                 Object.assign(s, {
                     vendor_id: v.vendor_id, vendor_code: v.vendor_code, vendor_name_th: v.vendor_name_th, vendor_name_en: v.vendor_name_en,
-                    last_price: Number(v.unit_price_fc) || 0, last_price_uom_code: v.uom_code,
+                    last_price: Number(v.unit_price_fc) || 0, last_price_uom_code: v.uom_code, last_price_uom_name_th: v.uom_name_th, last_price_uom_name_en: v.uom_name_en,
                     order_unit_price: Math.round(perBase * s.order_factor * 10000) / 10000,
                     currency_id: v.currency_id, currency_code: v.currency_code, exchange_rate: Number(v.exchange_rate) || 1,
                     last_po_doc_no: v.doc_no, last_purchase_date: v.doc_date,

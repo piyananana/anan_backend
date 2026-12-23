@@ -73,7 +73,7 @@ const fetchActivity = async (req, res) => {
         const items = await req.dbPool.query(`
             SELECT i.id AS item_id, i.item_code, i.item_name_th, i.item_name_en, i.item_type, COALESCE(i.is_active, true) AS is_active,
                    to_char(i.created_at, 'YYYY-MM-DD') AS created_date,
-                   cat.category_code, cat.category_name_th, cat.category_name_en, u.uom_code,
+                   cat.category_code, cat.category_name_th, cat.category_name_en, u.uom_code, u.uom_name_th, u.uom_name_en,
                    s.first_date, s.last_date, ($2::date - s.last_date::date) AS days_since,
                    COALESCE(s.period_qty, 0) AS period_qty, COALESCE(s.period_net, 0) AS period_net,
                    COALESCE(s.qty_12m, 0) AS qty_12m, COALESCE(s.net_12m, 0) AS net_12m, COALESCE(s.prev_net, 0) AS prev_net,

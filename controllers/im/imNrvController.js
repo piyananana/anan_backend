@@ -150,7 +150,7 @@ const proposeLines = async (db, { warehouseId, asOf, p, exceptId = null }) => {
            AND (l.currency_id IS NULL OR l.currency_id = $3)
          GROUP BY d.item_id`, [ids, asOf, baseCur])).rows.map((r) => [Number(r.item_id), Number(r.price)]));
     const items = new Map((await db.query(`
-        SELECT i.id, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code
+        SELECT i.id, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, u.uom_name_th, u.uom_name_en
           FROM im_item i LEFT JOIN im_uom u ON u.id = i.base_uom_id WHERE i.id = ANY($1::int[])`, [ids])).rows.map((r) => [Number(r.id), r]));
     const stockBy = new Map(stock.map((s) => [Number(s.item_id), s]));
     const asOfMs = Date.parse(`${asOf}T00:00:00Z`);
@@ -171,7 +171,7 @@ const proposeLines = async (db, { warehouseId, asOf, p, exceptId = null }) => {
         const agePct = age == null ? 0 : (p.age2_days > 0 && age >= p.age2_days ? p.age2_pct : p.age1_days > 0 && age >= p.age1_days ? p.age1_pct : 0);
         const proposed = r2(Math.min(value, Math.max(shortfall || 0, value * agePct / 100)));
         out.push({
-            item_id: id, item_code: it.item_code, item_name_th: it.item_name_th, item_name_en: it.item_name_en, costing_method: it.costing_method, uom_code: it.uom_code,
+            item_id: id, item_code: it.item_code, item_name_th: it.item_name_th, item_name_en: it.item_name_en, costing_method: it.costing_method, uom_code: it.uom_code, uom_name_th: it.uom_name_th, uom_name_en: it.uom_name_en,
             qty: r4(qty), cost_value: value, unit_cost: qty > 0 ? r4(value / qty) : 0, sell_price: price, price_source: src, nrv_unit: nrvUnit, shortfall,
             last_receipt_date: lastIn, last_sale_date: lastSaleAll.get(id) ? ymd(lastSaleAll.get(id)) : null, age_days: age, age_pct: agePct,
             proposed, allowance: proposed, prev_allowance: prevMap.get(id) || 0,
@@ -210,7 +210,7 @@ const HEADER_SQL = `
 
 const loadLines = async (db, id) => (await db.query(`
     SELECT l.*, to_char(l.last_receipt_date, 'YYYY-MM-DD') AS last_receipt_date, to_char(l.last_sale_date, 'YYYY-MM-DD') AS last_sale_date,
-           i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code
+           i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, u.uom_name_th, u.uom_name_en
       FROM im_nrv_line l JOIN im_item i ON i.id = l.item_id LEFT JOIN im_uom u ON u.id = i.base_uom_id
      WHERE l.header_id = $1 ORDER BY l.line_no`, [id])).rows;
 

@@ -209,7 +209,7 @@ module.exports = (h) => {
         return {
           line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: nameEn || desc, description: desc,
           item_desc: join(name), item_desc_en: join(nameEn),
-          qty: l.qty, unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_code),
+          qty: l.qty, unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code),
           location_code: s(l.location_code), location_name: s(l.location_name) || s(l.location_code),
           lot_no: s(l.lot_no), serial_no: s(l.serial_no), lot_serial: lotSerial(l),
           unit_price: incl ? round2(l.price * 100 / (100 + vr)) : l.price, discount_percent: l.discount_percent, discount_amount: a.discount,
@@ -455,7 +455,7 @@ module.exports = (h) => {
             line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: nameEn || desc, description: desc,
             item_desc: join(name), item_desc_en: join(nameEn),
             qty, signed_qty: neg ? -qty : qty, adjust_sign: x.sys_doc_type === '80' ? (neg ? '-' : '+') : '',
-            unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_code),
+            unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code),
             location_code: s(l.location_code), location_name: s(l.location_name) || s(l.location_code),
             to_location_code: s(l.to_loc_code), to_location_name: s(l.to_loc_name) || s(l.to_loc_code),
             lot_no: s(l.lot_no), serial_no: s(l.serial_no), lot_serial: lotSerial(l),

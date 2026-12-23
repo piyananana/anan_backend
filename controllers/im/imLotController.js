@@ -16,7 +16,7 @@ const LIST_SQL = `
            lt.mfg_date::text AS mfg_date, lt.expiry_date::text AS expiry_date, lt.vendor_lot_no, lt.status, lt.status_reason,
            lt.remark, lt.first_doc_no, lt.created_at, lt.created_by, lt.updated_at, lt.updated_by,
            i.is_expiry_controlled, i.min_remaining_shelf_days, i.shelf_life_days,
-           u.uom_code AS base_uom_code,
+           u.uom_code AS base_uom_code, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en,
            COALESCE(b.qty, 0) AS qty_on_hand, COALESCE(b.value, 0) AS stock_value, COALESCE(b.wh_count, 0) AS warehouse_count,
            CASE WHEN lt.expiry_date IS NULL THEN NULL ELSE (lt.expiry_date - CURRENT_DATE) END AS days_left
       FROM im_lot lt

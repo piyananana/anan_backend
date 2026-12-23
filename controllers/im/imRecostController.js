@@ -199,7 +199,7 @@ const HEADER_SQL = `
       FROM im_recost h LEFT JOIN sa_module_document md ON md.id = h.doc_id`;
 
 const loadLines = async (db, id) => (await db.query(`
-    SELECT l.*, to_char(l.src_doc_date, 'YYYY-MM-DD') AS src_doc_date, i.item_code, i.item_name_th, i.item_name_en, u.uom_code,
+    SELECT l.*, to_char(l.src_doc_date, 'YYYY-MM-DD') AS src_doc_date, i.item_code, i.item_name_th, i.item_name_en, u.uom_code, u.uom_name_th, u.uom_name_en,
            w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en, a.account_code, a.account_name_thai, a.account_name_eng
       FROM im_recost_line l JOIN im_item i ON i.id = l.item_id LEFT JOIN im_uom u ON u.id = i.base_uom_id
       LEFT JOIN im_warehouse w ON w.id = l.warehouse_id LEFT JOIN gl_account a ON a.id = l.counter_account_id

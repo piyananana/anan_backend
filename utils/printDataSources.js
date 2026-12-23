@@ -855,7 +855,7 @@ const SALES_INVOICE = {
       return {
         line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: nameEn || desc, description: desc,
         item_desc: join(name), item_desc_en: join(nameEn),
-        unit: s(l.uom_name_th) || s(l.uom_code) || s(l.unit_code), unit_en: s(l.uom_name_en) || s(l.uom_code) || s(l.unit_code),
+        unit: s(l.uom_name_th) || s(l.uom_code) || s(l.unit_code), unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code) || s(l.unit_code),
       };
     };
     // ส่วนลดท้ายบิล: % และเงินสด (ยอดก่อน VAT) — ส่วนที่ปันเข้ารายการรวมกัน = ส่วนลดจาก % + เงินสด
@@ -1180,7 +1180,7 @@ const PAYMENT_VOUCHER = {
         return {
           line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: s(l.item_name_en) || name || desc, description: desc,
           item_desc: name && desc && desc !== name ? `${name} ${desc}` : (name || desc),
-          qty: l.qty, unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_code),
+          qty: l.qty, unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code),
           unit_price: incl ? round2(l.price * 100 / (100 + vr)) : l.price, discount_percent: l.discount_percent, discount_amount: a.discount,
           amount: a.net, vat_rate: vr, vat_amount: a.vat, line_total: round2(a.net + a.vat),
         };

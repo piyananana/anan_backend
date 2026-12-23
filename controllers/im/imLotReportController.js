@@ -30,7 +30,7 @@ const getExpiryReport = async (req, res) => {
         const rows = (await req.dbPool.query(`
             SELECT * FROM (
               SELECT it.id AS item_id, it.item_code, it.item_name_th, it.item_name_en, it.is_expiry_controlled, it.min_remaining_shelf_days,
-                     c.category_code, c.category_name_th, c.category_name_en, u.uom_code AS base_uom_code,
+                     c.category_code, c.category_name_th, c.category_name_en, u.uom_code AS base_uom_code, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en,
                      w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en, l.location_code,
                      b.lot_no, lt.id AS lot_id, lt.mfg_date::text AS mfg_date, lt.expiry_date::text AS expiry_date, lt.vendor_lot_no,
                      COALESCE(lt.status, 'NORMAL') AS lot_status,
@@ -129,7 +129,7 @@ const getTraceReport = async (req, res) => {
         // ล็อต: เลขล็อตเรา หรือเลขล็อตผู้ขาย (ล็อตเดียวกันอาจมีหลายสินค้า)
         const lots = (await req.dbPool.query(`
             SELECT lt.id, lt.item_id, i.item_code, i.item_name_th, i.item_name_en, lt.lot_no, lt.vendor_lot_no,
-                   lt.mfg_date::text AS mfg_date, lt.expiry_date::text AS expiry_date, lt.status, u.uom_code AS base_uom_code
+                   lt.mfg_date::text AS mfg_date, lt.expiry_date::text AS expiry_date, lt.status, u.uom_code AS base_uom_code, u.uom_name_th AS base_uom_name_th, u.uom_name_en AS base_uom_name_en
               FROM im_lot lt JOIN im_item i ON i.id = lt.item_id LEFT JOIN im_uom u ON u.id = i.base_uom_id
              WHERE (lt.lot_no ILIKE $1 OR lt.vendor_lot_no ILIKE $1) AND ($2::int IS NULL OR lt.item_id = $2::int)
              ORDER BY i.item_code, lt.lot_no LIMIT 50`, [lotNo, itemId])).rows;

@@ -39,9 +39,9 @@ const queryLines = async (db, q) => {
                    dt.id AS detail_id, dt.line_no, dt.item_id, COALESCE(ii.item_code, dt.item_code) AS item_code,
                    COALESCE(ii.item_name_th, dt.item_name) AS item_name, ii.item_name_en,
                    ii.category_id, cat.category_code, cat.category_name_th, cat.category_name_en,
-                   bu.uom_code AS base_uom_code,
+                   bu.uom_code AS base_uom_code, bu.uom_name_th AS base_uom_name_th, bu.uom_name_en AS base_uom_name_en,
                    ABS(COALESCE(dt.qty, 0)) AS qty_base, COALESCE(dt.rejected_qty_base, 0) AS rejected_base,
-                   COALESCE(dt.rejected_qty, 0) AS rejected_qty, uu.uom_code,
+                   COALESCE(dt.rejected_qty, 0) AS rejected_qty, uu.uom_code, uu.uom_name_th, uu.uom_name_en,
                    ROUND(COALESCE(ABS(dt.total_value_lc) / NULLIF(ABS(dt.qty), 0), dt.unit_cost, 0), 6) AS unit_cost_lc,
                    rr.id AS reason_id, rr.reason_code, rr.reason_name_thai AS reason_name, rr.reason_name_eng AS reason_name_en, rr.category AS reason_cat,
                    po.doc_no AS po_doc_no

@@ -147,7 +147,7 @@ const onhandRatio = async (db, line, warehouseId) => {
 const receiptLines = async (db, warehouseId, imIds) => {
     const r = (await db.query(`
         SELECT dt.id AS im_detail_id, t.id AS im_transaction_id, t.doc_no, to_char(t.doc_date, 'YYYY-MM-DD') AS doc_date, dt.line_no, dt.item_id,
-               i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, ABS(dt.qty) AS qty, ABS(dt.total_value_lc) AS value_lc
+               i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, u.uom_name_th, u.uom_name_en, ABS(dt.qty) AS qty, ABS(dt.total_value_lc) AS value_lc
           FROM im_transaction t
           JOIN sa_module_document md ON md.id = t.doc_id AND md.sys_doc_type = ANY($3::text[])
           JOIN im_transaction_detail dt ON dt.header_id = t.id AND NOT COALESCE(dt.is_non_stock, FALSE) AND dt.qty > 0
@@ -326,7 +326,7 @@ const fullDoc = async (db, id) => {
           LEFT JOIN gl_account ac ON ac.id = c.account_id
          WHERE c.header_id = $1 ORDER BY c.line_no`, [id])).rows;
     const lines = (await db.query(`
-        SELECT l.*, t.doc_no, to_char(t.doc_date, 'YYYY-MM-DD') AS doc_date, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code
+        SELECT l.*, t.doc_no, to_char(t.doc_date, 'YYYY-MM-DD') AS doc_date, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, u.uom_name_th, u.uom_name_en
           FROM im_landed_cost_line l LEFT JOIN im_transaction t ON t.id = l.im_transaction_id
           JOIN im_item i ON i.id = l.item_id LEFT JOIN im_uom u ON u.id = i.base_uom_id
          WHERE l.header_id = $1 ORDER BY l.line_no`, [id])).rows;

@@ -81,7 +81,7 @@ const fetchReport = async (req, res) => {
                    qt.lost_reason_id, lr.reason_code AS lost_reason_code, lr.reason_name_thai AS lost_reason_name_th,
                    lr.reason_name_eng AS lost_reason_name_en, lr.category AS lost_reason_category,
                    qd.id AS quote_detail_id, qd.line_no, qd.item_id, qd.item_code, qd.item_name, ii.item_name_en,
-                   u.uom_code, qd.qty_quoted, COALESCE(qd.conversion_factor, 1) AS q_factor,
+                   u.uom_code, u.uom_name_th, u.uom_name_en, qd.qty_quoted, COALESCE(qd.conversion_factor, 1) AS q_factor,
                    COALESCE(qd.total_value_lc, 0) AS quote_value_lc,
                    lk.ordered_base, lk.delivered_base, lk.ordered_value_lc, lk.so_docs, lk.first_so_date
               FROM quote_transaction_detail qd
@@ -126,7 +126,7 @@ const fetchReport = async (req, res) => {
                 salesperson_names: r.salesperson_names,
                 customer_code: r.customer_code, customer_name_th: r.customer_name_th, customer_name_en: r.customer_name_en,
                 line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
-                uom_code: r.uom_code, qty_quoted: quoted, qty_ordered: ordered, qty_delivered: delivered,
+                uom_code: r.uom_code, uom_name_th: r.uom_name_th, uom_name_en: r.uom_name_en, qty_quoted: quoted, qty_ordered: ordered, qty_delivered: delivered,
                 quote_value_lc: Number(r.quote_value_lc) || 0, ordered_value_lc: Number(r.ordered_value_lc) || 0,
                 so_docs: r.so_docs, first_so_date: firstSo, progress: p,
                 lost_reason_id: r.lost_reason_id, lost_reason_code: r.lost_reason_code, lost_reason_name_th: r.lost_reason_name_th,
@@ -151,7 +151,7 @@ const fetchReport = async (req, res) => {
                        COALESCE(c.customer_code, so.customer_code) AS customer_code,
                        COALESCE(c.customer_name_th, so.customer_name_th) AS customer_name_th, c.customer_name_en,
                        ${SP_NAMES('so_transaction_salesperson', 'so')} AS salesperson_names,
-                       sod.line_no, sod.item_id, sod.item_code, sod.item_name, ii.item_name_en, u.uom_code,
+                       sod.line_no, sod.item_id, sod.item_code, sod.item_name, ii.item_name_en, u.uom_code, u.uom_name_th, u.uom_name_en,
                        sod.qty_ordered, sod.conversion_factor, sod.total_value_lc, ${DELIVERED_BASE('sod')} AS delivered_base
                   FROM so_transaction_detail sod
                   JOIN so_transaction so ON so.id = sod.header_id
@@ -171,7 +171,7 @@ const fetchReport = async (req, res) => {
                     salesperson_names: r.salesperson_names,
                     customer_code: r.customer_code, customer_name_th: r.customer_name_th, customer_name_en: r.customer_name_en,
                     line_no: r.line_no, item_id: r.item_id, item_code: r.item_code, item_name: r.item_name, item_name_en: r.item_name_en,
-                    uom_code: r.uom_code, qty_quoted: null, qty_ordered: ordered, qty_delivered: delivered,
+                    uom_code: r.uom_code, uom_name_th: r.uom_name_th, uom_name_en: r.uom_name_en, qty_quoted: null, qty_ordered: ordered, qty_delivered: delivered,
                     quote_value_lc: 0, ordered_value_lc: Number(r.total_value_lc) || 0, progress: p, cycle_days: null, expired: false,
                 });
             }

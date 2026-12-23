@@ -69,7 +69,7 @@ const fetchStatusReport = async (req, res) => {
         const r = await client.query(`
             SELECT h.id, h.doc_no, h.doc_date, h.due_date, h.status, h.order_qty, h.wip_balance_lc, h.costing_mode,
                    h.warehouse_id, w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
-                   u.uom_code, it.id AS item_id, it.item_code, it.item_name_th, it.item_name_en,
+                   u.uom_code, u.uom_name_th, u.uom_name_en, it.id AS item_id, it.item_code, it.item_name_th, it.item_name_en,
                    COALESCE((SELECT SUM(c.planned_qty * c.conversion_factor) FROM mo_component_detail c WHERE c.header_id = h.id), 0) AS component_planned,
                    COALESCE((SELECT SUM(c.issued_qty * c.conversion_factor) FROM mo_component_detail c WHERE c.header_id = h.id), 0) AS component_issued,
                    COALESCE((SELECT SUM(o.planned_qty * o.conversion_factor) FROM mo_output_detail o WHERE o.header_id = h.id), 0) AS output_planned,
@@ -117,7 +117,7 @@ const fetchCostVarianceReport = async (req, res) => {
         if (q.costing_method) { params.push(q.costing_method); where.push(`h.costing_method = $${params.length}`); }
         const r = await client.query(`
             SELECT h.id, h.doc_no, h.doc_date, h.status, h.costing_method, h.costing_mode, h.overhead_percent, h.order_qty,
-                   h.conversion_factor, u.uom_code, w.warehouse_code,
+                   h.conversion_factor, u.uom_code, u.uom_name_th, u.uom_name_en, w.warehouse_code,
                    it.id AS item_id, it.item_code, it.item_name_th, it.item_name_en,
                    COALESCE((SELECT SUM(o.planned_qty * o.conversion_factor) FROM mo_output_detail o WHERE o.header_id = h.id), 0) AS output_planned_base,
                    COALESCE((SELECT SUM(c.planned_qty * c.conversion_factor * COALESCE(ci.standard_cost, 0))
@@ -154,7 +154,7 @@ const fetchCostVarianceReport = async (req, res) => {
             const recvOrderUnit = received / (num(x.conversion_factor) || 1);
             return {
                 id: x.id, doc_no: x.doc_no, doc_date: ymd(x.doc_date), status: x.status, costing_method: x.costing_method, costing_mode: x.costing_mode,
-                warehouse_code: x.warehouse_code, uom_code: x.uom_code, order_qty: num(x.order_qty),
+                warehouse_code: x.warehouse_code, uom_code: x.uom_code, uom_name_th: x.uom_name_th, uom_name_en: x.uom_name_en, order_qty: num(x.order_qty),
                 item_id: x.item_id, item_code: x.item_code, item_name_th: x.item_name_th, item_name_en: x.item_name_en,
                 received_qty: recvOrderUnit, plan_ratio: ratio,
                 plan_material: planMat, plan_labor: planLab, plan_overhead: planOh, plan_total: planTotal,
@@ -170,7 +170,7 @@ const fetchCostVarianceReport = async (req, res) => {
         if (detail && rows.length) {
             const ratioOf = new Map(rows.map(x => [x.id, x.plan_ratio]));
             const c = await client.query(`
-                SELECT c.header_id, c.id, c.line_no, c.component_item_id, ci.item_code, ci.item_name_th, ci.item_name_en, bu.uom_code AS base_uom_code,
+                SELECT c.header_id, c.id, c.line_no, c.component_item_id, ci.item_code, ci.item_name_th, ci.item_name_en, bu.uom_code AS base_uom_code, bu.uom_name_th AS base_uom_name_th, bu.uom_name_en AS base_uom_name_en,
                        c.planned_qty * c.conversion_factor AS planned_base, COALESCE(ci.standard_cost, 0) AS std_cost,
                        COALESCE((SELECT SUM(ABS(dt.qty) * t.sign) FROM ${IM_EFFECTIVE_TX} t JOIN im_transaction_detail dt ON dt.header_id = t.id
                                   WHERE dt.ref_mo_component_detail_id = c.id AND t.eff_date <= $2::date), 0) AS issued_base,
@@ -190,7 +190,7 @@ const fetchCostVarianceReport = async (req, res) => {
                 const value = num(x.issued_value);
                 const comp = {
                     item_id: x.component_item_id, item_code: x.item_code, item_name_th: x.item_name_th, item_name_en: x.item_name_en,
-                    uom_code: x.base_uom_code, planned_qty: plannedQty, issued_qty: issued, std_cost: std,
+                    uom_code: x.base_uom_code, uom_name_th: x.base_uom_name_th, uom_name_en: x.base_uom_name_en, planned_qty: plannedQty, issued_qty: issued, std_cost: std,
                     planned_value: plannedQty * std, actual_value: value,
                     actual_unit_cost: issued > 0 ? value / issued : null,
                     qty_variance: (issued - plannedQty) * std,

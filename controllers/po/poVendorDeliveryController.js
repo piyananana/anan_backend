@@ -38,7 +38,7 @@ const queryLines = async (db, q) => {
                    po.vendor_id, COALESCE(v.vendor_code, po.vendor_code) AS vendor_code,
                    COALESCE(v.vendor_name_th, po.vendor_name_th) AS vendor_name_th, v.vendor_name_en,
                    pod.id AS po_detail_id, pod.line_no, pod.item_id, COALESCE(ii.item_code, pod.item_code) AS item_code,
-                   COALESCE(ii.item_name_th, pod.item_name) AS item_name, ii.item_name_en, uu.uom_code,
+                   COALESCE(ii.item_name_th, pod.item_name) AS item_name, ii.item_name_en, uu.uom_code, uu.uom_name_th, uu.uom_name_en,
                    pod.qty_ordered, COALESCE(g.qty, 0) AS qty_received, COALESCE(g.docs, 0)::int AS receipts,
                    to_char(g.first_date, 'YYYY-MM-DD') AS first_date, to_char(g.last_date, 'YYYY-MM-DD') AS last_date,
                    (g.first_date - po.doc_date) AS days_first, (g.last_date - po.doc_date) AS days_last,

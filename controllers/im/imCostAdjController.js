@@ -218,7 +218,7 @@ const HEADER_SQL = `
       LEFT JOIN gl_entry_header vg ON vg.id = t.void_gl_entry_id`;
 
 const loadLines = async (db, id) => (await db.query(`
-    SELECT l.*, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, a.account_code, a.account_name_thai, a.account_name_eng
+    SELECT l.*, i.item_code, i.item_name_th, i.item_name_en, i.costing_method, u.uom_code, u.uom_name_th, u.uom_name_en, a.account_code, a.account_name_thai, a.account_name_eng
       FROM im_cost_adj_line l JOIN im_item i ON i.id = l.item_id
       LEFT JOIN im_uom u ON u.id = i.base_uom_id
       LEFT JOIN gl_account a ON a.id = l.account_id
