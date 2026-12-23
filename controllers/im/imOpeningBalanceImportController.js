@@ -16,6 +16,7 @@
 const XLSX = require('xlsx');
 const { withEnSheets, isEnglishReq, labelRow, colWidths } = require('../../utils/importLabels');
 const multer = require('multer');
+const AVGWH = require('../../utils/imAvgWarehouse'); // C1 ต้นทุนเฉลี่ยระดับสินค้า × คลัง
 const upload = multer({ storage: multer.memoryStorage() });
 
 const { ensureImStockBalanceTable } = require('./imStockBalanceController');
@@ -441,6 +442,7 @@ const withdrawOpeningRows = async (client, r, newBatchId, userName) => {
         } else {
             await upsertStockBalance(client, { itemId: d.item_id, warehouseId: d.warehouse_id, locationId: d.location_id, lotNo: d.lot_no,
                 qty: 0, avgCost: 0, updatedBy: userName });
+            await AVGWH.syncIfAvg(client, d.item_id, d.warehouse_id, d.costing_method);
         }
         await client.query(`UPDATE im_opening_balance_batch_detail SET replaced_by_batch_id=$1 WHERE id=$2`, [newBatchId, d.id]);
     }
@@ -467,11 +469,13 @@ const applyRow = async (client, { batchId, docNo, date, userName }, r) => {
         const newQty = beforeQty + qty;
         const newAvg = cm === 'STANDARD' ? unitCost : (newQty === 0 ? 0 : (beforeQty * beforeAvg + qty * unitCost) / newQty);
         await upsertStockBalance(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no, qty: newQty, avgCost: newAvg, updatedBy: userName });
+        // C1: AVG ต้นทุนเดียวทั้งคลัง — มูลค่าที่เพิ่มเข้าแถวนี้กระจายเป็นต้นทุนเฉลี่ยของคลัง (utils/imAvgWarehouse.js)
+        const afterAvg = (await AVGWH.syncIfAvg(client, r.item_id, r.warehouse_id, cm)) ?? newAvg;
         await client.query(`
             INSERT INTO im_opening_balance_batch_detail
             (batch_id, item_id, item_code, warehouse_id, location_id, lot_no, serial_no, costing_method, qty, unit_cost,
              balance_qty_before, balance_avg_cost_before, balance_qty_after, balance_avg_cost_after)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [...base, beforeQty, beforeAvg, newQty, newAvg]);
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [...base, beforeQty, beforeAvg, newQty, afterAvg]);
         return;
     }
     if (cm !== 'FIFO' && cm !== 'SPECIFIC') throw Object.assign(new Error(`ไม่รู้จัก costing_method '${cm}'`), { status: 400 });
@@ -662,6 +666,7 @@ const reverseBatch = async (req, res) => {
             } else {
                 await upsertStockBalance(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no,
                     qty: r.balance_qty_before, avgCost: r.balance_avg_cost_before, updatedBy: userName });
+                await AVGWH.syncIfAvg(client, r.item_id, r.warehouse_id, r.costing_method);
             }
         }
         // คืนแถวของชุดก่อนที่ชุดนี้ทับไว้
@@ -685,10 +690,11 @@ const reverseBatch = async (req, res) => {
                 const nq = bq + Number(d.qty);
                 const na = d.costing_method === 'STANDARD' ? Number(d.unit_cost) : (nq === 0 ? 0 : (bq * ba + Number(d.qty) * Number(d.unit_cost)) / nq);
                 await upsertStockBalance(client, { itemId: d.item_id, warehouseId: d.warehouse_id, locationId: d.location_id, lotNo: d.lot_no, qty: nq, avgCost: na, updatedBy: userName });
+                const naw = (await AVGWH.syncIfAvg(client, d.item_id, d.warehouse_id, d.costing_method)) ?? na;
                 await client.query(`
                     UPDATE im_opening_balance_batch_detail SET replaced_by_batch_id=NULL,
                            balance_qty_before=$1, balance_avg_cost_before=$2, balance_qty_after=$3, balance_avg_cost_after=$4 WHERE id=$5`,
-                    [bq, ba, nq, na, d.id]);
+                    [bq, ba, nq, naw, d.id]);
             }
         }
         await client.query(`UPDATE im_opening_balance_batch SET reversed_at=NOW(), reversed_by=$1, reverse_reason=$2 WHERE id=$3`, [userName, reason, id]);

@@ -141,6 +141,11 @@ const startServer = async (databaseName) => {
             try {
                 await require('./controllers/ap/apWhtCertificateController').ensureWhtCertSchema(await saDatabaseService.getPool(dbName));
             } catch (e) { console.error(`ensureWhtCertSchema ${dbName}:`, e.message); }
+            // ต้นทุนเฉลี่ยระดับสินค้า × คลัง (utils/imAvgWarehouse.js) — ย้ายข้อมูลครั้งเดียว เก็บค่าก่อน/หลังใน im_avg_wh_migration_log
+            try {
+                const m = await require('./utils/imAvgWarehouse').migrateAvgToWarehouse(await saDatabaseService.getPool(dbName));
+                if (m) console.log(`  AVG cost per item x warehouse in ${dbName}: ${m.groups} item-warehouse, ${m.rows} rows`);
+            } catch (e) { console.error(`migrateAvgToWarehouse ${dbName}:`, e.message); }
             // index ของคอลัมน์ที่โยงรายการลูกกับเอกสารแม่ (utils/ensureIndexes.js) — สร้างเฉพาะที่ยังไม่มี
             try {
                 const created = await ensureChildIndexes(await saDatabaseService.getPool(dbName));

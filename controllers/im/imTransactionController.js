@@ -90,6 +90,7 @@ const sendImError = (res, error) => res.status(error.status || 500).json({
     ...(['OVER_PLAN', 'SHORT', 'BACKFLUSH_SHORT', 'LOT_REQUIRED', 'LOT_EXPIRY_REQUIRED', 'LOT_BLOCKED', 'LOT_EXPIRED',
         'SERIAL_DUP', 'SERIAL_COUNT', 'SERIAL_IN_STOCK', 'SERIAL_NOT_IN_STOCK', 'SERIAL_LOT_MISMATCH', 'SERIAL_USED_LATER'].includes(error.code) ? { code: error.code } : {}),
     ...(error.code === 'LOT_NEAR_EXPIRY' ? { code: error.code, lots: error.lots, can_confirm: error.can_confirm } : {}),
+    ...(error.code === 'BACKDATED' ? { code: error.code, later_docs: error.later_docs, later_total: error.later_total } : {}),
 });
 const { ensureSalespersonTable, saveDocSalespersons, loadSalespersons, copySalespersons } = require('../../utils/docSalesperson');
 
@@ -364,6 +365,8 @@ const ensureImTransactionTable = async (client) => {
     for (const col of [
         'gl_doc_no VARCHAR(50)', 'linked_ap_doc_no VARCHAR(50)', 'linked_ar_doc_no VARCHAR(50)',
         'void_reason TEXT', 'voided_by VARCHAR(100)', 'voided_at TIMESTAMP', 'void_date DATE', 'void_gl_entry_id INTEGER',
+        'backdate_confirmed_by VARCHAR(100)', 'backdate_confirmed_at TIMESTAMP', // ยืนยันโพสต์ย้อนวันที่ (utils/imBackdate.js)
+        'posted_at TIMESTAMP', // เวลาที่โพสต์ — ลำดับเอกสารวันเดียวกันในการคำนวณต้นทุนใหม่ (utils/imRecost.js)
     ]) {
         await client.query(`ALTER TABLE im_transaction ADD COLUMN IF NOT EXISTS ${col}`).catch(() => {});
     }
@@ -377,6 +380,7 @@ const generateDocNo = (client, docId, date, branchId = null) => require('../../u
 
 // --- Costing engine ---
 // ตัดสิน actualUnitCost + เขียนผลลง im_stock_balance/im_stock_layer ตาม costing_method ของ item
+const AVGWH = require('../../utils/imAvgWarehouse');
 const STOCK_BALANCE_KEY = `item_id = $1 AND warehouse_id = $2 AND COALESCE(location_id,0) = COALESCE($3::int,0) AND COALESCE(lot_no,'') = COALESCE($4,'')`;
 
 const upsertStockBalance = async (client, { itemId, warehouseId, locationId, lotNo, qty, avgCost, updatedBy }) => {
@@ -695,19 +699,25 @@ const applyStockMovement = async (client, {
     }
 
     if (costingMethod === 'AVG') {
+        // C1 (2026-12-23): ต้นทุนเฉลี่ยระดับสินค้า × คลัง — คิดจากจำนวน/มูลค่ารวมทุกตำแหน่ง/ล็อตของคลัง แล้วตั้งให้ทุกแถวเท่ากัน
+        // จำนวนยังตรวจรายตำแหน่ง/ล็อตเหมือนเดิม (utils/imAvgWarehouse.js)
+        const wh = await AVGWH.warehouseAvg(client, item.id, warehouseId, { lock: true });
+        const whAvg = wh.avg != null ? wh.avg : balanceAvgCostBefore;
         let actualUnitCost, newAvg;
         const newQty = balanceQtyBefore + varianceQty;
         if (newQty < 0) throw new Error(`ยอดคงเหลือของ ${item.item_code} ไม่พอสำหรับปรับลด (คงเหลือ ${balanceQtyBefore})`);
         if (varianceQty > 0) {
             if (enteredUnitCost == null) throw new Error(`กรุณาระบุต้นทุนต่อหน่วยสำหรับ ${item.item_code} (นับได้มากกว่าระบบ)`);
             actualUnitCost = Number(enteredUnitCost);
-            newAvg = newQty === 0 ? 0 : (balanceQtyBefore * balanceAvgCostBefore + varianceQty * actualUnitCost) / newQty;
+            const whNewQty = wh.qty + varianceQty;
+            newAvg = whNewQty <= 0 ? 0 : (wh.value + varianceQty * actualUnitCost) / whNewQty;
         } else {
-            actualUnitCost = balanceAvgCostBefore;
-            newAvg = balanceAvgCostBefore;
+            actualUnitCost = whAvg;
+            newAvg = whAvg;
         }
         await upsertStockBalance(client, { itemId: item.id, warehouseId, locationId, lotNo, qty: newQty, avgCost: newAvg, updatedBy });
-        return { actualUnitCost, balanceQtyBefore, balanceAvgCostBefore, varianceQty };
+        await AVGWH.setWarehouseAvg(client, item.id, warehouseId, newAvg);
+        return { actualUnitCost, balanceQtyBefore, balanceAvgCostBefore: whAvg, varianceQty };
     }
 
     if (costingMethod === 'FIFO') {
@@ -844,9 +854,16 @@ const reverseBalanceDelta = async (client, { itemId, itemCode, warehouseId, loca
     const a0 = bal ? Number(bal.avg_unit_cost) : 0;
     const q1 = q0 - qty;
     if (q1 < -0.00005) throw new Error(`ยอดคงเหลือของ ${itemCode} ไม่พอสำหรับย้อนรายการ (คงเหลือ ${q0})`);
-    let a1 = a0;
-    if (costingMethod === 'AVG') a1 = q1 > 0.00005 ? Math.max(0, q0 * a0 - qty * unitCost) / q1 : 0;
-    await upsertStockBalance(client, { itemId, warehouseId, locationId, lotNo, qty: Math.max(0, q1), avgCost: a1 });
+    if (costingMethod === 'AVG') {
+        // C1: คิดมูลค่าคืนที่ระดับคลัง แล้วตั้งต้นทุนเดียวให้ทุกแถวของคลัง (utils/imAvgWarehouse.js)
+        const wh = await AVGWH.warehouseAvg(client, itemId, warehouseId, { lock: true });
+        const Q1 = wh.qty - qty;
+        const a1 = Q1 > 0.00005 ? Math.max(0, wh.value - qty * unitCost) / Q1 : 0;
+        await upsertStockBalance(client, { itemId, warehouseId, locationId, lotNo, qty: Math.max(0, q1), avgCost: a1 });
+        if (Q1 > 0.00005) await AVGWH.setWarehouseAvg(client, itemId, warehouseId, a1);
+        return;
+    }
+    await upsertStockBalance(client, { itemId, warehouseId, locationId, lotNo, qty: Math.max(0, q1), avgCost: a0 });
 };
 
 // ย้อนกลับผลของ applyStockMovement ทั้งหมดของเอกสารนี้ (ใช้ตอนถอยเป็นร่าง / ยกเลิก)
@@ -2285,6 +2302,10 @@ const postDetailLines = async (client, headerId, header, docNo) => {
     await assertImNotClosed(client, ymd(header.doc_date)); // งวดที่ปิดงวดสต็อกแล้ว (2026-12-03)
 
     const detailsRes = await client.query(`SELECT * FROM im_transaction_detail WHERE header_id = $1 ORDER BY line_no`, [headerId]);
+    // เอกสารย้อนวันที่: เตือนแล้วให้ยืนยัน (C2 ขั้นที่ 1) — เฉพาะผู้ใช้กดโพสต์เอง
+    await require('../../utils/imBackdate').ensureBackdateColumns(client); // posted_at / backdate_confirmed_* (ครั้งเดียวต่อฐาน)
+    await require('../../utils/imBackdate').assertBackdateConfirmed(client, { headerId, header, details: detailsRes.rows, sysDocType });
+    await client.query(`UPDATE im_transaction SET posted_at = clock_timestamp() WHERE id = $1`, [headerId]);
     await LOT.ensureLotSchema(client);
     await LOT.assertLotsOnLines(client, headerId, sysDocType);
     await SER.ensureSerialSchema(client);
@@ -3398,7 +3419,8 @@ const lotCtxOf = async (req) => {
         const u = req.authUser ? await loadUser(req.dbPool, req.header('X-Database-Name'), req.authUser.id) : null;
         canConfirm = !!u && (u.type === 'developer' || !!u.perms.get('ImTransactionScreen')?.approve);
     } catch (e) { canConfirm = false; }
-    return { confirmNearExpiry: req.body?.confirm_near_expiry === true, canConfirm, userName: req.headers.username || null };
+    return { confirmNearExpiry: req.body?.confirm_near_expiry === true, canConfirm, userName: req.headers.username || null,
+        confirmBackdate: req.body?.confirm_backdate === true }; // ยืนยันโพสต์ย้อนวันที่ (utils/imBackdate.js)
 };
 
 const createTransaction = async (req, res) => {
@@ -4593,5 +4615,6 @@ module.exports = {
     computeImBlocks, voidImDocument, removeSystemImDocument, reasonOf, userIdOf,
     insertAndPostAdjustment, STOCK_BALANCE_KEY, insertImVtLine,
     upsertStockBalance, recomputeBalanceFromLayers, resolveInventoryAccount,
+    applyStockMovement, applyTransferMovement, reverseBalanceDelta,
     generateDocNo,
 };
