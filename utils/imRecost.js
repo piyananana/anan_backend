@@ -13,7 +13,10 @@
 //     (ใบเบิก '90' ที่อยู่ก่อนใบรับในลำดับวันที่ ด้วยต้นทุนใหม่) แทนใบเบิกที่โพสต์ก่อนใบรับด้วยต้นทุนเดิม
 //     ต้นทุนรับต่อหน่วยเปลี่ยน = ผลต่างวัตถุดิบ × (1 + โสหุ้ย % ถ้าคิดโสหุ้ยแบบ %) ÷ จำนวนผลผลิตตามแผนรวม (หน่วยหลัก)
 //     — สูตรเดียวกับ computeMoReceiptUnitCost (moHeaderController.js)
-// ข้อจำกัดที่ยังไม่คิดตาม: ใบสั่งผลิตแบบต้นทุนมาตรฐาน / เบิกอัตโนมัติตามสูตร (Backflush) และใบปรับมูลค่าแบบกำหนดต้นทุนต่อหน่วย ใช้มูลค่าตามที่บันทึก
+//     เบิกอัตโนมัติตามสูตร (Backflush, โสหุ้ย %): ฐานวัตถุดิบ = วัตถุดิบที่โพสต์ ÷ สัดส่วนรับ — หาสัดส่วนจากต้นทุนรับเดิม แล้วคูณกับผลต่างวัตถุดิบ
+//     ใบสั่งผลิตแบบต้นทุนมาตรฐาน: รับด้วยต้นทุนมาตรฐานเสมอ (ถูกต้องอยู่แล้ว) ผลต่างของใบเบิกค้างใน WIP แล้วไปผลต่างตอนปิดใบสั่งผลิต
+//   - ใบปรับมูลค่าแบบกำหนดต้นทุนต่อหน่วย ('75' UNIT_COST): ผลต่างใหม่ = จำนวนคงเหลือ ณ จุดนั้น × ต้นทุนที่กำหนด - มูลค่าใหม่ ณ จุดนั้น
+// ข้อจำกัดที่ยังไม่คิดตาม: Backflush ของใบสั่งผลิตแบบคิดตามชั่วโมง (ROUTING) ใช้มูลค่าตามที่บันทึก · สินค้า FIFO คิดแยก (computeFifo)
 
 const { IM_STOCK_MOVES, ensureOpeningTables } = require('./imReportFilter');
 
@@ -117,9 +120,10 @@ const moContext = async (db, moIds) => {
         SELECT h.id, h.costing_method, h.costing_mode, h.overhead_percent, h.issue_method,
                (SELECT SUM(o.planned_qty * COALESCE(o.conversion_factor, 1)) FROM mo_output_detail o WHERE o.header_id = h.id) AS total_planned
           FROM mo_header h WHERE h.id = ANY($1::int[])`, [moIds])).rows) {
-        const ok = h.costing_method !== 'STANDARD' && h.issue_method !== 'BACKFLUSH' && Number(h.total_planned) > 0;
+        const backflush = h.issue_method === 'BACKFLUSH';
+        const ok = h.costing_method !== 'STANDARD' && !(backflush && h.costing_mode === 'ROUTING') && Number(h.total_planned) > 0;
         const oh = h.costing_mode === 'ROUTING' ? 0 : (Number(h.overhead_percent) || 0) / 100;
-        out.set(h.id, { ok, factor: (1 + oh) / (Number(h.total_planned) || 1), ohShare: oh / (1 + oh), issues: [] });
+        out.set(h.id, { ok, backflush, oh, tp: Number(h.total_planned) || 1, factor: (1 + oh) / (Number(h.total_planned) || 1), ohShare: oh / (1 + oh), issues: [] });
     }
     for (const r of (await db.query(`
         SELECT dt.id, t.ref_mo_id, ABS(dt.qty) * dt.unit_cost AS mat, t.doc_date, COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at
@@ -131,8 +135,19 @@ const moContext = async (db, moIds) => {
     return out;
 };
 
+// ใบปรับมูลค่าสินค้า (imCostAdjController) ของเอกสาร IM '75': วิธีปรับ + ต้นทุนที่กำหนด + บัญชีปรับมูลค่าของบรรทัด
+const costAdjInfo = async (db, txnIds) => {
+    const out = new Map();
+    if (!txnIds.length || !(await db.query(`SELECT to_regclass('public.im_cost_adj_line') AS t`)).rows[0].t) return out;
+    for (const r of (await db.query(`
+        SELECT h.im_transaction_id, l.item_id, l.method, l.new_unit_cost, l.account_id
+          FROM im_cost_adj h JOIN im_cost_adj_line l ON l.header_id = h.id
+         WHERE h.im_transaction_id = ANY($1::int[])`, [txnIds])).rows) out.set(`${r.im_transaction_id}|${r.item_id}`, r);
+    return out;
+};
+
 // fromDate: 'YYYY-MM-DD' · itemIds / warehouseIds: จำกัดขอบเขต (ไม่ส่ง = ทุกสินค้า AVG / ทุกคลัง)
-const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null } = {}) => {
+const computeAvg = async (db, { fromDate, itemIds = null, warehouseIds = null } = {}) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || ''))) throw Object.assign(new Error('กรุณาระบุวันที่เริ่มคำนวณ'), { status: 400 });
     const moves = await movements(db, fromDate, { itemIds });
     const items = [...new Set(moves.map(m => m.item_id))];
@@ -141,6 +156,7 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
     const prev = await prevAdjustments(db, fromDate);
     const mos = await moContext(db, [...new Set(moves.filter(m => m.sys_doc_type === '95' && m.ref_mo_id && !m.is_reversal).map(m => m.ref_mo_id))]);
     const newMatOfDetail = new Map(); // detail_id ของใบเบิกผลิตในช่วง → มูลค่าวัตถุดิบใหม่ (บวก)
+    const adjInfo = await costAdjInfo(db, [...new Set(moves.filter(m => m.sys_doc_type === '75').map(m => m.txn_id))]);
 
     const state = new Map(); // item|wh → { qty, value (คิดใหม่), bookValue (ตามที่บันทึก) }
     const st = (item, wh) => {
@@ -174,6 +190,11 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
             }
             newUnitOfDetail.set(m.detail_id, m.qty ? newValue / m.qty : 0);
             if (Math.abs(newValue - m.value) >= 0.005) changedUnit.add(m.detail_id);
+        } else if (m.sys_doc_type === '75' && Math.abs(m.qty) <= EPS) {
+            // ใบปรับมูลค่า: แบบกำหนดต้นทุนต่อหน่วย คิดผลต่างใหม่จากยอด ณ จุดนั้น · แบบจำนวนเงิน ใช้ยอดตามที่บันทึก
+            const a = adjInfo.get(`${m.txn_id}|${m.item_id}`);
+            if (a) m.line_account_id = m.line_account_id || a.account_id;
+            if (a?.method === 'UNIT_COST' && a.new_unit_cost != null && s.qty > EPS) newValue = s.qty * Number(a.new_unit_cost) - s.value;
         } else if (m.qty > EPS && m.ref_detail_id && changedUnit.has(Number(m.ref_detail_id))) {
             newValue = m.qty * newUnitOfDetail.get(Number(m.ref_detail_id));
         } else if (m.qty > EPS && m.sys_doc_type === '95' && mos.get(m.ref_mo_id)?.ok) {
@@ -186,7 +207,10 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
                 if (is.seq < rSeq) bookMat += is.mat;
                 if (is.date < rDate || (is.date === rDate && is.seq < rSeq)) newMat += newMatOfDetail.has(is.id) ? newMatOfDetail.get(is.id) : is.mat;
             }
-            const dUnit = (newMat - bookMat) * mo.factor;
+            // Backflush: ฐานวัตถุดิบ = วัตถุดิบที่โพสต์ × k (k = 1 ÷ สัดส่วนรับ ไม่ได้เก็บไว้ → หาจากต้นทุนรับเดิม = ฐาน × (1+โสหุ้ย) ÷ แผนรวม)
+            let k = 1;
+            if (mo.backflush) k = bookMat > EPS ? ((origValue / m.qty) * mo.tp / (1 + mo.oh)) / bookMat : 0;
+            const dUnit = (newMat - bookMat) * k * mo.factor;
             if (Math.abs(dUnit) > 0.0000005) {
                 newValue = origValue + m.qty * dUnit;
                 ohDiff = m.qty * dUnit * mo.ohShare; // ส่วนโสหุ้ย % ที่ปันเข้างาน (ลงบัญชีโสหุ้ยที่ปันเข้างาน ไม่ใช่ WIP)
@@ -237,6 +261,143 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
         totals: { groups: groups.length, lines: allLines.length, diff: r2(allLines.reduce((a, l) => a + l.diff, 0)),
             end_diff: r2(groups.reduce((a, g) => a + g.end_diff, 0)) },
     };
+};
+
+// AVG + FIFO รวมเป็นผลเดียว · fifo_layers = จำนวนคงเหลือใหม่ของชั้นต้นทุน FIFO · skipped = กลุ่ม FIFO ที่ไม่คิด (เหตุผล)
+const computeRecost = async (db, opts = {}) => {
+    const a = await computeAvg(db, opts);
+    const f = await computeFifo(db, opts.fromDate);
+    const groups = [...a.groups.map(g => ({ costing: 'AVG', ...g, lines: g.lines.map(l => ({ ...l, costing: 'AVG' })) })), ...f.groups]
+        .sort((x, y) => String(x.item_code).localeCompare(String(y.item_code)) || String(x.warehouse_code).localeCompare(String(y.warehouse_code)));
+    const allLines = groups.flatMap(g => g.lines.filter(l => Math.abs(l.diff) >= 0.005));
+    return {
+        from_date: opts.fromDate, groups, fifo_layers: f.fifo_layers, skipped: f.skipped,
+        totals: { groups: groups.length, lines: allLines.length, diff: r2(allLines.reduce((x, l) => x + l.diff, 0)),
+            end_diff: r2(groups.reduce((x, g) => x + g.end_diff, 0)) },
+    };
+};
+
+// ── FIFO (C2 ส่วนต่อ, user 2026-12-23 "ทำข้อ 1 ต่อ") ─────────────────────────────────────────────────────────────
+// เล่นการตัดชั้นต้นทุนใหม่ตามลำดับวันที่ ต่อสินค้า × คลัง × ตำแหน่ง × ล็อต:
+//   จำนวนตั้งต้นของทุกชั้น (ไม่ถูกยกเลิก) = รับ - การตัดที่ยังไม่ถูกคืนของเอกสารที่ลงวันที่ก่อน fromDate
+//   ชั้นที่ลงวันที่ก่อน fromDate พร้อมใช้ตั้งแต่ต้น · ชั้นในช่วงพร้อมใช้ ณ วันที่ชั้น/เวลาที่โพสต์ของเอกสารต้นทาง
+//   จ่ายออกในช่วงตัดชั้นเรียงตาม วันที่ชั้น → id (แบบเดียวกับตอนโพสต์) · มูลค่าใหม่ = Σ จำนวนที่ตัด × ต้นทุนชั้น
+// ผลตอนโพสต์ (imRecostController): ตั้งจำนวนคงเหลือของแต่ละชั้นเป็นค่าที่เล่นได้ (fifo_layers) แล้วคิดยอดคงเหลือใหม่
+//   ไม่แก้ประวัติการตัดชั้น (im_stock_layer_consumption) ของเอกสารเดิม
+// ข้ามทั้งกลุ่มสินค้า × คลัง (แจ้งใน skipped) เมื่อ: มีการโอน / คืนสินค้าฝากขาย / ใบปรับมูลค่า ปันต้นทุนแฝง ในช่วง ·
+//   ชั้นไม่พอให้ตัด · จำนวนคงเหลือที่เล่นได้ไม่ตรงกับปัจจุบัน · มีใบคำนวณใหม่ FIFO ที่โพสต์แล้วและเริ่มคำนวณหลังวันที่นี้
+// เอกสารที่ยกเลิกไม่นำมาเล่น (ชั้นที่สร้างถูกยกเลิก การตัดถูกคืน)
+const FIFO_SKIP_TYPES = { '70': 'TRANSFER', '16': 'CONSIGN_RETURN', '75': 'COST_ADJ', '76': 'LANDED_COST' };
+
+const computeFifo = async (db, fromDate) => {
+    const rows = (await db.query(`
+        SELECT t.id AS txn_id, t.doc_no, t.doc_date, COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at, t.warehouse_id, t.to_warehouse_id,
+               d.sys_doc_type, d.doc_code, dt.id AS detail_id, dt.line_no, dt.item_id, dt.qty, dt.total_value_lc AS value,
+               dt.location_id, dt.lot_no, dt.gl_mode, dt.gl_account_id, t.ref_mo_id
+          FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+          JOIN im_transaction_detail dt ON dt.header_id = t.id AND NOT COALESCE(dt.is_non_stock, FALSE)
+          JOIN im_item i ON i.id = dt.item_id AND i.costing_method = 'FIFO'
+         WHERE t.status IN ('Posted', 'Received', 'Delivered') AND t.doc_date >= $1::date AND d.sys_doc_type <> '79'
+         ORDER BY t.doc_date, seq_at, t.id, dt.line_no`, [fromDate])).rows;
+    const empty = { groups: [], fifo_layers: [], skipped: [] };
+    if (!rows.length) return empty;
+    const prev = await prevAdjustments(db, fromDate); // ผลของใบคำนวณใหม่ที่โพสต์แล้วอยู่ในมูลค่าที่บันทึกของบรรทัด
+    const items = [...new Set(rows.map(r => r.item_id))];
+    const skip = new Map(); // item|wh → reason
+    const gk = (i, w) => `${i}|${w}`;
+    for (const r of rows) {
+        const why = FIFO_SKIP_TYPES[r.sys_doc_type];
+        if (why) { skip.set(gk(r.item_id, r.warehouse_id), why); if (r.to_warehouse_id) skip.set(gk(r.item_id, r.to_warehouse_id), why); }
+    }
+    // ใบคำนวณใหม่ FIFO ที่โพสต์แล้วและเริ่มคำนวณหลังวันที่นี้ — การกระจายชั้นของใบนั้นไม่อยู่ในประวัติการตัด
+    if ((await db.query(`SELECT to_regclass('public.im_recost_line') AS t`)).rows[0].t) {
+        for (const r of (await db.query(`
+            SELECT DISTINCT l.item_id, l.warehouse_id FROM im_recost_line l JOIN im_recost h ON h.id = l.header_id
+             WHERE h.status = 'Posted' AND to_jsonb(l)->>'costing' = 'FIFO' AND h.from_date > $1::date`, [fromDate])).rows) skip.set(gk(r.item_id, r.warehouse_id), 'PRIOR_RECOST');
+    }
+    const layers = (await db.query(`
+        SELECT l.id, l.item_id, l.warehouse_id, l.location_id, l.lot_no, l.layer_date, l.received_qty, l.remaining_qty, l.unit_cost, l.source_doc_id,
+               COALESCE(t.posted_at, t.updated_at, t.created_at, l.created_at) AS seq_at,
+               l.received_qty - COALESCE((SELECT SUM(c.qty) FROM im_stock_layer_consumption c JOIN im_transaction ct ON ct.id = c.header_id
+                                           WHERE c.layer_id = l.id AND c.reversed_date IS NULL AND ct.doc_date < $1::date), 0) AS start_qty
+          FROM im_stock_layer l LEFT JOIN im_transaction t ON t.id = l.source_doc_id AND l.source_doc_type <> 'OPBAL'
+         WHERE l.item_id = ANY($2::int[]) AND l.voided_date IS NULL AND l.serial_no IS NULL`, [fromDate, items])).rows;
+    const keyOf = (o) => `${o.item_id}|${o.warehouse_id}|${o.location_id || 0}|${o.lot_no || ''}`;
+    const avail = new Map(); // key → [{layer, qty}]
+    const pending = []; // ชั้นในช่วง: เพิ่มเมื่อถึงเวลา
+    for (const l of layers) {
+        l.start_qty = Number(l.start_qty) || 0; l.unit_cost = Number(l.unit_cost) || 0;
+        l.date = ymdLocal(l.layer_date); l.seq = new Date(l.seq_at).getTime();
+        l.qty = l.date < fromDate ? l.start_qty : 0;
+        if (l.date >= fromDate) pending.push(l);
+        if (!avail.has(keyOf(l))) avail.set(keyOf(l), []);
+        avail.get(keyOf(l)).push(l);
+    }
+    pending.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq || a.id - b.id));
+    let pi = 0;
+    const lines = [];
+    for (const r of rows) {
+        const date = ymdLocal(r.doc_date), seq = new Date(r.seq_at).getTime();
+        while (pi < pending.length && (pending[pi].date < date || (pending[pi].date === date && pending[pi].seq <= seq))) { pending[pi].qty = pending[pi].start_qty; pi++; }
+        const g = gk(r.item_id, r.warehouse_id);
+        const qty = Number(r.qty) || 0, value = (Number(r.value) || 0) + (prev.lineAdj.get(`${r.detail_id}|MAIN`) || 0);
+        if (qty >= -EPS || skip.has(g)) continue; // รับเข้า = ชั้นต้นทุน (ปล่อยเมื่อถึงเวลา) · กลุ่มที่ข้าม
+        let need = -qty, newValue = 0;
+        const list = (avail.get(keyOf(r)) || []).filter(l => l.qty > EPS)
+            .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+        for (const l of list) {
+            if (need <= EPS) break;
+            const take = Math.min(l.qty, need);
+            l.qty -= take; need -= take; newValue -= take * l.unit_cost;
+        }
+        if (need > EPS) { skip.set(g, 'SHORT_LAYERS'); continue; }
+        lines.push({ ...r, qty, value, new_value: newValue });
+    }
+    while (pi < pending.length) { pending[pi].qty = pending[pi].start_qty; pi++; }
+    // ต้องตรงกับคงเหลือปัจจุบันต่อกลุ่ม
+    const byGroup = new Map();
+    for (const l of layers) {
+        const g = gk(l.item_id, l.warehouse_id);
+        const x = byGroup.get(g) || { replay: 0, now: 0, nowValue: 0, newValue: 0 };
+        x.replay += l.qty; x.now += Number(l.remaining_qty) || 0;
+        x.nowValue += (Number(l.remaining_qty) || 0) * l.unit_cost; x.newValue += l.qty * l.unit_cost;
+        byGroup.set(g, x);
+    }
+    for (const [g, x] of byGroup.entries()) if (!skip.has(g) && Math.abs(x.replay - x.now) > 0.000001) skip.set(g, 'QTY_MISMATCH');
+
+    const groupsOut = [], fifoLayers = [];
+    const meta = new Map((await db.query(`SELECT id, item_code, item_name_th, item_name_en FROM im_item WHERE id = ANY($1::int[])`, [items])).rows.map(r => [r.id, r]));
+    const whIds = [...new Set([...byGroup.keys(), ...skip.keys()].map(g => Number(g.split('|')[1])))];
+    const whMeta = new Map((await db.query(`SELECT id, warehouse_code, warehouse_name_th, warehouse_name_en FROM im_warehouse WHERE id = ANY($1::int[])`, [whIds])).rows.map(r => [r.id, r]));
+    for (const [g, x] of byGroup.entries()) {
+        if (skip.has(g)) continue;
+        const [item, wh] = g.split('|').map(Number);
+        const gl = lines.filter(l => l.item_id === item && Number(l.warehouse_id) === wh);
+        if (!gl.some(l => Math.abs(l.new_value - l.value) >= 0.005)) continue;
+        for (const l of layers) {
+            if (l.item_id === item && Number(l.warehouse_id) === wh && Math.abs(l.qty - (Number(l.remaining_qty) || 0)) > 0.000001) {
+                fifoLayers.push({ layer_id: l.id, item_id: item, warehouse_id: wh, location_id: l.location_id, lot_no: l.lot_no,
+                    old_remaining: Number(l.remaining_qty), new_remaining: r4(l.qty), unit_cost: l.unit_cost });
+            }
+        }
+        const it = meta.get(item) || {}, w = whMeta.get(wh) || {};
+        groupsOut.push({
+            item_id: item, item_code: it.item_code, item_name_th: it.item_name_th, item_name_en: it.item_name_en, costing: 'FIFO',
+            warehouse_id: wh, warehouse_code: w.warehouse_code, warehouse_name_th: w.warehouse_name_th, warehouse_name_en: w.warehouse_name_en,
+            start_qty: null, start_value: null, end_qty: r4(x.now), book_end_value: r2(x.nowValue), new_end_value: r2(x.newValue), end_diff: r2(x.newValue - x.nowValue),
+            lines: gl.map(l => ({
+                txn_id: l.txn_id, detail_id: l.detail_id, doc_no: l.doc_no, doc_code: l.doc_code, doc_date: ymdLocal(l.doc_date),
+                sys_doc_type: l.sys_doc_type, side: 'MAIN', gl_mode: l.gl_mode, qty: r4(l.qty), book_value: r2(l.value), new_value: r2(l.new_value),
+                diff: r2(l.new_value - l.value), book_unit: r4(l.value / l.qty), new_unit: r4(l.new_value / l.qty), flag: null,
+                src_warehouse_id: wh, line_account_id: l.gl_account_id || null, ref_mo_id: l.ref_mo_id || null, oh_diff: 0, costing: 'FIFO',
+            })),
+        });
+    }
+    const skipped = [...skip.entries()].map(([g, reason]) => {
+        const [item, wh] = g.split('|').map(Number);
+        return { item_id: item, item_code: meta.get(item)?.item_code, warehouse_id: wh, warehouse_code: whMeta.get(wh)?.warehouse_code, reason };
+    });
+    return { groups: groupsOut, fifo_layers: fifoLayers, skipped };
 };
 
 // วันที่ของ pg (DATE → Date เวลาเที่ยงคืนท้องถิ่น) เป็น YYYY-MM-DD โดยไม่เลื่อนเขตเวลา

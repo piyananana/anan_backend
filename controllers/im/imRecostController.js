@@ -31,7 +31,7 @@ const err = (status, message, extra = {}) => Object.assign(new Error(message), {
 const EPS = 0.0000005;
 const keyOf = (l) => `${l.src_detail_id}|${l.side}|${l.warehouse_id}`;
 
-const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'], ['im_recost_line', 'oh_diff']], async (db) => {
+const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'], ['im_recost_line', 'costing'], ['im_recost_log', 'new_qty']], async (db) => {
     await im().ensureImTransactionTable(db);
     await require('../../utils/imBackdate').ensureBackdateColumns(db);
     await db.query(`
@@ -81,6 +81,11 @@ const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'],
     // รับผลผลิต: ใบสั่งผลิต + ส่วนโสหุ้ย % ของผลต่าง (ลงบัญชีโสหุ้ยที่ปันเข้างานของใบสั่งผลิต)
     await db.query(`ALTER TABLE im_recost_line ADD COLUMN IF NOT EXISTS ref_mo_id INTEGER`);
     await db.query(`ALTER TABLE im_recost_line ADD COLUMN IF NOT EXISTS oh_diff NUMERIC(18,2)`);
+    // FIFO: บรรทัดของสินค้า FIFO + log จำนวนคงเหลือของชั้นต้นทุน (target LAYER) สำหรับถอย/ยกเลิกตรงตัว
+    await db.query(`ALTER TABLE im_recost_line ADD COLUMN IF NOT EXISTS costing VARCHAR(10)`);
+    for (const col of ["target VARCHAR(10) NOT NULL DEFAULT 'BALANCE'", 'old_qty NUMERIC(20,6)', 'new_qty NUMERIC(20,6)']) {
+        await db.query(`ALTER TABLE im_recost_log ADD COLUMN IF NOT EXISTS ${col}`);
+    }
     await db.query(`
         CREATE TABLE IF NOT EXISTS im_recost_wh (
             id                SERIAL PRIMARY KEY,
@@ -102,19 +107,21 @@ const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'],
 });
 
 // ── บัญชีฝั่งตรงข้ามเริ่มต้นของบรรทัด ──────────────────────────────────────
-// บัญชีของบรรทัด (เบิกใช้) → เบิก/รับผลิต: WIP ของใบสั่งผลิต (หน้าตั้งค่าบัญชีใบสั่งผลิต) → สินค้า → หมวด → ต้นทุนขายของประเภทเอกสาร → บัญชีเริ่มต้นของบริษัท
+// บัญชีของบรรทัด (เบิกใช้ / บัญชีปรับมูลค่าของใบปรับมูลค่า) → เบิก/รับผลิต: WIP ของใบสั่งผลิต (ปิดแล้ว = บัญชีผลต่าง) → ใบปรับมูลค่า: บัญชีผลต่างของประเภทเอกสาร → สินค้า → หมวด → ต้นทุนขายของประเภทเอกสาร → บัญชีเริ่มต้นของบริษัท
 const defaultCounters = async (db, lines) => {
     const setupCache = new Map();
     const setupOf = async (code) => {
         if (!setupCache.has(code)) setupCache.set(code, await fetchSetupByDocCode(db, code).catch(() => null));
         return setupCache.get(code);
     };
+    // ใบสั่งผลิตที่ปิดแล้ว: WIP ถูกโอนไปบัญชีผลต่างแล้ว → ใช้บัญชีผลต่างของใบสั่งผลิต · ยังไม่ปิด → WIP
     const moWip = new Map();
     const wipOf = async (moId) => {
         if (!moId) return null;
         if (!moWip.has(moId)) {
             const s = await require('../mo/moGlAccountSetupController').fetchMoGlSetup(db, moId).catch(() => null);
-            moWip.set(moId, Number(s?.wip_account_id) || null);
+            const st = (await db.query(`SELECT status FROM mo_header WHERE id = $1`, [moId])).rows[0]?.status;
+            moWip.set(moId, Number(st === 'Closed' ? s?.variance_account_id : s?.wip_account_id) || null);
         }
         return moWip.get(moId);
     };
@@ -127,6 +134,7 @@ const defaultCounters = async (db, lines) => {
         const s = await setupOf(l.src_doc_code);
         l.counter_account_id = Number(l.line_account_id)
             || (['90', '95'].includes(l.src_sys_doc_type) ? (await wipOf(l.ref_mo_id)) || Number(s?.wip_account_id) : 0)
+            || (l.src_sys_doc_type === '75' ? Number(s?.variance_account_id) : 0)
             || itemAcc.get(l.item_id) || Number(s?.cogs_account_id) || Number(company.cogs_account_id) || null;
     }
 };
@@ -143,7 +151,7 @@ const linesFromCompute = (res) => {
                 src_txn_id: l.txn_id, src_detail_id: l.detail_id, src_doc_no: l.doc_no, src_doc_code: l.doc_code, src_doc_date: l.doc_date,
                 src_sys_doc_type: l.sys_doc_type, src_warehouse_id: l.src_warehouse_id, side: l.side, gl_mode: l.gl_mode,
                 qty: l.qty, book_value: l.book_value, new_value: l.new_value, diff: l.diff, book_unit: l.book_unit, new_unit: l.new_unit,
-                line_account_id: l.line_account_id, ref_mo_id: l.ref_mo_id || null, oh_diff: l.oh_diff || 0,
+                line_account_id: l.line_account_id, ref_mo_id: l.ref_mo_id || null, oh_diff: l.oh_diff || 0, costing: g.costing || l.costing || 'AVG',
             });
         }
     }
@@ -168,7 +176,7 @@ const propose = async (req, res) => {
             const a = nm.get(Number(l.counter_account_id)) || {};
             l.account_code = a.account_code || null; l.account_name_thai = a.account_name_thai || null; l.account_name_eng = a.account_name_eng || null;
         }
-        res.json({ from_date: fromDate, totals: r.totals, groups: r.groups.map(({ lines: _l, ...g }) => g), lines });
+        res.json({ from_date: fromDate, totals: r.totals, groups: r.groups.map(({ lines: _l, ...g }) => g), lines, skipped: r.skipped || [] });
     } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
 };
 
@@ -253,6 +261,9 @@ const computeBlocks = async (db, h) => {
             const p = (await db.query(`SELECT 1 FROM gl_posting_period WHERE $1::date BETWEEN period_start_date AND period_end_date AND gl_status = 'OPEN' AND im_status = 'OPEN'`, [d])).rows[0];
             const closed = p ? await imClosedPeriodName(db, d) : null;
             const later = await laterMovements(db, h);
+            // FIFO: ยกเลิกต้องคืนจำนวนคงเหลือของชั้นต้นทุนตรงตัว จึงทำได้เมื่อยังไม่มีการเคลื่อนไหวหลังโพสต์เช่นเดียวกับถอย
+            const hasFifo = (await db.query(`SELECT 1 FROM im_recost_line WHERE header_id = $1 AND costing = 'FIFO' LIMIT 1`, [h.id])).rows.length > 0;
+            if (hasFifo && later) out.void_block = blk('FIFO_LATER_MOVEMENT', `ใบนี้มีสินค้า FIFO และมีการเคลื่อนไหวหลังโพสต์ (${later}) คืนชั้นต้นทุนตรงตัวไม่ได้`, later);
             out.reverse_block = !p ? blk('PERIOD_CLOSED', 'งวดบัญชีของใบนี้ปิดแล้ว ใช้ยกเลิกแทน')
                 : closed ? blk('IM_CLOSED', imClosedMessage(closed), closed)
                 : later ? blk('LATER_MOVEMENT', `มีการเคลื่อนไหวของสินค้าหลังโพสต์ (${later}) คืนค่าตรงตัวไม่ได้ ใช้ยกเลิกแทน`, later) : null;
@@ -275,11 +286,15 @@ const fullDoc = async (db, id) => {
     const h = (await db.query(`${HEADER_SQL} WHERE h.id = $1`, [id])).rows[0];
     if (!h) return null;
     const lines = await loadLines(db, id);
-    let stale = false;
+    let stale = false, skipped = [];
     if (!['Posted', 'Void', 'Deleted'].includes(h.status)) {
-        try { stale = staleCheck(lines, (await computeLines(db, h.from_date_txt)).lines); } catch (e) { stale = true; }
+        try {
+            const c = await computeLines(db, h.from_date_txt);
+            stale = staleCheck(lines, c.lines);
+            skipped = c.res.skipped || [];
+        } catch (e) { stale = true; }
     }
-    return { ...h, stale, lines, warehouses: await loadWh(db, id), approvals: await DA.loadApprovals(db, KIND, Number(id)), ...(await computeBlocks(db, h)),
+    return { ...h, stale, skipped, lines, warehouses: await loadWh(db, id), approvals: await DA.loadApprovals(db, KIND, Number(id)), ...(await computeBlocks(db, h)),
         reverse_history: await getReverseHistory(db, 'im_recost', id) };
 };
 
@@ -307,10 +322,10 @@ const writeLines = async (client, id, fromDate, docDate, counters) => {
         const acc = Object.prototype.hasOwnProperty.call(ov, k) ? (Number(ov[k]) || null) : l.counter_account_id;
         await client.query(`
             INSERT INTO im_recost_line (header_id, line_no, item_id, warehouse_id, src_txn_id, src_detail_id, src_doc_no, src_doc_date, src_sys_doc_type,
-                                        src_warehouse_id, side, gl_mode, qty, book_value, new_value, diff, book_unit, new_unit, counter_account_id, ref_mo_id, oh_diff)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+                                        src_warehouse_id, side, gl_mode, qty, book_value, new_value, diff, book_unit, new_unit, counter_account_id, ref_mo_id, oh_diff, costing)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
             [id, n++, l.item_id, l.warehouse_id, l.src_txn_id, l.src_detail_id, l.src_doc_no, l.src_doc_date, l.src_sys_doc_type,
-             l.src_warehouse_id, l.side, l.gl_mode, l.qty, l.book_value, l.new_value, l.diff, l.book_unit, l.new_unit, acc, l.ref_mo_id, l.oh_diff]);
+             l.src_warehouse_id, l.side, l.gl_mode, l.qty, l.book_value, l.new_value, l.diff, l.book_unit, l.new_unit, acc, l.ref_mo_id, l.oh_diff, l.costing]);
     }
 };
 
@@ -506,6 +521,38 @@ const applyDelta = async (client, h, itemId, itemCode, wh, delta, phase, user) =
     return { qty: s.qty, avgBefore: s.avg ?? 0, newAvg };
 };
 
+// FIFO: ตั้งจำนวนคงเหลือของชั้นต้นทุนเป็นค่าที่เล่นได้ (log target LAYER) แล้วคิดยอดคงเหลือใหม่ต่อตำแหน่ง/ล็อต
+const recomputeKeys = async (client, keys, user) => {
+    for (const k of keys.values()) await im().recomputeBalanceFromLayers(client, { itemId: k.item_id, warehouseId: k.warehouse_id, locationId: k.location_id, lotNo: k.lot_no, updatedBy: user });
+};
+const applyFifoLayers = async (client, h, itemId, wh, plan, user) => {
+    const before = await AVGWH.warehouseAvg(client, itemId, wh, { lock: true });
+    const keys = new Map();
+    for (const p of plan) {
+        const cur = (await client.query(`SELECT remaining_qty, unit_cost FROM im_stock_layer WHERE id = $1 FOR UPDATE`, [p.layer_id])).rows[0];
+        if (!cur || Math.abs(Number(cur.remaining_qty) - p.old_remaining) > 0.000001) throw err(409, 'ชั้นต้นทุน FIFO เปลี่ยนไปแล้ว ถอยเป็นร่างแล้วบันทึกใหม่เพื่อคำนวณอีกครั้ง', { code: 'STALE' });
+        await client.query(`UPDATE im_stock_layer SET remaining_qty = $1 WHERE id = $2`, [p.new_remaining, p.layer_id]);
+        await client.query(`INSERT INTO im_recost_log (header_id, target, target_id, qty, old_qty, new_qty, old_cost, new_cost, phase) VALUES ($1,'LAYER',$2,$3,$4,$5,$6,$6,'POST')`,
+            [h.id, p.layer_id, p.new_remaining, p.old_remaining, p.new_remaining, cur.unit_cost]);
+        keys.set(`${p.location_id || 0}|${p.lot_no || ''}`, { item_id: itemId, warehouse_id: wh, location_id: p.location_id, lot_no: p.lot_no });
+    }
+    await recomputeKeys(client, keys, user);
+    const after = await AVGWH.warehouseAvg(client, itemId, wh);
+    return { qty: before.qty, avgBefore: before.avg ?? 0, newAvg: after.avg ?? 0 };
+};
+
+// คืนชั้นต้นทุน FIFO จาก log (ถอย / ยกเลิก)
+const restoreFifoLayers = async (client, h, user) => {
+    const logs = (await client.query(`SELECT g.*, l.item_id, l.warehouse_id, l.location_id, l.lot_no FROM im_recost_log g JOIN im_stock_layer l ON l.id = g.target_id
+                                       WHERE g.header_id = $1 AND g.phase = 'POST' AND g.target = 'LAYER' ORDER BY g.id DESC`, [h.id])).rows;
+    const keys = new Map();
+    for (const g of logs) {
+        await client.query(`UPDATE im_stock_layer SET remaining_qty = $1 WHERE id = $2`, [g.old_qty, g.target_id]);
+        keys.set(`${g.item_id}|${g.warehouse_id}|${g.location_id || 0}|${g.lot_no || ''}`, g);
+    }
+    await recomputeKeys(client, keys, user);
+};
+
 const postDoc = (req, res) => txn(req, res, async (client) => {
     const h = await lockHeader(client, req.params.id);
     if (h.status !== 'Approved') throw err(400, 'โพสต์ได้เฉพาะใบที่อนุมัติแล้ว');
@@ -513,7 +560,8 @@ const postDoc = (req, res) => txn(req, res, async (client) => {
     const periodId = await CA.openPeriodFor(client, h.doc_date);
     const lines = await loadLines(client, h.id);
     if (!lines.length) throw err(400, 'ไม่มีรายการ');
-    if (staleCheck(lines, (await computeLines(client, h.from_date)).lines)) {
+    const fresh = await computeLines(client, h.from_date);
+    if (staleCheck(lines, fresh.lines)) {
         throw err(409, 'ผลคำนวณไม่ตรงกับที่บันทึกไว้ (มีการเคลื่อนไหวของสินค้าเพิ่ม) ถอยเป็นร่างแล้วบันทึกใหม่เพื่อคำนวณอีกครั้ง', { code: 'STALE' });
     }
     const { setup, journals } = await buildJournals(client, h, lines);
@@ -521,7 +569,7 @@ const postDoc = (req, res) => txn(req, res, async (client) => {
     const groups = new Map();
     for (const l of lines) {
         const k = `${l.item_id}|${l.warehouse_id}`;
-        if (!groups.has(k)) groups.set(k, { item: { id: l.item_id, item_code: l.item_code, item_name_th: l.item_name_th }, wh: Number(l.warehouse_id), total: 0, byMode: new Map() });
+        if (!groups.has(k)) groups.set(k, { item: { id: l.item_id, item_code: l.item_code, item_name_th: l.item_name_th }, wh: Number(l.warehouse_id), total: 0, byMode: new Map(), fifo: l.costing === 'FIFO' });
         const g = groups.get(k);
         const mode = l.gl_mode === 'PERPETUAL' ? 'PERPETUAL' : 'PERIODIC';
         g.total = r2(g.total + Number(l.diff));
@@ -530,7 +578,9 @@ const postDoc = (req, res) => txn(req, res, async (client) => {
     const whRows = new Map();
     for (const g of groups.values()) {
         if (Math.abs(g.total) < 0.005) continue;
-        const a = await applyDelta(client, h, g.item.id, g.item.item_code, g.wh, g.total, 'POST', user);
+        const a = g.fifo
+            ? await applyFifoLayers(client, h, g.item.id, g.wh, (fresh.res.fifo_layers || []).filter((x) => x.item_id === g.item.id && x.warehouse_id === g.wh), user)
+            : await applyDelta(client, h, g.item.id, g.item.item_code, g.wh, g.total, 'POST', user);
         if (!whRows.has(g.wh)) whRows.set(g.wh, []);
         for (const [mode, v] of g.byMode.entries()) {
             if (Math.abs(v) >= 0.005) whRows.get(g.wh).push({ item: g.item, mode, delta: v, ...a });
@@ -596,7 +646,8 @@ const reasonAction = (kind, label, work) => async (req, res) => {
 
 // Posted → Draft: คืนต้นทุนตรงตัวจาก log แล้วลบเอกสาร IM + รายการบัญชี (เก็บเลขที่ GL ไว้ใช้ซ้ำ)
 const undoPost = async (client, h, user) => {
-    const logs = (await client.query(`SELECT * FROM im_recost_log WHERE header_id = $1 AND phase = 'POST' ORDER BY id DESC`, [h.id])).rows;
+    await restoreFifoLayers(client, h, user);
+    const logs = (await client.query(`SELECT * FROM im_recost_log WHERE header_id = $1 AND phase = 'POST' AND COALESCE(target, 'BALANCE') = 'BALANCE' ORDER BY id DESC`, [h.id])).rows;
     for (const g of logs) await client.query(`UPDATE im_stock_balance SET avg_unit_cost = $1, updated_at = NOW(), updated_by = $3 WHERE id = $2`, [g.old_cost, g.target_id, user]);
     await client.query(`DELETE FROM im_recost_log WHERE header_id = $1`, [h.id]);
     const kept = [];
@@ -632,6 +683,7 @@ const voidDoc = reasonAction('void_block', 'การยกเลิก', async 
     const groups = new Map();
     for (const l of lines) {
         const k = `${l.item_id}|${l.warehouse_id}`;
+        if (l.costing === 'FIFO') continue; // FIFO คืนชั้นต้นทุนตรงตัวด้านล่าง
         const g = groups.get(k) || { itemId: l.item_id, code: l.item_code, wh: Number(l.warehouse_id), total: 0 };
         g.total = r2(g.total + Number(l.diff));
         groups.set(k, g);
@@ -639,6 +691,7 @@ const voidDoc = reasonAction('void_block', 'การยกเลิก', async 
     for (const g of groups.values()) {
         if (Math.abs(g.total) >= 0.005) await applyDelta(client, h, g.itemId, g.code, g.wh, -g.total, 'VOID', user);
     }
+    await restoreFifoLayers(client, h, user);
     for (const w of await loadWh(client, h.id)) {
         const t = w.im_transaction_id ? (await client.query(`SELECT * FROM im_transaction WHERE id = $1 FOR UPDATE`, [w.im_transaction_id])).rows[0] : null;
         let revId = null;
