@@ -39,10 +39,11 @@ const movements = async (db, fromDate, { itemIds = null } = {}) => {
               FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
              WHERE (t.status IN ('Posted', 'Received', 'Delivered') OR (t.status = 'Void' AND t.void_date IS NOT NULL))
                AND (t.doc_date >= $1::date OR (t.status = 'Void' AND t.void_date >= $1::date))
+               AND d.sys_doc_type <> '79' -- ใบคำนวณต้นทุนใหม่เอง: คิดผ่าน prevAdjustments แทน
         ),
         ln AS (
             SELECT tx.*, dt.id AS detail_id, dt.line_no, dt.item_id, dt.qty, dt.total_value_lc AS value, dt.unit_cost,
-                   dt.ref_im_transaction_detail_id AS ref_detail_id, dt.gl_mode, dt.to_gl_mode
+                   dt.ref_im_transaction_detail_id AS ref_detail_id, dt.gl_mode, dt.to_gl_mode, dt.gl_account_id
               FROM tx
               JOIN im_transaction_detail dt ON dt.header_id = tx.id AND NOT COALESCE(dt.is_non_stock, FALSE)
               JOIN im_item i ON i.id = dt.item_id AND i.costing_method = 'AVG'
@@ -72,9 +73,35 @@ const movements = async (db, fromDate, { itemIds = null } = {}) => {
             txn_id: r.id, detail_id: r.detail_id, doc_no: r.is_reversal ? `${r.doc_no} (VOID)` : r.doc_no, doc_code: r.doc_code,
             doc_date: r.eff_date, sys_doc_type: r.sys_doc_type, status: r.status, item_id: r.item_id, warehouse_id: Number(r.wh),
             side: r.side, is_reversal: r.is_reversal, qty, value, ref_detail_id: r.ref_detail_id, gl_mode: r.line_mode || null,
+            src_warehouse_id: Number(r.warehouse_id), line_account_id: r.gl_account_id || null,
         });
     }
     return out;
+};
+
+// ผลของใบคำนวณต้นทุนใหม่ที่โพสต์ไปแล้ว (im_recost) — เอกสาร IM '79' ไม่ถูกเล่นซ้ำ แต่ผลต่างของมันต้องอยู่ในมูลค่าที่บันทึก:
+//   ใบที่วันที่ >= fromDate: บรรทัดต้นทางวันที่ >= fromDate → บวกเข้ามูลค่าที่บันทึกของบรรทัดนั้น · ต้นทางก่อน fromDate → บวกเข้ายอดตั้งต้น
+//   ใบที่ยกเลิก โดยวันที่ใบ < fromDate <= วันที่ยกเลิก: ยอดตั้งต้นมีผลของใบอยู่แล้ว แต่รายการกลับอยู่ในช่วงที่ข้าม → หักออกจากยอดตั้งต้น
+const prevAdjustments = async (db, fromDate) => {
+    const lineAdj = new Map(), baseAdj = new Map();
+    if (!(await db.query(`SELECT to_regclass('public.im_recost_line') AS t`)).rows[0].t) return { lineAdj, baseAdj };
+    const rows = (await db.query(`
+        SELECT l.src_detail_id, l.side, l.item_id, l.warehouse_id, l.diff, l.src_doc_date >= $1::date AS in_window,
+               CASE WHEN h.status = 'Posted' AND h.doc_date >= $1::date THEN 1
+                    WHEN h.status = 'Void' AND h.doc_date < $1::date AND h.void_date >= $1::date THEN -1 ELSE 0 END AS mode
+          FROM im_recost_line l JOIN im_recost h ON h.id = l.header_id
+         WHERE h.status IN ('Posted', 'Void')`, [fromDate])).rows;
+    for (const r of rows) {
+        const d = Number(r.diff) || 0;
+        if (r.mode === 1 && r.in_window) {
+            const k = `${r.src_detail_id}|${r.side}`;
+            lineAdj.set(k, (lineAdj.get(k) || 0) + d);
+        } else if (r.mode !== 0) {
+            const k = `${r.item_id}|${r.warehouse_id}`;
+            baseAdj.set(k, (baseAdj.get(k) || 0) + d * r.mode);
+        }
+    }
+    return { lineAdj, baseAdj };
 };
 
 // fromDate: 'YYYY-MM-DD' · itemIds / warehouseIds: จำกัดขอบเขต (ไม่ส่ง = ทุกสินค้า AVG / ทุกคลัง)
@@ -84,13 +111,15 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
     const items = [...new Set(moves.map(m => m.item_id))];
     if (!items.length) return { from_date: fromDate, groups: [], totals: { lines: 0, diff: 0 } };
     const base = await baseline(db, fromDate, items);
+    const prev = await prevAdjustments(db, fromDate);
 
     const state = new Map(); // item|wh → { qty, value (คิดใหม่), bookValue (ตามที่บันทึก) }
     const st = (item, wh) => {
         const k = `${item}|${wh}`;
         if (!state.has(k)) {
             const b = base.get(k) || { qty: 0, value: 0 };
-            state.set(k, { qty: b.qty, value: b.value, bookValue: b.value, startQty: b.qty, startValue: b.value });
+            const v = b.value + (prev.baseAdj.get(k) || 0);
+            state.set(k, { qty: b.qty, value: v, bookValue: v, startQty: b.qty, startValue: v });
         }
         return state.get(k);
     };
@@ -98,6 +127,7 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
     const changedUnit = new Set(); // detail_id ของบรรทัดจ่ายที่ต้นทุนต่อหน่วยเปลี่ยน
     const lines = [];
     for (const m of moves) {
+        if (!m.is_reversal) m.value += prev.lineAdj.get(`${m.detail_id}|${m.side}`) || 0; // ปรับโดยใบคำนวณใหม่ก่อนหน้า
         const s = st(m.item_id, m.warehouse_id);
         let newValue = m.value, flag = null;
         if (m.is_reversal || m.status === 'Void') {
@@ -150,6 +180,7 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
                 sys_doc_type: l.sys_doc_type, side: l.side, gl_mode: l.gl_mode, qty: r4(l.qty),
                 book_value: r2(l.value), new_value: r2(l.new_value), diff: r2(l.diff),
                 book_unit: l.book_unit == null ? null : r4(l.book_unit), new_unit: l.new_unit == null ? null : r4(l.new_unit), flag: l.flag,
+                src_warehouse_id: l.src_warehouse_id, line_account_id: l.line_account_id,
             })),
         });
     }

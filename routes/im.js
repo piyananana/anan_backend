@@ -152,6 +152,21 @@ router.put('/im_cost_adj/docs/:id/void', require('../controllers/im/imCostAdjCon
 router.delete('/im_cost_adj/docs/:id', require('../controllers/im/imCostAdjController').deleteDoc);
 // ใบปันต้นทุนแฝง (ต้นทุน B2) — controllers/im/imLandedCostController.js
 // ใบปรับต้นทุนมาตรฐาน (ต้นทุน B5) — imStdCostController.js
+router.get('/im_recost/my_pending', require('../controllers/im/imRecostController').fetchMyPending); // ต้องมาก่อน /:id
+router.get('/im_recost/backdated', require('../controllers/im/imRecostController').fetchBackdated);
+router.post('/im_recost/propose', require('../controllers/im/imRecostController').propose);
+router.get('/im_recost/docs', require('../controllers/im/imRecostController').fetchDocs);
+router.get('/im_recost/docs/:id', require('../controllers/im/imRecostController').fetchDoc);
+router.post('/im_recost/docs', require('../controllers/im/imRecostController').createDoc);
+router.put('/im_recost/docs/:id', require('../controllers/im/imRecostController').updateDoc);
+router.put('/im_recost/docs/:id/submit', require('../controllers/im/imRecostController').submitDoc);
+router.put('/im_recost/docs/:id/approve', require('../controllers/im/imRecostController').approveDoc);
+router.put('/im_recost/docs/:id/reject', require('../controllers/im/imRecostController').rejectDoc);
+router.post('/im_recost/docs/:id/preview', require('../controllers/im/imRecostController').previewJournal);
+router.put('/im_recost/docs/:id/post', require('../controllers/im/imRecostController').postDoc);
+router.put('/im_recost/docs/:id/reverse', require('../controllers/im/imRecostController').reverseDoc);
+router.put('/im_recost/docs/:id/void', require('../controllers/im/imRecostController').voidDoc);
+router.delete('/im_recost/docs/:id', require('../controllers/im/imRecostController').deleteDoc);
 router.get('/im_std_cost/my_pending', require('../controllers/im/imStdCostController').fetchMyPending); // ต้องมาก่อน /:id
 router.get('/im_std_cost/item_info', require('../controllers/im/imStdCostController').fetchItemInfo);
 router.get('/im_std_cost/docs', require('../controllers/im/imStdCostController').fetchDocs);

@@ -186,6 +186,9 @@
  "DELETE /api/im/im_price_list/:id": [
   "ImPriceListScreen"
  ],
+ "DELETE /api/im/im_recost/docs/:id": [
+  "ImRecostScreen"
+ ],
  "DELETE /api/im/im_reset_master": [
   "ImResetScreen"
  ],
@@ -421,6 +424,7 @@
   "ImLandedCostScreen",
   "ImNrvScreen",
   "ImPriceChangeScreen",
+  "ImRecostScreen",
   "ImStdCostScreen",
   "ImTransactionScreen",
   "MoExplodeSubAssemblyScreen",
@@ -942,6 +946,15 @@
  ],
  "POST /api/im/im_price_list/import/parse": [
   "ImPriceListScreen"
+ ],
+ "POST /api/im/im_recost/docs": [
+  "ImRecostScreen"
+ ],
+ "POST /api/im/im_recost/docs/:id/preview": [
+  "ImRecostScreen"
+ ],
+ "POST /api/im/im_recost/propose": [
+  "ImRecostScreen"
  ],
  "POST /api/im/im_std_cost/docs": [
   "ImStdCostScreen"
@@ -1698,6 +1711,27 @@
  ],
  "PUT /api/im/im_price_list/:id": [
   "ImPriceListScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/approve": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/post": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/reject": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/reverse": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/submit": [
+  "ImRecostScreen"
+ ],
+ "PUT /api/im/im_recost/docs/:id/void": [
+  "ImRecostScreen"
  ],
  "PUT /api/im/im_std_cost/docs/:id": [
   "ImStdCostScreen"
