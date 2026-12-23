@@ -31,7 +31,7 @@ const err = (status, message, extra = {}) => Object.assign(new Error(message), {
 const EPS = 0.0000005;
 const keyOf = (l) => `${l.src_detail_id}|${l.side}|${l.warehouse_id}`;
 
-const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'], ['im_recost_line', 'counter_account_id']], async (db) => {
+const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'], ['im_recost_line', 'oh_diff']], async (db) => {
     await im().ensureImTransactionTable(db);
     await require('../../utils/imBackdate').ensureBackdateColumns(db);
     await db.query(`
@@ -78,6 +78,9 @@ const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'],
             new_unit           NUMERIC(18,4),
             counter_account_id INTEGER)`);
     await db.query(`CREATE INDEX IF NOT EXISTS idx_im_recost_line_header ON im_recost_line(header_id)`);
+    // รับผลผลิต: ใบสั่งผลิต + ส่วนโสหุ้ย % ของผลต่าง (ลงบัญชีโสหุ้ยที่ปันเข้างานของใบสั่งผลิต)
+    await db.query(`ALTER TABLE im_recost_line ADD COLUMN IF NOT EXISTS ref_mo_id INTEGER`);
+    await db.query(`ALTER TABLE im_recost_line ADD COLUMN IF NOT EXISTS oh_diff NUMERIC(18,2)`);
     await db.query(`
         CREATE TABLE IF NOT EXISTS im_recost_wh (
             id                SERIAL PRIMARY KEY,
@@ -99,12 +102,21 @@ const ensureRecostSchema = makeEnsureOnce([['im_recost_wh', 'void_gl_entry_id'],
 });
 
 // ── บัญชีฝั่งตรงข้ามเริ่มต้นของบรรทัด ──────────────────────────────────────
-// บัญชีของบรรทัด (เบิกใช้) → เบิกผลิต: WIP ของประเภทเอกสาร → สินค้า → หมวด → ต้นทุนขายของประเภทเอกสาร → บัญชีเริ่มต้นของบริษัท
+// บัญชีของบรรทัด (เบิกใช้) → เบิก/รับผลิต: WIP ของใบสั่งผลิต (หน้าตั้งค่าบัญชีใบสั่งผลิต) → สินค้า → หมวด → ต้นทุนขายของประเภทเอกสาร → บัญชีเริ่มต้นของบริษัท
 const defaultCounters = async (db, lines) => {
     const setupCache = new Map();
     const setupOf = async (code) => {
         if (!setupCache.has(code)) setupCache.set(code, await fetchSetupByDocCode(db, code).catch(() => null));
         return setupCache.get(code);
+    };
+    const moWip = new Map();
+    const wipOf = async (moId) => {
+        if (!moId) return null;
+        if (!moWip.has(moId)) {
+            const s = await require('../mo/moGlAccountSetupController').fetchMoGlSetup(db, moId).catch(() => null);
+            moWip.set(moId, Number(s?.wip_account_id) || null);
+        }
+        return moWip.get(moId);
     };
     const company = (await db.query(`SELECT cogs_account_id FROM im_accounting_setting ORDER BY id LIMIT 1`).catch(() => ({ rows: [] }))).rows[0] || {};
     const itemAcc = new Map((await db.query(`
@@ -114,7 +126,7 @@ const defaultCounters = async (db, lines) => {
         if (l.src_sys_doc_type === '70') { l.counter_account_id = null; continue; } // โอน: สินค้าคงคลังทั้งสองฝั่ง
         const s = await setupOf(l.src_doc_code);
         l.counter_account_id = Number(l.line_account_id)
-            || (l.src_sys_doc_type === '90' ? Number(s?.wip_account_id) : 0)
+            || (['90', '95'].includes(l.src_sys_doc_type) ? (await wipOf(l.ref_mo_id)) || Number(s?.wip_account_id) : 0)
             || itemAcc.get(l.item_id) || Number(s?.cogs_account_id) || Number(company.cogs_account_id) || null;
     }
 };
@@ -131,7 +143,7 @@ const linesFromCompute = (res) => {
                 src_txn_id: l.txn_id, src_detail_id: l.detail_id, src_doc_no: l.doc_no, src_doc_code: l.doc_code, src_doc_date: l.doc_date,
                 src_sys_doc_type: l.sys_doc_type, src_warehouse_id: l.src_warehouse_id, side: l.side, gl_mode: l.gl_mode,
                 qty: l.qty, book_value: l.book_value, new_value: l.new_value, diff: l.diff, book_unit: l.book_unit, new_unit: l.new_unit,
-                line_account_id: l.line_account_id,
+                line_account_id: l.line_account_id, ref_mo_id: l.ref_mo_id || null, oh_diff: l.oh_diff || 0,
             });
         }
     }
@@ -295,10 +307,10 @@ const writeLines = async (client, id, fromDate, docDate, counters) => {
         const acc = Object.prototype.hasOwnProperty.call(ov, k) ? (Number(ov[k]) || null) : l.counter_account_id;
         await client.query(`
             INSERT INTO im_recost_line (header_id, line_no, item_id, warehouse_id, src_txn_id, src_detail_id, src_doc_no, src_doc_date, src_sys_doc_type,
-                                        src_warehouse_id, side, gl_mode, qty, book_value, new_value, diff, book_unit, new_unit, counter_account_id)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+                                        src_warehouse_id, side, gl_mode, qty, book_value, new_value, diff, book_unit, new_unit, counter_account_id, ref_mo_id, oh_diff)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
             [id, n++, l.item_id, l.warehouse_id, l.src_txn_id, l.src_detail_id, l.src_doc_no, l.src_doc_date, l.src_sys_doc_type,
-             l.src_warehouse_id, l.side, l.gl_mode, l.qty, l.book_value, l.new_value, l.diff, l.book_unit, l.new_unit, acc]);
+             l.src_warehouse_id, l.side, l.gl_mode, l.qty, l.book_value, l.new_value, l.diff, l.book_unit, l.new_unit, acc, l.ref_mo_id, l.oh_diff]);
     }
 };
 
@@ -382,7 +394,16 @@ const buildJournals = async (db, h, lines, { sign = 1, prefix = '' } = {}) => {
         if (isTrf) { b.clearing = r2(b.clearing - d); continue; }
         const counter = Number(l.counter_account_id);
         if (!counter) throw err(400, `${l.item_code || l.item_id} ${l.src_doc_no}: กรุณาเลือกบัญชีฝั่งตรงข้าม`);
-        add(counter, -d);
+        // รับผลผลิตแบบโสหุ้ย %: ส่วนโสหุ้ยลงบัญชีโสหุ้ยที่ปันเข้างาน (เหมือนตอนรับ: Dr WIP / Cr โสหุ้ยที่ปันเข้างาน)
+        const oh = r2(Number(l.oh_diff || 0) * sign);
+        if (Math.abs(oh) >= 0.005 && l.ref_mo_id) {
+            const ms = await require('../mo/moGlAccountSetupController').fetchMoGlSetup(db, l.ref_mo_id).catch(() => null);
+            if (!Number(ms?.applied_overhead_account_id)) throw err(400, `${l.src_doc_no}: ยังไม่ได้ตั้งบัญชีโสหุ้ยการผลิตที่ปันเข้างาน ที่หน้าตั้งค่าบัญชีใบสั่งผลิต`);
+            add(counter, -(d - oh));
+            add(Number(ms.applied_overhead_account_id), -oh);
+        } else {
+            add(counter, -d);
+        }
     }
     const desc = `${prefix}คำนวณต้นทุนใหม่ ${h.doc_no}`;
     const out = new Map();

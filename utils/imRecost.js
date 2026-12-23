@@ -9,7 +9,11 @@
 //   - โอน: ฝั่งปลายทางรับด้วยต้นทุนใหม่ของฝั่งต้นทาง (ประมวลผลทุกคลังของสินค้าพร้อมกัน)
 //   - เอกสารที่ยกเลิกแบบลงรายการกลับ: ทั้งรายการเดิมและรายการกลับใช้มูลค่าตามที่บันทึก (หักล้างกันเอง)
 // ผลต่างของบรรทัด = มูลค่าใหม่ - มูลค่าที่บันทึก (ค่าบวกของบรรทัดจ่าย = ต้นทุนจ่ายลดลง มูลค่าสต็อกที่เหลือเพิ่มขึ้น)
-// ข้อจำกัดที่ยังไม่คิดตาม: ต้นทุนรับผลผลิตจากใบสั่งผลิต และใบปรับมูลค่าแบบกำหนดต้นทุนต่อหน่วย ใช้มูลค่าตามที่บันทึก
+//   - รับผลผลิตจากใบสั่งผลิต ('95' ใบสั่งผลิตแบบต้นทุนจริง เบิกแบบระบุเอง): ต้นทุนวัตถุดิบของใบสั่งผลิตคิดตามลำดับวันที่
+//     (ใบเบิก '90' ที่อยู่ก่อนใบรับในลำดับวันที่ ด้วยต้นทุนใหม่) แทนใบเบิกที่โพสต์ก่อนใบรับด้วยต้นทุนเดิม
+//     ต้นทุนรับต่อหน่วยเปลี่ยน = ผลต่างวัตถุดิบ × (1 + โสหุ้ย % ถ้าคิดโสหุ้ยแบบ %) ÷ จำนวนผลผลิตตามแผนรวม (หน่วยหลัก)
+//     — สูตรเดียวกับ computeMoReceiptUnitCost (moHeaderController.js)
+// ข้อจำกัดที่ยังไม่คิดตาม: ใบสั่งผลิตแบบต้นทุนมาตรฐาน / เบิกอัตโนมัติตามสูตร (Backflush) และใบปรับมูลค่าแบบกำหนดต้นทุนต่อหน่วย ใช้มูลค่าตามที่บันทึก
 
 const { IM_STOCK_MOVES, ensureOpeningTables } = require('./imReportFilter');
 
@@ -34,7 +38,7 @@ const baseline = async (db, fromDate, itemIds) => {
 const movements = async (db, fromDate, { itemIds = null } = {}) => {
     const rows = (await db.query(`
         WITH tx AS (
-            SELECT t.id, t.doc_no, t.doc_date, t.warehouse_id, t.to_warehouse_id, t.status, t.void_date,
+            SELECT t.id, t.doc_no, t.doc_date, t.warehouse_id, t.to_warehouse_id, t.status, t.void_date, t.ref_mo_id,
                    COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at, d.sys_doc_type, d.doc_code
               FROM im_transaction t JOIN sa_module_document d ON d.id = t.doc_id
              WHERE (t.status IN ('Posted', 'Received', 'Delivered') OR (t.status = 'Void' AND t.void_date IS NOT NULL))
@@ -74,6 +78,7 @@ const movements = async (db, fromDate, { itemIds = null } = {}) => {
             doc_date: r.eff_date, sys_doc_type: r.sys_doc_type, status: r.status, item_id: r.item_id, warehouse_id: Number(r.wh),
             side: r.side, is_reversal: r.is_reversal, qty, value, ref_detail_id: r.ref_detail_id, gl_mode: r.line_mode || null,
             src_warehouse_id: Number(r.warehouse_id), line_account_id: r.gl_account_id || null,
+            ref_mo_id: r.ref_mo_id || null, seq_at: r.seq_at,
         });
     }
     return out;
@@ -104,6 +109,28 @@ const prevAdjustments = async (db, fromDate) => {
     return { lineAdj, baseAdj };
 };
 
+// ข้อมูลใบสั่งผลิตของใบรับผลผลิตในช่วง: วิธีคิดต้นทุน + ใบเบิกวัตถุดิบทั้งหมด (ทุกวิธีคิดต้นทุนของวัตถุดิบ) ด้วยมูลค่าตามที่บันทึก
+const moContext = async (db, moIds) => {
+    const out = new Map();
+    if (!moIds.length) return out;
+    for (const h of (await db.query(`
+        SELECT h.id, h.costing_method, h.costing_mode, h.overhead_percent, h.issue_method,
+               (SELECT SUM(o.planned_qty * COALESCE(o.conversion_factor, 1)) FROM mo_output_detail o WHERE o.header_id = h.id) AS total_planned
+          FROM mo_header h WHERE h.id = ANY($1::int[])`, [moIds])).rows) {
+        const ok = h.costing_method !== 'STANDARD' && h.issue_method !== 'BACKFLUSH' && Number(h.total_planned) > 0;
+        const oh = h.costing_mode === 'ROUTING' ? 0 : (Number(h.overhead_percent) || 0) / 100;
+        out.set(h.id, { ok, factor: (1 + oh) / (Number(h.total_planned) || 1), ohShare: oh / (1 + oh), issues: [] });
+    }
+    for (const r of (await db.query(`
+        SELECT dt.id, t.ref_mo_id, ABS(dt.qty) * dt.unit_cost AS mat, t.doc_date, COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at
+          FROM im_transaction t JOIN im_transaction_detail dt ON dt.header_id = t.id
+         WHERE t.ref_mo_id = ANY($1::int[]) AND dt.ref_mo_component_detail_id IS NOT NULL AND t.status = 'Posted'`, [moIds])).rows) {
+        const m = out.get(r.ref_mo_id);
+        if (m) m.issues.push({ id: r.id, mat: Number(r.mat) || 0, date: ymdLocal(r.doc_date), seq: new Date(r.seq_at).getTime() });
+    }
+    return out;
+};
+
 // fromDate: 'YYYY-MM-DD' · itemIds / warehouseIds: จำกัดขอบเขต (ไม่ส่ง = ทุกสินค้า AVG / ทุกคลัง)
 const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null } = {}) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || ''))) throw Object.assign(new Error('กรุณาระบุวันที่เริ่มคำนวณ'), { status: 400 });
@@ -112,6 +139,8 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
     if (!items.length) return { from_date: fromDate, groups: [], totals: { lines: 0, diff: 0 } };
     const base = await baseline(db, fromDate, items);
     const prev = await prevAdjustments(db, fromDate);
+    const mos = await moContext(db, [...new Set(moves.filter(m => m.sys_doc_type === '95' && m.ref_mo_id && !m.is_reversal).map(m => m.ref_mo_id))]);
+    const newMatOfDetail = new Map(); // detail_id ของใบเบิกผลิตในช่วง → มูลค่าวัตถุดิบใหม่ (บวก)
 
     const state = new Map(); // item|wh → { qty, value (คิดใหม่), bookValue (ตามที่บันทึก) }
     const st = (item, wh) => {
@@ -127,9 +156,10 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
     const changedUnit = new Set(); // detail_id ของบรรทัดจ่ายที่ต้นทุนต่อหน่วยเปลี่ยน
     const lines = [];
     for (const m of moves) {
+        const origValue = m.value;
         if (!m.is_reversal) m.value += prev.lineAdj.get(`${m.detail_id}|${m.side}`) || 0; // ปรับโดยใบคำนวณใหม่ก่อนหน้า
         const s = st(m.item_id, m.warehouse_id);
-        let newValue = m.value, flag = null;
+        let newValue = m.value, flag = null, ohDiff = 0;
         if (m.is_reversal || m.status === 'Void') {
             // ยกเลิกแบบลงรายการกลับ: ใช้มูลค่าตามที่บันทึก
         } else if (m.side === 'IN') {
@@ -146,12 +176,28 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
             if (Math.abs(newValue - m.value) >= 0.005) changedUnit.add(m.detail_id);
         } else if (m.qty > EPS && m.ref_detail_id && changedUnit.has(Number(m.ref_detail_id))) {
             newValue = m.qty * newUnitOfDetail.get(Number(m.ref_detail_id));
+        } else if (m.qty > EPS && m.sys_doc_type === '95' && mos.get(m.ref_mo_id)?.ok) {
+            // รับผลผลิต: วัตถุดิบตามลำดับวันที่ (ใหม่) เทียบกับวัตถุดิบที่ใบรับใช้จริงตอนโพสต์ (ใบเบิกที่โพสต์ก่อน, มูลค่าเดิม)
+            const mo = mos.get(m.ref_mo_id);
+            const rDate = m.doc_date instanceof Date ? ymdLocal(m.doc_date) : String(m.doc_date).slice(0, 10);
+            const rSeq = new Date(m.seq_at).getTime();
+            let bookMat = 0, newMat = 0;
+            for (const is of mo.issues) {
+                if (is.seq < rSeq) bookMat += is.mat;
+                if (is.date < rDate || (is.date === rDate && is.seq < rSeq)) newMat += newMatOfDetail.has(is.id) ? newMatOfDetail.get(is.id) : is.mat;
+            }
+            const dUnit = (newMat - bookMat) * mo.factor;
+            if (Math.abs(dUnit) > 0.0000005) {
+                newValue = origValue + m.qty * dUnit;
+                ohDiff = m.qty * dUnit * mo.ohShare; // ส่วนโสหุ้ย % ที่ปันเข้างาน (ลงบัญชีโสหุ้ยที่ปันเข้างาน ไม่ใช่ WIP)
+            }
         }
+        if (m.sys_doc_type === '90' && m.qty < -EPS && !m.is_reversal) newMatOfDetail.set(m.detail_id, Math.abs(newValue));
         s.qty += m.qty;
         s.value += newValue;
         s.bookValue += m.value;
         const diff = newValue - m.value;
-        lines.push({ ...m, new_value: newValue, diff, flag,
+        lines.push({ ...m, new_value: newValue, diff, flag, oh_diff: ohDiff,
             book_unit: Math.abs(m.qty) > EPS ? m.value / m.qty : null, new_unit: Math.abs(m.qty) > EPS ? newValue / m.qty : null });
     }
 
@@ -180,7 +226,7 @@ const computeRecost = async (db, { fromDate, itemIds = null, warehouseIds = null
                 sys_doc_type: l.sys_doc_type, side: l.side, gl_mode: l.gl_mode, qty: r4(l.qty),
                 book_value: r2(l.value), new_value: r2(l.new_value), diff: r2(l.diff),
                 book_unit: l.book_unit == null ? null : r4(l.book_unit), new_unit: l.new_unit == null ? null : r4(l.new_unit), flag: l.flag,
-                src_warehouse_id: l.src_warehouse_id, line_account_id: l.line_account_id,
+                src_warehouse_id: l.src_warehouse_id, line_account_id: l.line_account_id, ref_mo_id: l.ref_mo_id, oh_diff: r2(l.oh_diff),
             })),
         });
     }
