@@ -16,7 +16,9 @@
 //     เบิกอัตโนมัติตามสูตร (Backflush, โสหุ้ย %): ฐานวัตถุดิบ = วัตถุดิบที่โพสต์ ÷ สัดส่วนรับ — หาสัดส่วนจากต้นทุนรับเดิม แล้วคูณกับผลต่างวัตถุดิบ
 //     ใบสั่งผลิตแบบต้นทุนมาตรฐาน: รับด้วยต้นทุนมาตรฐานเสมอ (ถูกต้องอยู่แล้ว) ผลต่างของใบเบิกค้างใน WIP แล้วไปผลต่างตอนปิดใบสั่งผลิต
 //   - ใบปรับมูลค่าแบบกำหนดต้นทุนต่อหน่วย ('75' UNIT_COST): ผลต่างใหม่ = จำนวนคงเหลือ ณ จุดนั้น × ต้นทุนที่กำหนด - มูลค่าใหม่ ณ จุดนั้น
-// ข้อจำกัดที่ยังไม่คิดตาม: Backflush ของใบสั่งผลิตแบบคิดตามชั่วโมง (ROUTING) ใช้มูลค่าตามที่บันทึก · สินค้า FIFO คิดแยก (computeFifo)
+//     เบิกอัตโนมัติตามสูตร + คิดต้นทุนแปรรูปตามชั่วโมง (ROUTING): ฐานวัตถุดิบ = วัตถุดิบที่โพสต์ ÷ สัดส่วนรับ ณ ใบรับนั้น
+//     (สัดส่วน = ผลผลิตหลักที่รับสะสมถึงใบนี้ ÷ แผนผลผลิตหลัก — วิธีเดียวกับ planBackflush) ต้นทุนแปรรูปตามชั่วโมงไม่เปลี่ยน
+// สินค้า FIFO คิดแยก (computeFifo)
 
 const { IM_STOCK_MOVES, ensureOpeningTables } = require('./imReportFilter');
 
@@ -121,9 +123,30 @@ const moContext = async (db, moIds) => {
                (SELECT SUM(o.planned_qty * COALESCE(o.conversion_factor, 1)) FROM mo_output_detail o WHERE o.header_id = h.id) AS total_planned
           FROM mo_header h WHERE h.id = ANY($1::int[])`, [moIds])).rows) {
         const backflush = h.issue_method === 'BACKFLUSH';
-        const ok = h.costing_method !== 'STANDARD' && !(backflush && h.costing_mode === 'ROUTING') && Number(h.total_planned) > 0;
-        const oh = h.costing_mode === 'ROUTING' ? 0 : (Number(h.overhead_percent) || 0) / 100;
-        out.set(h.id, { ok, backflush, oh, tp: Number(h.total_planned) || 1, factor: (1 + oh) / (Number(h.total_planned) || 1), ohShare: oh / (1 + oh), issues: [] });
+        const routing = h.costing_mode === 'ROUTING';
+        const ok = h.costing_method !== 'STANDARD' && Number(h.total_planned) > 0;
+        const oh = routing ? 0 : (Number(h.overhead_percent) || 0) / 100;
+        out.set(h.id, { ok, backflush, routing, oh, tp: Number(h.total_planned) || 1, factor: (1 + oh) / (Number(h.total_planned) || 1), ohShare: oh / (1 + oh),
+            issues: [], primPlanned: 0, receipts: [] });
+    }
+    // Backflush + ROUTING: แผนผลผลิตหลัก และใบรับผลผลิตหลักที่โพสต์ (หน่วยหลัก) — ใช้หาสัดส่วนรับ ณ แต่ละใบรับ
+    const routingIds = [...out.entries()].filter(([, m]) => m.backflush && m.routing).map(([id]) => id);
+    if (routingIds.length) {
+        const outs = (await db.query(`
+            SELECT o.id, o.header_id, o.planned_qty * COALESCE(o.conversion_factor, 1) AS planned, o.is_primary_output, o.line_no
+              FROM mo_output_detail o WHERE o.header_id = ANY($1::int[]) ORDER BY o.header_id, o.line_no`, [routingIds])).rows;
+        const prim = new Set();
+        for (const id of routingIds) {
+            const mine = outs.filter(o => o.header_id === id);
+            const p = mine.filter(o => o.is_primary_output);
+            for (const o of (p.length ? p : mine.slice(0, 1))) { prim.add(Number(o.id)); out.get(id).primPlanned += Number(o.planned) || 0; }
+        }
+        for (const r of (await db.query(`
+            SELECT t.id AS txn_id, t.ref_mo_id, dt.ref_mo_output_detail_id AS out_id, dt.qty, COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at
+              FROM im_transaction t JOIN im_transaction_detail dt ON dt.header_id = t.id
+             WHERE t.ref_mo_id = ANY($1::int[]) AND dt.ref_mo_output_detail_id IS NOT NULL AND t.status = 'Posted' AND dt.qty > 0`, [routingIds])).rows) {
+            if (prim.has(Number(r.out_id))) out.get(r.ref_mo_id).receipts.push({ txn: r.txn_id, qty: Number(r.qty) || 0, seq: new Date(r.seq_at).getTime() });
+        }
     }
     for (const r of (await db.query(`
         SELECT dt.id, t.ref_mo_id, ABS(dt.qty) * dt.unit_cost AS mat, t.doc_date, COALESCE(t.posted_at, t.updated_at, t.created_at) AS seq_at
@@ -209,7 +232,12 @@ const computeAvg = async (db, { fromDate, itemIds = null, warehouseIds = null } 
             }
             // Backflush: ฐานวัตถุดิบ = วัตถุดิบที่โพสต์ × k (k = 1 ÷ สัดส่วนรับ ไม่ได้เก็บไว้ → หาจากต้นทุนรับเดิม = ฐาน × (1+โสหุ้ย) ÷ แผนรวม)
             let k = 1;
-            if (mo.backflush) k = bookMat > EPS ? ((origValue / m.qty) * mo.tp / (1 + mo.oh)) / bookMat : 0;
+            if (mo.backflush && mo.routing) {
+                // ต้นทุนรับ = (วัตถุดิบ ÷ สัดส่วนรับ + ต้นทุนแปรรูปตามชั่วโมง) ÷ แผนรวม — ส่วนแปรรูปไม่ขึ้นกับวัตถุดิบ จึงใช้ k = 1 ÷ สัดส่วนรับ
+                const recv = mo.receipts.filter(x => x.txn === m.txn_id || x.seq < rSeq).reduce((a, x) => a + x.qty, 0);
+                const ratio = mo.primPlanned > EPS ? recv / mo.primPlanned : 0;
+                k = ratio > 0.000001 ? 1 / ratio : 0;
+            } else if (mo.backflush) k = bookMat > EPS ? ((origValue / m.qty) * mo.tp / (1 + mo.oh)) / bookMat : 0;
             const dUnit = (newMat - bookMat) * k * mo.factor;
             if (Math.abs(dUnit) > 0.0000005) {
                 newValue = origValue + m.qty * dUnit;
