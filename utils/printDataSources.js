@@ -1529,6 +1529,12 @@ const { SALES_QUOTATION } = require('./printSourcesSo')({
   loadCustomers, customerFields, loadSalespersonNames,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION };
+// ใบรับเงินมัดจำ AR 60 — utils/printSourcesAr.js (2026-12-24)
+const { AR_DEPOSIT } = require('./printSourcesAr')({
+  f, s, num, round2, ymdSql, docCond, limitSql, withCurrency, userDisplayName,
+  SALES_INVOICE, paymentFields, PAY_BANK_COLS, PAY_BANK_JOIN,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION };
 
 module.exports = { SOURCES, loadCompany };

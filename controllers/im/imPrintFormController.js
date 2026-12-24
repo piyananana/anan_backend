@@ -97,6 +97,23 @@ const printCounts = async (db, keys) => {
 
 const DOC_LIMIT = 2000;
 
+// แหล่งข้อมูลที่จำกัดฟอร์มตามเนื้อหาเอกสาร (formKind + docKinds เช่น ใบรับเงินมัดจำ มี VAT = ฟอร์มใบกำกับภาษีเท่านั้น)
+// เอกสารในรายการที่ใช้กับฟอร์มนี้ได้ (ไม่ระบุฟอร์ม = ทุกใบ)
+const fitDocsToForm = async (db, src, rows, formId) => {
+    if (!src.formKind || !formId || !rows.length) return rows;
+    const form = (await db.query(`SELECT form_code, form_name_th, form_name_en FROM im_print_form WHERE id = $1`, [formId])).rows[0];
+    if (!form) return rows;
+    const kind = src.formKind(form);
+    const kinds = await src.docKinds(db, rows.map(r => r.key));
+    return rows.filter(r => kinds.get(r.key) === kind);
+};
+// ฟอร์มที่ใช้กับเอกสารนี้ได้
+const fitFormsToDoc = async (db, src, key, forms) => {
+    if (!src.formKind) return forms;
+    const kind = (await src.docKinds(db, [key])).get(key);
+    return forms.filter(f => src.formKind(f) === kind);
+};
+
 // GET /print_form_source/:key/docs?doc_ids=1,2&doc_no_from=&doc_no_to=&date_from=&date_to=&include_draft=1
 // → { docs, truncated, limit } — เอกสารที่พิมพ์ได้ (เฉพาะประเภทเอกสารที่ผู้ใช้มีสิทธิ์) + จำนวนครั้งที่พิมพ์แล้ว
 // เกิน 2,000 ใบ: ส่ง 2,000 ใบแรก + truncated = true ให้หน้าจอแจ้งให้แคบเงื่อนไข (เดิมตัดเงียบ)
@@ -116,8 +133,9 @@ const fetchDocs = async (req, res) => {
             dateFrom: req.query.date_from || null, dateTo: req.query.date_to || null,
             includeDraft: src.allowDraft && req.query.include_draft === '1', limit: DOC_LIMIT + 1,
         });
-        const truncated = rows.length > DOC_LIMIT;
-        const list = rows.slice(0, DOC_LIMIT);
+        const fitRows = await fitDocsToForm(req.dbPool, src, rows, Number(req.query.form_id) || null);
+        const truncated = fitRows.length > DOC_LIMIT;
+        const list = fitRows.slice(0, DOC_LIMIT);
         const counts = await printCounts(req.dbPool, list.map(r => r.key));
         res.status(200).json({
             truncated, limit: DOC_LIMIT,
@@ -139,14 +157,17 @@ const hasMenu = async (db, userId, targetPath) => {
     return r.rows[0].ok === true;
 };
 
-// ฟอร์มเริ่มต้นของเอกสาร: ประเภทเอกสาร > เริ่มต้นของแหล่งข้อมูลในโมดูลของเอกสาร > เริ่มต้นของโมดูลอื่น > ฟอร์มแรก
-const defaultFormFor = async (db, srcKey, docId, module) => {
+// ฟอร์มเริ่มต้นของเอกสาร: ประเภทเอกสาร > ฟอร์มที่แหล่งข้อมูลแนะนำตามเนื้อหาเอกสาร (preferCode เช่น ใบรับเงินมัดจำมี/ไม่มี VAT)
+// > เริ่มต้นของแหล่งข้อมูลในโมดูลของเอกสาร > เริ่มต้นของโมดูลอื่น > ฟอร์มแรก
+// onlyIds = เลือกได้เฉพาะฟอร์มเหล่านี้ (แหล่งที่จำกัดฟอร์มตามเอกสาร) — null = ทุกฟอร์ม
+const defaultFormFor = async (db, srcKey, docId, module, preferCode = '', onlyIds = null) => {
+    if (onlyIds && !onlyIds.length) return null;
     const r = await db.query(`
         SELECT f.id FROM im_print_form f
           LEFT JOIN im_print_form_doc_default dd ON dd.form_id = f.id AND dd.doc_id = $2
-         WHERE f.data_source = $1 AND f.is_active
-         ORDER BY (dd.doc_id IS NOT NULL) DESC, (f.is_default AND f.module = $3) DESC, f.is_default DESC, (f.module = $3) DESC, f.form_code
-         LIMIT 1`, [srcKey, docId || 0, module]);
+         WHERE f.data_source = $1 AND f.is_active AND ($5::int[] IS NULL OR f.id = ANY($5::int[]))
+         ORDER BY (dd.doc_id IS NOT NULL) DESC, (f.form_code = $4) DESC, (f.is_default AND f.module = $3) DESC, f.is_default DESC, (f.module = $3) DESC, f.form_code
+         LIMIT 1`, [srcKey, docId || 0, module, preferCode || '', onlyIds]);
     return r.rows[0]?.id || null;
 };
 
@@ -202,11 +223,16 @@ const fetchForDoc = async (req, res) => {
         const allowed = (await permittedDocTypes(req.dbPool, src, userId)).map(d => d.id);
         if (!allowed.includes(doc.doc_id)) return res.status(200).json({ ...base, allowed: false, reason: 'NO_DOC_TYPE' });
         const row = (await src.listDocs(req.dbPool, { docIds: [doc.doc_id], keys: [key], includeDraft: !!src.allowDraft }))[0];
-        const forms = (await req.dbPool.query(`SELECT ${FORM_COLS} FROM im_print_form f WHERE f.data_source = $1 AND f.is_active ORDER BY f.form_code`, [src.key])).rows;
+        const allForms = (await req.dbPool.query(`SELECT ${FORM_COLS} FROM im_print_form f WHERE f.data_source = $1 AND f.is_active ORDER BY f.form_code`, [src.key])).rows;
+        const forms = await fitFormsToDoc(req.dbPool, src, key, allForms);
+        const kind = src.formKind ? (await src.docKinds(req.dbPool, [key])).get(key) : null;
         res.status(200).json({
             ...base, allowed: true, printable: !!row, is_draft: !!row?.is_draft,
             print_count: (await printCounts(req.dbPool, [key])).get(key)?.cnt || 0,
-            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, srcModule),
+            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, srcModule,
+                src.preferFormCode ? await src.preferFormCode(req.dbPool, id) : '', src.formKind ? forms.map(f => f.id) : null),
+            // มีฟอร์มของแหล่งข้อมูล แต่ไม่มีฟอร์มที่ใช้กับเอกสารประเภทนี้ได้
+            form_note: allForms.length && !forms.length && kind ? `ยังไม่มีแบบฟอร์มสำหรับ${src.kindLabel?.[kind] || 'เอกสารนี้'}` : null,
         });
     } catch (error) { sendErr(res, error, 'Error fetching print info for document:'); }
 };
@@ -238,6 +264,14 @@ const fetchPrintData = async (req, res) => {
         const formId = Number(req.body.form_id) || null;
         let formName = null;
         if (formId) formName = (await client.query(`SELECT form_name_th FROM im_print_form WHERE id = $1`, [formId])).rows[0]?.form_name_th || null;
+        if (src.formKind && formId) {
+            const fit = new Set((await fitDocsToForm(client, src, printable.map(key => ({ key })), formId)).map(r => r.key));
+            const bad = printable.filter(k => !fit.has(k));
+            if (bad.length) {
+                const form = (await client.query(`SELECT form_code, form_name_th, form_name_en FROM im_print_form WHERE id = $1`, [formId])).rows[0];
+                throw httpErr(400, `แบบฟอร์ม "${formName}" ใช้กับ${src.kindLabel?.[src.formKind(form)] || 'เอกสารอีกประเภท'}เท่านั้น — ${bad.map(k => docs.get(k).header.doc_no).join(', ')} ต้องพิมพ์ด้วยแบบฟอร์มอื่น`);
+            }
+        }
 
         await client.query('BEGIN');
         if (log) await client.query(`LOCK TABLE im_print_log IN SHARE ROW EXCLUSIVE MODE`);
