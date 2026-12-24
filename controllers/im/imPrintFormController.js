@@ -182,8 +182,10 @@ const fetchForDoc = async (req, res) => {
         const module = String(req.query.module || 'IM').toUpperCase();
         const id = Number(req.query.record_id) || 0;
         if (module === 'NET') return res.status(200).json(await forNettingDoc(req.dbPool, userId, id));
-        const table = module === 'AR' ? 'ar_transaction' : (module === 'PO' ? 'po_transaction' : 'im_transaction');
-        const sysModule = module === 'AR' ? '11' : (module === 'PO' ? '51' : '31');
+        // PR = ใบขอซื้อ (pr_transaction, key "PR:id") ประเภทเอกสารอยู่ในโมดูลจัดซื้อ (51) ฟอร์มเป็นของโมดูล PO
+        const table = { AR: 'ar_transaction', PO: 'po_transaction', PR: 'pr_transaction' }[module] || 'im_transaction';
+        const sysModule = { AR: '11', PO: '51', PR: '51' }[module] || '31';
+        const srcModule = module === 'PR' ? 'PO' : module;
         const doc = (await req.dbPool.query(`
             SELECT t.id, t.doc_id, t.doc_no, t.status, d.sys_doc_type FROM ${table} t JOIN sa_module_document d ON d.id = t.doc_id
              WHERE t.id = $1`, [id])).rows[0];
@@ -191,7 +193,7 @@ const fetchForDoc = async (req, res) => {
         // แหล่งข้อมูลแรกที่รองรับประเภทเอกสาร (IM '14' = ใบรับสินค้า; ใบสำคัญจ่ายพิมพ์จากเมนูของตัวเอง)
         // หนังสือหักกลบใช้ประเภทเอกสาร 80 เป็นสิทธิ์เท่านั้น ไม่ใช่แหล่งของใบเสร็จ/ใบจ่าย
         const src = Object.values(SOURCES).find(x => x.key !== 'PAYMENT_VOUCHER' && x.key !== 'NETTING_CONFIRM'
-            && x.docTypes.some(t => t.module === module && t.sys_module === sysModule && t.sys_doc_types.includes(doc.sys_doc_type)));
+            && x.docTypes.some(t => t.module === srcModule && t.sys_module === sysModule && t.sys_doc_types.includes(doc.sys_doc_type)));
         if (!src) return res.status(200).json({ source: null, allowed: false, reason: 'NO_SOURCE' });
         const key = `${module}:${id}`;
         const base = { source: src.key, source_name_th: src.name_th, source_name_en: src.name_en, menu: src.menu, key, doc_no: doc.doc_no, status: doc.status };
@@ -203,7 +205,7 @@ const fetchForDoc = async (req, res) => {
         res.status(200).json({
             ...base, allowed: true, printable: !!row, is_draft: !!row?.is_draft,
             print_count: (await printCounts(req.dbPool, [key])).get(key)?.cnt || 0,
-            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, module),
+            forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, srcModule),
         });
     } catch (error) { sendErr(res, error, 'Error fetching print info for document:'); }
 };

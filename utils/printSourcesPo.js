@@ -1,6 +1,8 @@
 // แหล่งข้อมูลพิมพ์ของเอกสาร PO (2026-12-23)
 //   PURCHASE_ORDER   ใบสั่งซื้อ   PO 10 — อนุมัติแล้วขึ้นไป (Approved / รับบางส่วน / รับครบ / ปิด)
 //                    ร่าง / รออนุมัติ พิมพ์ได้แบบมีลายน้ำ "ร่าง" ไม่นับครั้งพิมพ์
+//   PURCHASE_REQUISITION ใบขอซื้อ PO 05 — key "PR:id" (ตาราง pr_transaction) ฟอร์มอยู่ในโมดูล PO
+//                    อนุมัติแล้วขึ้นไป (Approved / แปลงบางส่วน / แปลงครบ / ปิด) ร่าง/รออนุมัติพิมพ์ได้แบบลายน้ำ
 // helper ร่วมส่งมาจาก utils/printDataSources.js (หลีกเลี่ยง require วนกัน)
 
 const { ensurePoPriceColumns } = require('./vatCalc');
@@ -237,5 +239,157 @@ module.exports = (h) => {
     },
   };
 
-  return { PURCHASE_ORDER };
+  // ── ใบขอซื้อ ──────────────────────────────────────────────────────────────
+  const PR_PRINT = ['Approved', 'PartiallyConverted', 'FullyConverted', 'Closed'];
+  const PR_STATUS_TH = { Draft: 'ร่าง', Submitted: 'รออนุมัติ', Approved: 'อนุมัติแล้ว', PartiallyConverted: 'สั่งซื้อบางส่วน', FullyConverted: 'สั่งซื้อครบแล้ว', Closed: 'ปิดแล้ว' };
+  const PR_STATUS_EN = { Draft: 'Draft', Submitted: 'Pending approval', Approved: 'Approved', PartiallyConverted: 'Partially ordered', FullyConverted: 'Fully ordered', Closed: 'Closed' };
+  const dimFields = [1, 2, 3, 4, 5].flatMap(i => [
+    f(`dim${i}_code`, `มิติที่ ${i}: รหัส${i === 1 ? ' (ฝ่าย)' : i === 2 ? ' (แผนก)' : ''}`, `Dimension ${i} code`, 'document'),
+    f(`dim${i}_name`, `มิติที่ ${i}: ชื่อ${i === 1 ? ' (ฝ่าย)' : i === 2 ? ' (แผนก)' : ''}`, `Dimension ${i} name`, 'document'),
+  ]);
+
+  const PURCHASE_REQUISITION = {
+    key: 'PURCHASE_REQUISITION',
+    name_th: 'ใบขอซื้อ',
+    name_en: 'Purchase Requisition',
+    party: 'requester',
+    menu: 'PoPrintPurchaseRequisitionScreen',
+    allowDraft: true,
+    docTypes: [{ module: 'PO', sys_module: '51', sys_doc_types: ['05'] }],
+    fields: [
+      ...COMPANY_FIELDS,
+      f('doc_no', 'เลขที่ใบขอซื้อ', 'PR no.', 'document'),
+      f('doc_date', 'วันที่ขอซื้อ', 'PR date', 'document', 'date'),
+      f('doc_type_code', 'รหัสประเภทเอกสาร', 'Doc type code', 'document'),
+      f('doc_type_name', 'ชื่อประเภทเอกสาร', 'Doc type name', 'document'),
+      f('doc_type_name_en', 'ชื่อประเภทเอกสาร (อังกฤษ)', 'Doc type name (EN)', 'document'),
+      f('status_label', 'สถานะเอกสาร', 'Document status', 'document'),
+      f('status_label_en', 'สถานะเอกสาร (อังกฤษ)', 'Document status (EN)', 'document'),
+      f('description', 'หมายเหตุ', 'Remark', 'document'),
+      f('requester_code', 'รหัสผู้ขอซื้อ', 'Requester code', 'document'),
+      f('requester_name', 'ชื่อผู้ขอซื้อ', 'Requester name', 'document'),
+      f('prepared_by', 'ผู้จัดทำ', 'Prepared by', 'document'),
+      f('vendor_code', 'รหัสผู้ขายที่แนะนำ', 'Suggested vendor code', 'document'),
+      f('vendor_name', 'ผู้ขายที่แนะนำ', 'Suggested vendor', 'document'),
+      f('warehouse_code', 'รหัสคลัง', 'Warehouse code', 'document'),
+      f('warehouse_name', 'คลัง', 'Warehouse', 'document'),
+      f('warehouse_name_en', 'คลัง (อังกฤษ)', 'Warehouse (EN)', 'document'),
+      f('doc_branch_code', 'รหัสสาขาของเอกสาร', 'Document branch code', 'document'),
+      f('doc_branch_name', 'สาขาของเอกสาร', 'Document branch', 'document'),
+      ...dimFields,
+      f('approver_code', 'รหัสผู้อนุมัติ', 'Approver code', 'document'),
+      f('approver_name', 'ชื่อผู้อนุมัติ', 'Approver name', 'document'),
+      f('approve_date', 'วันที่อนุมัติ', 'Approval date', 'document', 'date'),
+      f('draft_label', 'ร่าง (ว่างเมื่ออนุมัติแล้ว)', 'Draft label (blank when approved)', 'print'),
+      f('currency_code', 'สกุลเงิน', 'Currency', 'document'),
+      f('total_amount', 'มูลค่าประมาณการรวม', 'Estimated total', 'total', 'money'),
+      f('total_qty', 'จำนวนรวม', 'Total quantity', 'total', 'qty'),
+      f('line_count', 'จำนวนรายการ', 'Line count', 'total', 'number'),
+      ...PRINT_FIELDS,
+      f('line_no', 'ลำดับ', 'No.', 'line', 'number', 'L'),
+      f('item_code', 'รหัสสินค้า', 'Item code', 'line', 'text', 'L'),
+      f('item_name', 'ชื่อสินค้า', 'Item name', 'line', 'text', 'L'),
+      f('item_name_en', 'ชื่อสินค้า (อังกฤษ)', 'Item name (EN)', 'line', 'text', 'L'),
+      f('remark', 'หมายเหตุรายบรรทัด (เช่น รหัส-ชื่อผู้ต้องการ)', 'Line remark (e.g. requester code-name)', 'line', 'text', 'L'),
+      f('qty', 'จำนวน', 'Quantity', 'line', 'qty', 'L'),
+      f('unit', 'หน่วย', 'Unit', 'line', 'text', 'L'),
+      f('unit_en', 'หน่วย (อังกฤษ)', 'Unit (EN)', 'line', 'text', 'L'),
+      f('qty_unit', 'จำนวน + หน่วย', 'Quantity + unit', 'line', 'text', 'L'),
+      f('unit_price', 'ราคาต่อหน่วย (ประมาณการ)', 'Estimated unit price', 'line', 'money', 'L'),
+      f('amount', 'จำนวนเงิน (ประมาณการ)', 'Estimated amount', 'line', 'money', 'L'),
+      f('needed_date', 'วันที่ต้องการ', 'Needed by', 'line', 'date', 'L'),
+    ],
+
+    listDocs: async (db, opts) => {
+      const st = [...PR_PRINT, ...(opts.includeDraft ? DRAFT_STATUSES : [])];
+      const p = [opts.docIds, st];
+      const rows = (await db.query(`
+          SELECT 'PR:' || t.id AS key, 'PR' AS module, t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status,
+                 u.user_name AS customer_code,
+                 NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, '.'), NULLIF(u.last_name, '.'))), '') AS customer_name,
+                 NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, '.'), NULLIF(u.last_name, '.'))), '') AS customer_name_en,
+                 (SELECT COALESCE(SUM(x.qty_requested * COALESCE(x.estimated_unit_cost, 0)), 0) FROM pr_transaction_detail x WHERE x.header_id = t.id)::float AS total_amount,
+                 t.currency_code
+            FROM pr_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+            LEFT JOIN sa_user u ON u.id = t.requested_by
+           WHERE t.doc_id = ANY($1::int[]) AND t.status = ANY($2::text[]) ${docCond(p, 't', 'PR', opts)}
+           ORDER BY t.doc_date, t.doc_no${limitSql(opts.keys, opts.limit)}`, p)).rows;
+      return (await withCurrency(db, rows)).map(r => ({ ...r, is_draft: DRAFT_STATUSES.includes(r.status) }));
+    },
+
+    loadDocs: async (db, keys) => {
+      const ids = keys.filter(k => k.startsWith('PR:')).map(k => Number(k.split(':')[1])).filter(Boolean);
+      const out = new Map();
+      if (!ids.length) return out;
+      const heads = (await db.query(`
+          SELECT t.id, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status, t.description, t.currency_code, t.branch_id, t.created_by,
+                 t.vendor_code, t.vendor_name_th, d.doc_code, d.doc_name_thai, d.doc_name_eng,
+                 u.user_name AS req_user, u.first_name AS req_first, u.last_name AS req_last,
+                 w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en, b.branch_code, b.branch_name_thai,
+                 v1.value_code AS d1c, v1.value_name_thai AS d1n, v2.value_code AS d2c, v2.value_name_thai AS d2n,
+                 v3.value_code AS d3c, v3.value_name_thai AS d3n, v4.value_code AS d4c, v4.value_name_thai AS d4n,
+                 v5.value_code AS d5c, v5.value_name_thai AS d5n
+            FROM pr_transaction t
+            JOIN sa_module_document d ON d.id = t.doc_id
+            LEFT JOIN sa_user u ON u.id = t.requested_by
+            LEFT JOIN im_warehouse w ON w.id = t.warehouse_id
+            LEFT JOIN cd_branch b ON b.id = t.branch_id
+            LEFT JOIN gl_dimension_value v1 ON v1.id = t.dim1_id LEFT JOIN gl_dimension_value v2 ON v2.id = t.dim2_id
+            LEFT JOIN gl_dimension_value v3 ON v3.id = t.dim3_id LEFT JOIN gl_dimension_value v4 ON v4.id = t.dim4_id
+            LEFT JOIN gl_dimension_value v5 ON v5.id = t.dim5_id
+           WHERE t.id = ANY($1::int[])`, [ids])).rows;
+      const lines = (await db.query(`
+          SELECT dt.header_id, COALESCE(NULLIF(dt.item_code, ''), it.item_code) AS item_code,
+                 COALESCE(NULLIF(dt.item_name, ''), it.item_name_th) AS item_name, it.item_name_en, dt.description,
+                 COALESCE(dt.qty_requested, 0)::float AS qty, COALESCE(dt.estimated_unit_cost, 0)::float AS price,
+                 ${ymdSql('dt.needed_by_date')} AS needed_date, u.uom_code, u.uom_name_th, u.uom_name_en
+            FROM pr_transaction_detail dt LEFT JOIN im_uom u ON u.id = dt.uom_id LEFT JOIN im_item it ON it.id = dt.item_id
+           WHERE dt.header_id = ANY($1::int[]) ORDER BY dt.header_id, dt.line_no, dt.id`, [ids])).rows;
+      const branches = await loadBranches(db, heads.map(x => x.branch_id));
+      const taxId = s((await db.query(`SELECT tax_id_number FROM sa_company ORDER BY is_active DESC NULLS LAST, id LIMIT 1`)).rows[0]?.tax_id_number);
+      const base = await loadBaseCurrency(db);
+      const approvers = await loadApprovers(db, 'PR', heads.map(x => x.id));
+      const names = [...new Set(heads.map(x => s(x.created_by)).filter(Boolean))];
+      const users = new Map(names.length ? (await db.query(`SELECT user_name, first_name, last_name FROM sa_user WHERE user_name = ANY($1::text[])`, [names]))
+        .rows.map(u => [u.user_name, userDisplayName(u)]) : []);
+      const qtyText = (q) => Number(q).toLocaleString('en-US', { maximumFractionDigits: 4 });
+      for (const x of heads) {
+        const ls = lines.filter(l => l.header_id === x.id).map((l, i) => {
+          // หมายเหตุรายบรรทัด (pr_transaction_detail.description) เช่น รหัส/ชื่อผู้ต้องการ — แยกคอลัมน์ ไม่ต่อท้ายชื่อสินค้า
+          const name = s(l.item_name), nameEn = s(l.item_name_en) || name;
+          const unit = s(l.uom_name_th) || s(l.uom_code);
+          return {
+            line_no: i + 1, item_code: s(l.item_code), item_name: name, item_name_en: nameEn, remark: s(l.description),
+            qty: l.qty, unit, unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code), qty_unit: `${qtyText(l.qty)} ${unit}`.trim(),
+            unit_price: l.price, amount: round2(l.qty * l.price), needed_date: l.needed_date || '',
+          };
+        });
+        const br = branches.get(x.branch_id) || branches.get(0);
+        const dims = {};
+        for (const i of [1, 2, 3, 4, 5]) { dims[`dim${i}_code`] = s(x[`d${i}c`]); dims[`dim${i}_name`] = s(x[`d${i}n`]); }
+        out.set(`PR:${x.id}`, {
+          header: {
+            ...br, ...companyTaxFields(taxId, br),
+            doc_no: s(x.doc_no), doc_date: x.doc_date,
+            status_label: PR_STATUS_TH[x.status] || s(x.status), status_label_en: PR_STATUS_EN[x.status] || s(x.status),
+            doc_type_code: s(x.doc_code), doc_type_name: s(x.doc_name_thai), doc_type_name_en: s(x.doc_name_eng) || s(x.doc_name_thai),
+            description: s(x.description),
+            requester_code: s(x.req_user), requester_name: x.req_user ? userDisplayName({ user_name: x.req_user, first_name: x.req_first, last_name: x.req_last }) : '',
+            prepared_by: users.get(s(x.created_by)) || s(x.created_by),
+            vendor_code: s(x.vendor_code), vendor_name: s(x.vendor_name_th),
+            warehouse_code: s(x.warehouse_code), warehouse_name: s(x.warehouse_name_th), warehouse_name_en: s(x.warehouse_name_en) || s(x.warehouse_name_th),
+            doc_branch_code: s(x.branch_code), doc_branch_name: s(x.branch_name_thai),
+            ...dims,
+            ...approverFields(approvers.get(x.id), ''),
+            currency_code: s(x.currency_code) || base,
+            total_amount: round2(ls.reduce((t, l) => t + l.amount, 0)), total_qty: ls.reduce((t, l) => t + l.qty, 0), line_count: ls.length,
+          },
+          lines: ls,
+        });
+      }
+      return out;
+    },
+  };
+
+  return { PURCHASE_ORDER, PURCHASE_REQUISITION };
 };

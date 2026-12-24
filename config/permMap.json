@@ -1060,7 +1060,9 @@
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",
   "PoPrintPurchaseOrderScreen",
+  "PoPrintPurchaseRequisitionScreen",
   "PoTransactionScreen",
+  "PrTransactionScreen",
   "SoPrintFormDesignerScreen"
  ],
  "POST /api/mo/mo_bom": [
