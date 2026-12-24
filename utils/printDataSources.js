@@ -1521,8 +1521,8 @@ const { PURCHASE_ORDER, PURCHASE_REQUISITION } = require('./printSourcesPo')({
   totalsFields, headerVatRate, docCond, limitSql, withCurrency, loadApprovers, approverFields,
 });
 
-// ใบเสนอราคา SO 05 — utils/printSourcesSo.js (2026-12-24)
-const { SALES_QUOTATION } = require('./printSourcesSo')({
+// ใบเสนอราคา SO 05 / ใบสั่งขาย SO 10 — utils/printSourcesSo.js (2026-12-24)
+const { SALES_QUOTATION, SALES_ORDER } = require('./printSourcesSo')({
   f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, calcLineAmounts,
   loadBranches, companyTaxFields, userDisplayName, loadCurrencies, loadBaseCurrency, currencyFields,
   totalsFields, headerVatRate, docCond, limitSql, withCurrency, loadApprovers, approverFields,
@@ -1535,6 +1535,6 @@ const { AR_DEPOSIT } = require('./printSourcesAr')({
   SALES_INVOICE, paymentFields, PAY_BANK_COLS, PAY_BANK_JOIN,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION };
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER };
 
 module.exports = { SOURCES, loadCompany };

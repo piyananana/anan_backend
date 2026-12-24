@@ -1,6 +1,9 @@
 // แหล่งข้อมูลพิมพ์ของเอกสาร SO (2026-12-24)
 //   SALES_QUOTATION  ใบเสนอราคา  SO 05 — key "QT:id" (ตาราง quote_transaction) ฟอร์มอยู่ในโมดูล SO
 //                    อนุมัติแล้วขึ้นไป (Approved / แปลงบางส่วน / แปลงครบ / ปิด) ร่าง/รออนุมัติพิมพ์ได้แบบลายน้ำ "ร่าง" ไม่นับครั้ง
+//   SALES_ORDER      ใบสั่งขาย    SO 10 — key "SO:id" (ตาราง so_transaction) ฟอร์มใช้ภายใน (user 2026-12-24)
+//                    อนุมัติแล้วขึ้นไป (Approved / ส่งบางส่วน / ส่งครบ / ปิด) ร่าง/รออนุมัติพิมพ์ลายน้ำ "ร่าง" ไม่นับครั้ง
+//                    บรรทัดมีจำนวนส่งแล้ว / ค้างส่ง (ใบส่งสินค้า IM ที่โพสต์แล้วอ้างถึงบรรทัด)
 // helper ร่วมส่งมาจาก utils/printDataSources.js (หลีกเลี่ยง require วนกัน)
 
 module.exports = (h) => {
@@ -230,5 +233,174 @@ module.exports = (h) => {
     },
   };
 
-  return { SALES_QUOTATION };
+  // ── ใบสั่งขาย ────────────────────────────────────────────────────────────
+  const SO_PRINT = ['Approved', 'PartiallyDelivered', 'FullyDelivered', 'Closed'];
+  const SO_ST_TH = { Draft: 'ร่าง', Submitted: 'รออนุมัติ', Approved: 'อนุมัติแล้ว', PartiallyDelivered: 'ส่งสินค้าบางส่วน', FullyDelivered: 'ส่งสินค้าครบแล้ว', Closed: 'ปิดแล้ว' };
+  const SO_ST_EN = { Draft: 'Draft', Submitted: 'Pending approval', Approved: 'Approved', PartiallyDelivered: 'Partially delivered', FullyDelivered: 'Fully delivered', Closed: 'Closed' };
+  const CREDIT_TH = { Pending: 'รออนุมัติเกินวงเงิน', Approved: 'อนุมัติเกินวงเงินแล้ว', Rejected: 'ไม่อนุมัติเกินวงเงิน' };
+  const CREDIT_EN = { Pending: 'Over-limit pending', Approved: 'Over-limit approved', Rejected: 'Over-limit rejected' };
+  const QT_ONLY = new Set(['attention_to', 'cc_to', 'customer_ref', 'doc_no', 'doc_date', 'valid_until_date', 'delivery_term', 'delivery_place',
+    'payment_term', 'payment_term_en', 'prepared_by', 'draft_label', 'status_label', 'status_label_en']);
+
+  const SALES_ORDER = {
+    key: 'SALES_ORDER',
+    name_th: 'ใบสั่งขาย',
+    name_en: 'Sales Order',
+    party: 'customer',
+    menu: 'SoPrintSalesOrderScreen',
+    allowDraft: true,
+    docTypes: [{ module: 'SO', sys_module: '41', sys_doc_types: ['10'] }],
+    fields: [
+      ...SALES_QUOTATION.fields.filter(x => x.group !== 'line' && !QT_ONLY.has(x.key)),
+      f('doc_no', 'เลขที่ใบสั่งขาย', 'Sales order no.', 'document'),
+      f('doc_date', 'วันที่ใบสั่งขาย', 'Sales order date', 'document', 'date'),
+      f('customer_po_no', 'เลขที่ใบสั่งซื้อลูกค้า (PO)', 'Customer PO no.', 'document'),
+      f('customer_po_date', 'วันที่ใบสั่งซื้อลูกค้า', 'Customer PO date', 'document', 'date'),
+      f('quote_doc_no', 'ใบเสนอราคาที่อ้างถึง', 'Quotation no.', 'document'),
+      f('quote_doc_date', 'วันที่ใบเสนอราคา', 'Quotation date', 'document', 'date'),
+      f('due_date', 'วันครบกำหนดชำระ', 'Due date', 'document', 'date'),
+      f('credit_term', 'เงื่อนไขการชำระ (เครดิต x วัน / เงินสด)', 'Credit term', 'document'),
+      f('credit_term_en', 'เงื่อนไขการชำระ (อังกฤษ)', 'Credit term (EN)', 'document'),
+      f('warehouse_code', 'รหัสคลังต้นทาง', 'Warehouse code', 'document'),
+      f('warehouse_name', 'คลังต้นทาง', 'Warehouse', 'document'),
+      f('warehouse_name_en', 'คลังต้นทาง (อังกฤษ)', 'Warehouse (EN)', 'document'),
+      f('credit_status_label', 'สถานะวงเงินเครดิต (ว่าง = ไม่เกินวงเงิน)', 'Credit status (blank = within limit)', 'document'),
+      f('credit_status_label_en', 'สถานะวงเงินเครดิต (อังกฤษ)', 'Credit status (EN)', 'document'),
+      f('status_label', 'สถานะเอกสาร', 'Document status', 'document'),
+      f('status_label_en', 'สถานะเอกสาร (อังกฤษ)', 'Document status (EN)', 'document'),
+      f('prepared_by', 'ผู้จัดทำ (ผู้บันทึกเอกสาร)', 'Prepared by (document creator)', 'document'),
+      f('draft_label', 'ร่าง (ว่างเมื่ออนุมัติแล้ว)', 'Draft label (blank when approved)', 'print'),
+      f('total_delivered_qty', 'จำนวนส่งแล้วรวม', 'Total delivered quantity', 'total', 'qty'),
+      f('total_outstanding_qty', 'จำนวนค้างส่งรวม', 'Total outstanding quantity', 'total', 'qty'),
+      ...SALES_QUOTATION.fields.filter(x => x.group === 'line'),
+      f('qty_delivered', 'จำนวนส่งแล้ว', 'Delivered qty', 'line', 'qty', 'L'),
+      f('qty_outstanding', 'จำนวนค้างส่ง', 'Outstanding qty', 'line', 'qty', 'L'),
+    ],
+
+    listDocs: async (db, opts) => {
+      const st = [...SO_PRINT, ...(opts.includeDraft ? DRAFT_STATUSES : [])];
+      const p = [opts.docIds, st];
+      const rows = (await db.query(`
+          SELECT 'SO:' || t.id AS key, 'SO' AS module, t.id, d.doc_code, d.sys_doc_type, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, t.status,
+                 t.customer_code, t.customer_name_th AS customer_name,
+                 COALESCE(NULLIF(c.customer_name_en, ''), t.customer_name_th) AS customer_name_en,
+                 COALESCE(t.total_amount_lc, COALESCE(t.total_value_lc, 0) + COALESCE(t.vat_amount_lc, 0))::float / COALESCE(NULLIF(t.exchange_rate, 0), 1)::float AS total_amount,
+                 t.currency_code
+            FROM so_transaction t JOIN sa_module_document d ON d.id = t.doc_id
+            LEFT JOIN ar_customer c ON c.id = t.customer_id
+           WHERE t.doc_id = ANY($1::int[]) AND t.status = ANY($2::text[]) ${docCond(p, 't', 'SO', opts)}
+           ORDER BY t.doc_date, t.doc_no${limitSql(opts.keys, opts.limit)}`, p)).rows;
+      return (await withCurrency(db, rows)).map(r => ({ ...r, is_draft: DRAFT_STATUSES.includes(r.status) }));
+    },
+
+    loadDocs: async (db, keys) => {
+      const ids = keys.filter(k => k.startsWith('SO:')).map(k => Number(k.split(':')[1])).filter(Boolean);
+      const out = new Map();
+      if (!ids.length) return out;
+      const heads = (await db.query(`
+          SELECT t.id, t.doc_no, ${ymdSql('t.doc_date')} AS doc_date, ${ymdSql('t.due_date')} AS due_date, t.status, t.credit_status,
+                 t.description, t.currency_code, t.exchange_rate::float AS exchange_rate, t.price_includes_vat, t.branch_id,
+                 t.created_by, t.customer_id, t.customer_code, t.customer_name_th, t.customer_po_no, ${ymdSql('t.customer_po_date')} AS customer_po_date,
+                 t.credit_term_months, t.credit_term_days,
+                 w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
+                 q.doc_no AS quote_doc_no, ${ymdSql('q.doc_date')} AS quote_doc_date,
+                 d.doc_code, d.doc_name_thai, d.doc_name_eng
+            FROM so_transaction t
+            JOIN sa_module_document d ON d.id = t.doc_id
+            LEFT JOIN im_warehouse w ON w.id = t.warehouse_id
+            LEFT JOIN quote_transaction q ON q.id = t.ref_quote_id
+           WHERE t.id = ANY($1::int[])`, [ids])).rows;
+      // ส่งแล้ว = ใบส่งสินค้า IM ที่โพสต์แล้วอ้างถึงบรรทัด (หน่วยของบรรทัดใบสั่งขาย — สูตรเดียวกับรายงานค้างส่ง)
+      const lines = (await db.query(`
+          SELECT dt.header_id, dt.line_no, COALESCE(NULLIF(dt.item_code, ''), it.item_code) AS item_code,
+                 COALESCE(NULLIF(dt.item_name, ''), it.item_name_th) AS item_name, it.item_name_en, dt.description,
+                 COALESCE(dt.qty_ordered, 0)::float AS qty, COALESCE(dt.unit_price_fc, 0)::float AS price,
+                 COALESCE(dt.discount_percent, 0)::float AS discount_percent, dt.discount_text, dt.discount_amount::float AS disc_amount,
+                 COALESCE(dt.vat_type, 'NOVAT') AS vat_type, COALESCE(dt.vat_rate, 0)::float AS vat_rate,
+                 u.uom_code, u.uom_name_th, u.uom_name_en,
+                 COALESCE((SELECT SUM(CASE WHEN imd.uom_qty IS NOT NULL AND imd.uom_id IS NOT DISTINCT FROM dt.uom_id THEN ABS(imd.uom_qty)
+                                           ELSE ABS(imd.qty) / NULLIF(dt.conversion_factor, 0) END)
+                             FROM im_transaction_detail imd JOIN im_transaction imt ON imt.id = imd.header_id
+                            WHERE imd.ref_so_detail_id = dt.id AND imt.status IN ('Posted', 'Delivered')), 0)::float AS delivered
+            FROM so_transaction_detail dt LEFT JOIN im_uom u ON u.id = dt.uom_id LEFT JOIN im_item it ON it.id = dt.item_id
+           WHERE dt.header_id = ANY($1::int[]) ORDER BY dt.header_id, dt.line_no, dt.id`, [ids])).rows;
+      const branches = await loadBranches(db, heads.map(x => x.branch_id));
+      const taxId = s((await db.query(`SELECT tax_id_number FROM sa_company ORDER BY is_active DESC NULLS LAST, id LIMIT 1`)).rows[0]?.tax_id_number);
+      const base = await loadBaseCurrency(db);
+      const curOf = (x) => s(x.currency_code) || base;
+      const currencies = await loadCurrencies(db, heads.map(curOf));
+      const approvers = await loadApprovers(db, 'SO', heads.map(x => x.id));
+      const customers = await loadCustomers(db, heads.map(x => x.customer_id));
+      const sps = await loadSalespersonNames(db, 'so_transaction_salesperson', ids);
+      const creators = [...new Set(heads.map(x => s(x.created_by)).filter(Boolean))];
+      const users = new Map(creators.length ? (await db.query(`SELECT user_name, first_name, last_name FROM sa_user WHERE user_name = ANY($1::text[])`, [creators]))
+        .rows.map(u => [u.user_name, userDisplayName(u)]) : []);
+
+      for (const x of heads) {
+        const rate = curOf(x) === base ? 1 : (num(x.exchange_rate) || 1);
+        const ls = lines.filter(l => l.header_id === x.id).map((l, i) => {
+          const vr = l.vat_type === 'NOVAT' ? 0 : l.vat_rate;
+          const incl = x.price_includes_vat === true && vr > 0;
+          const a = calcLineAmounts({ qty: l.qty, price: l.price, discountPercent: l.discount_percent, discountAmount: l.disc_amount,
+            vatRate: vr, priceIncludesVat: incl });
+          const name = s(l.item_name), desc = s(l.description), nameEn = s(l.item_name_en) || name;
+          const join = (n) => (n && desc && desc !== n ? `${n} ${desc}` : (n || desc));
+          const unit = s(l.uom_name_th) || s(l.uom_code);
+          const discText = s(l.discount_text) || (l.discount_percent ? `${qtyText(l.discount_percent)}%` : '');
+          const delivered = Math.round(num(l.delivered) * 10000) / 10000;
+          return {
+            line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: nameEn || desc, description: desc,
+            item_desc: join(name), item_desc_en: join(nameEn),
+            qty: l.qty, unit, unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code), qty_unit: `${qtyText(l.qty)} ${unit}`.trim(),
+            qty_delivered: delivered, qty_outstanding: Math.max(Math.round((l.qty - delivered) * 10000) / 10000, 0),
+            unit_price: incl ? round2(l.price * 100 / (100 + vr)) : l.price,
+            discount_percent: l.discount_percent, discount_text: discText,
+            discount_amount: a.discount, gross_amount: a.gross, amount: a.net, vat_rate: vr, vat_amount: a.vat, line_total: round2(a.net + a.vat),
+            amount_lc: round2(a.net * rate), vat_amount_lc: round2(a.vat * rate),
+          };
+        });
+        const gross = ls.reduce((t, l) => t + l.gross_amount, 0);
+        const sub = ls.reduce((t, l) => t + l.amount, 0);
+        const vat = ls.reduce((t, l) => t + l.vat_amount, 0);
+        const subLc = ls.reduce((t, l) => t + l.amount_lc, 0);
+        const vatLc = ls.reduce((t, l) => t + l.vat_amount_lc, 0);
+        const T = { subtotal: gross, discount: gross - sub, beforeVat: sub, vat, total: sub + vat, vatRate: headerVatRate(ls), qty: ls.reduce((t, l) => t + l.qty, 0) };
+        const L = { subtotal: round2(gross * rate), discount: round2(gross * rate) - subLc, beforeVat: subLc, vat: vatLc, total: subLc + vatLc };
+        const br = branches.get(x.branch_id) || branches.get(0);
+        const sp = sps.get(x.id);
+        const cust = customers.get(x.customer_id);
+        // เครดิตของใบสั่งขาย — ใบที่ไม่ได้บันทึกเครดิตแต่มีวันครบกำหนด ใช้จำนวนวันจากวันที่เอกสารถึงวันครบกำหนด
+        let months = num(x.credit_term_months), days = num(x.credit_term_days);
+        if (!months && !days && x.due_date && x.doc_date) days = Math.max(Math.round((Date.parse(x.due_date) - Date.parse(x.doc_date)) / 86400000), 0);
+        out.set(`SO:${x.id}`, {
+          header: {
+            ...br, ...companyTaxFields(taxId, br),
+            ...customerFields(cust, { customer_code: x.customer_code, customer_name_th: x.customer_name_th }),
+            doc_no: s(x.doc_no), doc_date: x.doc_date, due_date: x.due_date || '',
+            customer_po_no: s(x.customer_po_no), customer_po_date: x.customer_po_date || '',
+            quote_doc_no: s(x.quote_doc_no), quote_doc_date: x.quote_doc_date || '',
+            credit_term: creditTh(months, days), credit_term_en: creditEn(months, days),
+            warehouse_code: s(x.warehouse_code), warehouse_name: s(x.warehouse_name_th), warehouse_name_en: s(x.warehouse_name_en) || s(x.warehouse_name_th),
+            credit_status_label: CREDIT_TH[x.credit_status] || '', credit_status_label_en: CREDIT_EN[x.credit_status] || '',
+            status_label: SO_ST_TH[x.status] || s(x.status), status_label_en: SO_ST_EN[x.status] || s(x.status),
+            doc_type_code: s(x.doc_code), doc_type_name: s(x.doc_name_thai), doc_type_name_en: s(x.doc_name_eng) || s(x.doc_name_thai),
+            description: s(x.description),
+            salespersons: s(sp?.th), salespersons_en: s(sp?.en), salesperson_codes: s(sp?.codes),
+            prepared_by: users.get(s(x.created_by)) || s(x.created_by),
+            ...approverFields(approvers.get(x.id) || null, ''),
+            draft_label: DRAFT_STATUSES.includes(x.status) ? 'ร่าง' : '',
+            ...currencyFields(currencies, curOf(x)), currency_code: curOf(x), exchange_rate: rate,
+            line_count: ls.length,
+            ...totalsFields(T, curOf(x), base, L),
+            total_delivered_qty: ls.reduce((t, l) => t + l.qty_delivered, 0),
+            total_outstanding_qty: ls.reduce((t, l) => t + l.qty_outstanding, 0),
+          },
+          lines: ls,
+        });
+      }
+      return out;
+    },
+  };
+
+  return { SALES_QUOTATION, SALES_ORDER };
 };

@@ -1068,7 +1068,9 @@
   "PrTransactionScreen",
   "QuoteTransactionScreen",
   "SoPrintFormDesignerScreen",
-  "SoPrintQuotationScreen"
+  "SoPrintQuotationScreen",
+  "SoPrintSalesOrderScreen",
+  "SoTransactionScreen"
  ],
  "POST /api/mo/mo_bom": [
   "MoBomScreen"
