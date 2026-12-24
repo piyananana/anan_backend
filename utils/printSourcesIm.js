@@ -161,7 +161,7 @@ module.exports = (h) => {
                ${ymdSql('t.vendor_invoice_date')} AS vendor_invoice_date, t.linked_ap_doc_no,
                w.warehouse_code, w.warehouse_name_th, w.warehouse_name_en,
                ri.doc_no AS ref_im_doc_no, ${ymdSql('ri.doc_date')} AS ref_im_doc_date,
-               ${hasPo ? `po.doc_no AS po_doc_no, ${ymdSql('po.doc_date')} AS po_doc_date` : `NULL AS po_doc_no, NULL AS po_doc_date`},
+               ${hasPo ? `po.doc_no AS po_doc_no, ${ymdSql('po.doc_date')} AS po_doc_date, po.created_by AS po_created_by` : `NULL AS po_doc_no, NULL AS po_doc_date, NULL AS po_created_by`},
                v.vendor_name_en, v.tax_id AS v_tax_id, to_jsonb(v)->>'tax_branch_code' AS v_branch, to_jsonb(a) AS v_addr
           FROM im_transaction t
           JOIN sa_module_document d ON d.id = t.doc_id
@@ -181,8 +181,10 @@ module.exports = (h) => {
                COALESCE(dt.discount_percent, 0)::float AS discount_percent, dt.discount_amount::float AS disc_amount_entered,
                COALESCE(dt.vat_type, 'NOVAT') AS vat_type, COALESCE(dt.vat_rate, 0)::float AS vat_rate,
                u.uom_code, u.uom_name_th, u.uom_name_en, dt.lot_no, dt.serial_no,
-               loc.location_code, loc.location_name, loc.location_name_en
+               loc.location_code, loc.location_name, loc.location_name_en, ABS(dt.qty)::float AS base_qty,
+               bu.uom_code AS base_uom_code, bu.uom_name_th AS base_uom_name_th, bu.uom_name_en AS base_uom_name_en
           FROM im_transaction_detail dt LEFT JOIN im_uom u ON u.id = dt.uom_id LEFT JOIN im_item it ON it.id = dt.item_id
+          LEFT JOIN im_uom bu ON bu.id = it.base_uom_id
           LEFT JOIN im_location loc ON loc.id = dt.location_id
          WHERE dt.header_id = ANY($1::int[]) ORDER BY dt.header_id, dt.line_no, dt.id`, [ids])).rows;
     const branches = await loadBranches(db, heads.map(x => x.branch_id));
@@ -190,7 +192,9 @@ module.exports = (h) => {
     const base = await loadBaseCurrency(db);
     const curOf = (x) => s(x.currency_code) || base;
     const currencies = await loadCurrencies(db, heads.map(curOf));
-    const users = await userNames(db, heads.map(x => x.created_by));
+    const users = await userNames(db, [...heads.map(x => x.created_by), ...heads.map(x => x.po_created_by)]);
+    const qtyText = (q) => Number(q).toLocaleString('en-US', { maximumFractionDigits: 4 });
+    const moneyText = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     for (const x of heads) {
       const rate = curOf(x) === base ? 1 : (num(x.exchange_rate) || 1);
@@ -206,10 +210,20 @@ module.exports = (h) => {
           vatRate: vr, priceIncludesVat: incl });
         const name = s(l.item_name), desc = s(l.description), nameEn = s(l.item_name_en) || name;
         const join = (n) => (n && desc && desc !== n ? `${n} ${desc}` : (n || desc));
+        const unit = s(l.uom_name_th) || s(l.uom_code);
+        const unitEn = s(l.uom_name_en) || unit;
+        // ราคา/หน่วยบัญชี = มูลค่าหลังส่วนลด ไม่รวม VAT (สกุลเงินหลัก) ต่อหน่วยนับหลักของสินค้า
+        const baseCost = l.base_qty ? round2(a.net * rate / l.base_qty) : 0;
+        const baseUnit = s(l.base_uom_name_th) || s(l.base_uom_code);
         return {
           line_no: i + 1, item_code: s(l.item_code), item_name: name || desc, item_name_en: nameEn || desc, description: desc,
           item_desc: join(name), item_desc_en: join(nameEn),
-          qty: l.qty, unit: s(l.uom_name_th) || s(l.uom_code), unit_en: s(l.uom_name_en) || s(l.uom_name_th) || s(l.uom_code),
+          qty: l.qty, unit, unit_en: unitEn,
+          qty_unit: `${qtyText(l.qty)} ${unit}`.trim(), qty_unit_en: `${qtyText(l.qty)} ${unitEn}`.trim(),
+          warehouse_code: s(x.warehouse_code), warehouse_name: s(x.warehouse_name_th),
+          base_qty: l.base_qty, base_unit: baseUnit, base_unit_cost: baseCost,
+          base_cost_label: `(ราคา/หน่วยบัญชี  ${moneyText(baseCost)} )`,
+          base_cost_label_en: `(Cost per ${s(l.base_uom_name_en) || baseUnit || 'base unit'}  ${moneyText(baseCost)} )`,
           location_code: s(l.location_code), location_name: s(l.location_name) || s(l.location_code),
           lot_no: s(l.lot_no), serial_no: s(l.serial_no), lot_serial: lotSerial(l),
           unit_price: incl ? round2(l.price * 100 / (100 + vr)) : l.price, discount_percent: l.discount_percent, discount_amount: a.discount,
@@ -239,6 +253,7 @@ module.exports = (h) => {
           ref_no: s(x.ref_no), description: s(x.description), gl_doc_no: s(x.gl_doc_no),
           vendor_invoice_no: s(x.ref_no), vendor_invoice_date: x.vendor_invoice_date || '',
           po_doc_no: s(x.po_doc_no), po_doc_date: x.po_doc_date || '',
+          po_ordered_by: users.get(s(x.po_created_by)) || s(x.po_created_by),
           ref_doc_no: s(x.ref_im_doc_no) || s(x.ref_doc_text), ref_doc_date: x.ref_im_doc_date || '',
           ap_doc_no: s(x.linked_ap_doc_no),
           warehouse_code: s(x.warehouse_code), warehouse_name: s(x.warehouse_name_th), warehouse_name_en: s(x.warehouse_name_en) || s(x.warehouse_name_th),
@@ -259,9 +274,23 @@ module.exports = (h) => {
     f('vendor_invoice_date', 'วันที่ใบกำกับภาษีผู้ขาย', 'Vendor invoice date', 'document', 'date'),
     f('po_doc_no', 'เลขที่ใบสั่งซื้อ', 'Purchase order no.', 'document'),
     f('po_doc_date', 'วันที่ใบสั่งซื้อ', 'Purchase order date', 'document', 'date'),
+    f('po_ordered_by', 'ผู้สั่งซื้อ (ผู้จัดทำใบสั่งซื้อ)', 'Ordered by (PO creator)', 'document'),
     f('ref_doc_no', 'เลขที่เอกสารรับที่อ้างอิง', 'Ref. receipt no.', 'document'),
     f('ref_doc_date', 'วันที่เอกสารรับที่อ้างอิง', 'Ref. receipt date', 'document', 'date'),
     f('ap_doc_no', 'เลขที่เอกสาร AP ที่สร้าง', 'Linked AP document no.', 'document'),
+  ];
+
+  // เฉพาะใบรับสินค้า: จำนวน+หน่วย, คลังรายบรรทัด (= คลังของเอกสาร), ราคา/หน่วยบัญชี (ใช้เป็นบรรทัดที่ 2 ใต้รายการได้)
+  const RECEIPT_LINE_FIELDS = [
+    f('qty_unit', 'จำนวน + หน่วย', 'Quantity + unit', 'line', 'text', 'L'),
+    f('qty_unit_en', 'จำนวน + หน่วย (อังกฤษ)', 'Quantity + unit (EN)', 'line', 'text', 'L'),
+    f('warehouse_code', 'รหัสคลัง', 'Warehouse code', 'line', 'text', 'L'),
+    f('warehouse_name', 'คลัง', 'Warehouse', 'line', 'text', 'L'),
+    f('base_qty', 'จำนวน (หน่วยหลัก)', 'Quantity (base unit)', 'line', 'qty', 'L'),
+    f('base_unit', 'หน่วยหลัก', 'Base unit', 'line', 'text', 'L'),
+    f('base_unit_cost', 'ราคา/หน่วยบัญชี (ต่อหน่วยหลัก สกุลเงินหลัก)', 'Cost per base unit (base currency)', 'line', 'money', 'L'),
+    f('base_cost_label', '(ราคา/หน่วยบัญชี xxx )', '(Cost per base unit xxx ) TH', 'line', 'text', 'L'),
+    f('base_cost_label_en', '(ราคา/หน่วยบัญชี xxx ) อังกฤษ', '(Cost per base unit xxx ) EN', 'line', 'text', 'L'),
   ];
 
   const GOODS_RECEIPT = {
@@ -272,7 +301,7 @@ module.exports = (h) => {
     menu: 'ImPrintGoodsReceiptScreen',
     docTypes: [{ module: 'IM', sys_module: '31', sys_doc_types: ['10', '11', '12', '13', '14'] }],
     fields: [...COMPANY_FIELDS, ...VENDOR_FIELDS, ...DOC_FIELDS, ...VENDOR_DOC_FIELDS, ...MONEY_TOTAL_FIELDS, ...PRINT_FIELDS,
-      ...ITEM_LINE_FIELDS, ...PRICE_LINE_FIELDS],
+      ...ITEM_LINE_FIELDS, ...PRICE_LINE_FIELDS, ...RECEIPT_LINE_FIELDS],
     // '12' รับของแล้วรอใบแจ้งหนี้ (Received) พิมพ์ใบรับสินค้าได้
     listDocs: (db, opts) => imListDocs(db, opts, { party: 'vendor', statuses: ['Posted', 'Received'] }),
     loadDocs: async (db, keys) => stripMeta(await loadVendorDocs(db, imIdsOf(keys))),
