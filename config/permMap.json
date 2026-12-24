@@ -1059,6 +1059,8 @@
   "ImTransactionScreen",
   "MoPrintFormDesignerScreen",
   "PoPrintFormDesignerScreen",
+  "PoPrintPurchaseOrderScreen",
+  "PoTransactionScreen",
   "SoPrintFormDesignerScreen"
  ],
  "POST /api/mo/mo_bom": [

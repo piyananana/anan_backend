@@ -1514,6 +1514,13 @@ const { NETTING_CONFIRM } = require('./printSourcesNetting')({
   f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES };
+// ใบสั่งซื้อ PO 10 — utils/printSourcesPo.js (2026-12-23)
+const { PURCHASE_ORDER } = require('./printSourcesPo')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, calcLineAmounts, thaiAddress,
+  loadBranches, companyTaxFields, taxBranchTh, taxBranchEn, userDisplayName, loadCurrencies, loadBaseCurrency, currencyFields,
+  totalsFields, headerVatRate, docCond, limitSql, withCurrency, loadApprovers, approverFields,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER };
 
 module.exports = { SOURCES, loadCompany };

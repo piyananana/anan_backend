@@ -182,8 +182,8 @@ const fetchForDoc = async (req, res) => {
         const module = String(req.query.module || 'IM').toUpperCase();
         const id = Number(req.query.record_id) || 0;
         if (module === 'NET') return res.status(200).json(await forNettingDoc(req.dbPool, userId, id));
-        const table = module === 'AR' ? 'ar_transaction' : 'im_transaction';
-        const sysModule = module === 'AR' ? '11' : '31';
+        const table = module === 'AR' ? 'ar_transaction' : (module === 'PO' ? 'po_transaction' : 'im_transaction');
+        const sysModule = module === 'AR' ? '11' : (module === 'PO' ? '51' : '31');
         const doc = (await req.dbPool.query(`
             SELECT t.id, t.doc_id, t.doc_no, t.status, d.sys_doc_type FROM ${table} t JOIN sa_module_document d ON d.id = t.doc_id
              WHERE t.id = $1`, [id])).rows[0];
