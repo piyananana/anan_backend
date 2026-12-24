@@ -1063,7 +1063,9 @@
   "PoPrintPurchaseRequisitionScreen",
   "PoTransactionScreen",
   "PrTransactionScreen",
-  "SoPrintFormDesignerScreen"
+  "QuoteTransactionScreen",
+  "SoPrintFormDesignerScreen",
+  "SoPrintQuotationScreen"
  ],
  "POST /api/mo/mo_bom": [
   "MoBomScreen"

@@ -1521,6 +1521,14 @@ const { PURCHASE_ORDER, PURCHASE_REQUISITION } = require('./printSourcesPo')({
   totalsFields, headerVatRate, docCond, limitSql, withCurrency, loadApprovers, approverFields,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION };
+// ใบเสนอราคา SO 05 — utils/printSourcesSo.js (2026-12-24)
+const { SALES_QUOTATION } = require('./printSourcesSo')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, calcLineAmounts,
+  loadBranches, companyTaxFields, userDisplayName, loadCurrencies, loadBaseCurrency, currencyFields,
+  totalsFields, headerVatRate, docCond, limitSql, withCurrency, loadApprovers, approverFields,
+  loadCustomers, customerFields, loadSalespersonNames,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION };
 
 module.exports = { SOURCES, loadCompany };

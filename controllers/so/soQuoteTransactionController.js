@@ -112,6 +112,24 @@ const ensureQuoteTransactionTable = async (client) => {
             ADD COLUMN IF NOT EXISTS voided_at   TIMESTAMPTZ`);
     // ราคารวม VAT / ส่วนลด % / VAT ต่อบรรทัด เหมือนใบสั่งขาย — total_value_lc = หลังส่วนลด ก่อน VAT
     await addSalesPriceColumns(client, 'quote_transaction');
+    // ข้อมูลสำหรับพิมพ์ใบเสนอราคา (2026-12-24): เรียน / CC / อ้างถึงของลูกค้า / กำหนดวันส่งของ / สถานที่ส่งของ / กำหนดการชำระเงิน
+    await client.query(`
+        ALTER TABLE quote_transaction
+            ADD COLUMN IF NOT EXISTS attention_to   VARCHAR(200),
+            ADD COLUMN IF NOT EXISTS cc_to          VARCHAR(200),
+            ADD COLUMN IF NOT EXISTS customer_ref   VARCHAR(200),
+            ADD COLUMN IF NOT EXISTS delivery_term  VARCHAR(200),
+            ADD COLUMN IF NOT EXISTS delivery_place VARCHAR(200),
+            ADD COLUMN IF NOT EXISTS payment_term   VARCHAR(200)`);
+};
+
+// บันทึกข้อมูลสำหรับพิมพ์ — เขียนเฉพาะช่องที่ส่งมา (ไคลเอนต์เก่าที่ไม่ส่ง ค่าเดิมคงอยู่)
+const QUOTE_TERM_COLS = ['attention_to', 'cc_to', 'customer_ref', 'delivery_term', 'delivery_place', 'payment_term'];
+const saveQuoteTerms = async (client, id, header) => {
+    const cols = QUOTE_TERM_COLS.filter(c => Object.prototype.hasOwnProperty.call(header || {}, c));
+    if (!cols.length) return;
+    const vals = cols.map(c => String(header[c] ?? '').trim().slice(0, 200) || null);
+    await client.query(`UPDATE quote_transaction SET ${cols.map((c, i) => `${c}=$${i + 2}`).join(', ')} WHERE id=$1`, [id, ...vals]);
 };
 
 // --- Fetch helpers ---
@@ -274,6 +292,7 @@ const createTransaction = async (req, res) => {
                 qty, price, amt.netLc, d.description || null, discountPercent, vatType, vatRate, ...orderDiscountParams(d), d.conversion_factor ?? 1]);
         }
         await saveSoTotals(client, headerId, totalQty, amts, 'quote_transaction');
+        await saveQuoteTerms(client, headerId, header);
         await saveDocSalespersons(client, 'quote_transaction_salesperson', 'header_id', headerId, req.body.salespersons);
 
         await client.query('COMMIT');
@@ -373,6 +392,7 @@ const updateTransaction = async (req, res) => {
             }
         }
         await saveSoTotals(client, id, totalQty, amts, 'quote_transaction');
+        await saveQuoteTerms(client, id, header);
         await saveDocSalespersons(client, 'quote_transaction_salesperson', 'header_id', id, req.body.salespersons);
 
         await client.query('COMMIT');

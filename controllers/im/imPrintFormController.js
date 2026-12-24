@@ -183,9 +183,10 @@ const fetchForDoc = async (req, res) => {
         const id = Number(req.query.record_id) || 0;
         if (module === 'NET') return res.status(200).json(await forNettingDoc(req.dbPool, userId, id));
         // PR = ใบขอซื้อ (pr_transaction, key "PR:id") ประเภทเอกสารอยู่ในโมดูลจัดซื้อ (51) ฟอร์มเป็นของโมดูล PO
-        const table = { AR: 'ar_transaction', PO: 'po_transaction', PR: 'pr_transaction' }[module] || 'im_transaction';
-        const sysModule = { AR: '11', PO: '51', PR: '51' }[module] || '31';
-        const srcModule = module === 'PR' ? 'PO' : module;
+        // QT = ใบเสนอราคา (quote_transaction, key "QT:id") ประเภทเอกสารอยู่ในโมดูลขาย (41) ฟอร์มเป็นของโมดูล SO
+        const table = { AR: 'ar_transaction', PO: 'po_transaction', PR: 'pr_transaction', QT: 'quote_transaction' }[module] || 'im_transaction';
+        const sysModule = { AR: '11', PO: '51', PR: '51', QT: '41' }[module] || '31';
+        const srcModule = { PR: 'PO', QT: 'SO' }[module] || module;
         const doc = (await req.dbPool.query(`
             SELECT t.id, t.doc_id, t.doc_no, t.status, d.sys_doc_type FROM ${table} t JOIN sa_module_document d ON d.id = t.doc_id
              WHERE t.id = $1`, [id])).rows[0];
