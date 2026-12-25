@@ -28,7 +28,6 @@ const apResetController               = require('../controllers/ap/apResetContro
 const apYearEndSetupController        = require('../controllers/ap/apYearEndSetupController');
 const apPreCloseCheckController       = require('../controllers/ap/apPreCloseCheckController');
 const apFxRevaluationController       = require('../controllers/ap/apFxRevaluationController');
-const apRemittanceAdviceController    = require('../controllers/ap/apRemittanceAdviceController');
 const apBulkPaymentController         = require('../controllers/ap/apBulkPaymentController');
 const apVendorToolsController         = require('../controllers/ap/apVendorToolsController');
 
@@ -170,8 +169,6 @@ router.put('/ap_fx_revaluation/:id/reverse',            apFxRevaluationControlle
 router.delete('/ap_fx_revaluation/:id',                 apFxRevaluationController.deleteReval);
 
 // ── AP Remittance Advice — batch BEFORE /:payment_id ──────────────────────────
-router.get('/ap_remittance_advice/batch',           apRemittanceAdviceController.getBatchRemittanceData);
-router.get('/ap_remittance_advice/:payment_id',     apRemittanceAdviceController.getRemittanceData);
 
 // ── AP Bulk Payment ────────────────────────────────────────────────────────────
 router.get('/ap_bulk_payment/eligible',             apBulkPaymentController.getEligibleInvoices);

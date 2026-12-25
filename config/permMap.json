@@ -1041,6 +1041,7 @@
  "POST /api/im/print_form_source/:key/data": [
   "ApArNettingScreen",
   "ApPrintFormDesignerScreen",
+  "ApRemittanceAdviceScreen",
   "ApWhtCertificateScreen",
   "ArApNettingScreen",
   "ArPrintBillingNoteScreen",

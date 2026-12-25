@@ -1535,6 +1535,11 @@ const { AR_DEPOSIT } = require('./printSourcesAr')({
   SALES_INVOICE, paymentFields, PAY_BANK_COLS, PAY_BANK_JOIN,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER };
+// ใบขออนุมัติจ่าย/แจ้งชำระเงิน (รายการจ่าย cm_payment) — utils/printSourcesRemit.js (2026-12-25)
+const { REMITTANCE_ADVICE } = require('./printSourcesRemit')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields, userDisplayName, loadBaseCurrency,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER, REMITTANCE_ADVICE };
 
 module.exports = { SOURCES, loadCompany };
