@@ -20,6 +20,7 @@ const generateDocNo = (client, docId, date, branchId = null) => require('../../u
 // (menu_id, doc_type=doc_code) ผ่าน sa_module_approver เดียวกับที่ ap_payment_run ใช้
 // คิวเก็บที่ตารางกลาง doc_approval (utils/docApproval.js, doc_kind 'AP_TXN') — ตาราง ap_transaction_approval เดิมเลิกใช้แล้ว
 const DA = require('../../utils/docApproval');
+const { loadPaymentPolicy, underNoApprovalLimit, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
 const { saveApReturnReason } = require('../../utils/poReturnReason');
 const KIND = 'AP_TXN';
 const ensureApprovalSchema = async (pool) => {
@@ -29,9 +30,11 @@ const ensureApprovalSchema = async (pool) => {
 
 // บังคับขออนุมัติก่อน Post: RA(70) เสมอ, Payment(80) เว้นแต่เลขที่อ้างอิงชี้ไปที่เอกสารที่ผ่านการอนุมัติมาแล้ว
 // (RA ที่ Post แล้วของเจ้าหนี้รายเดียวกัน หรือชุดขออนุมัติจ่าย ap_payment_run ที่อนุมัติแล้ว) — พิมพ์เลขอ้างอิงอื่นเพื่อข้ามขั้นอนุมัติไม่ได้
-const requiresApproval = async (db, sysDocType, { refNo, vendorId }) => {
+// นโยบายการจ่าย (utils/apPaymentPolicy.js): ใบจ่ายชำระยอดจ่ายสุทธิ (สกุลเงินหลัก) ไม่เกินเกณฑ์ "ไม่ต้องอนุมัติ" Post ได้เลย
+const requiresApproval = async (db, sysDocType, { refNo, vendorId, amount = null }) => {
     if (sysDocType === '70') return true;
     if (sysDocType !== '80') return false;
+    if (amount != null && underNoApprovalLimit(await loadPaymentPolicy(db), amount)) return false;
     const ref = (refNo || '').trim();
     if (!ref) return true;
     const src = await db.query(`
@@ -1452,7 +1455,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
             throw new Error(`ไม่พบงวดบัญชีที่เปิดใช้งาน สำหรับวันที่เอกสาร ${header.doc_date}`);
         const sdt = (await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id=$1`, [header.doc_id])).rows[0]?.sys_doc_type || '';
         // preApproved: เอกสารต้นทางผ่านการอนุมัติจ่ายมาแล้ว (ซื้อเงินสด IM '14' อนุมัติตามวงเงินจ่ายที่เอกสาร IM)
-            if (!preApproved && await requiresApproval(client, sdt, { refNo: header.ref_no, vendorId: header.vendor_id })) throw new Error(MUST_APPROVE_MSG);
+            if (!preApproved && await requiresApproval(client, sdt, { refNo: header.ref_no, vendorId: header.vendor_id, amount: header.total_amount_lc || 0 })) throw new Error(MUST_APPROVE_MSG);
     }
 
     const periodRes = await client.query(
@@ -1848,9 +1851,11 @@ const submitTransaction = approvalAction('submitting', 'ส่งอนุมั
         throw DA.httpErr(400, 'เอกสารประเภทนี้ไม่รองรับการขออนุมัติ');
     }
     // ใบจ่ายชำระ (80) ใช้วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายสุทธิสกุลเงินหลัก; RA(70) ไม่มีวงเงิน
+    // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (ยอดไม่เกินเกณฑ์ก็ยังส่งขออนุมัติเองได้)
     const q = await DA.buildQueue(client, {
         kind: KIND, recordId: tx.id, menuId, docCode: tx.doc_code || tx.d_doc_code, alwaysDocType: true,
         paymentAmount: tx.sys_doc_type === '80' ? Number(tx.total_amount_lc) || 0 : null,
+        filter: selfApproveFilter(await loadPaymentPolicy(client), tx.created_by),
     });
     await client.query(`
         UPDATE ap_transaction SET status='Submitted', approval_mode=$1, updated_at=NOW(), updated_by=$2 WHERE id=$3`,
@@ -1864,6 +1869,7 @@ const submitTransaction = approvalAction('submitting', 'ส่งอนุมั
 // Submitted -> Approved เมื่ออนุมัติครบ (หรือคนใดคนหนึ่งถ้า ANY)
 const approveTransaction = approvalAction('approving', 'อนุมัติสำเร็จ', async (client, tx, { userId, userName, remarks }) => {
     if (tx.status !== 'Submitted') throw DA.httpErr(400, 'อนุมัติได้เฉพาะเอกสาร Submitted เท่านั้น');
+    await assertNotSelfApprove(client, tx.created_by, userId, userName);
     const done = await DA.approveStep(client, { kind: KIND, recordId: tx.id, userId, mode: tx.approval_mode, remarks });
     if (done) await markApproved(client, tx.id, userName);
 });
@@ -1893,7 +1899,7 @@ const postTransaction = async (req, res) => {
         if (consLock) { await client.query('ROLLBACK'); return res.status(400).json({ message: consLock, code: 'CONSIGNMENT' }); }
         if (tx.status === 'Draft') {
             const sdt = (await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id=$1`, [tx.doc_id])).rows[0]?.sys_doc_type || '';
-            if (await requiresApproval(client, sdt, { refNo: tx.ref_no, vendorId: tx.vendor_id })) {
+            if (await requiresApproval(client, sdt, { refNo: tx.ref_no, vendorId: tx.vendor_id, amount: tx.total_amount_lc || 0 })) {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ message: MUST_APPROVE_MSG });
             }

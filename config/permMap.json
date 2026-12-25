@@ -1287,6 +1287,9 @@
  "PUT /api/ap/ap_fx_revaluation/:id/reverse": [
   "ApFxRevaluationScreen"
  ],
+ "PUT /api/ap/ap_payment_policy": [
+  "ApPaymentPolicyScreen"
+ ],
  "PUT /api/ap/ap_payment_run/:id": [
   "ApPaymentRunScreen"
  ],

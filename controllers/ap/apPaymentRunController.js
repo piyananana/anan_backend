@@ -5,6 +5,7 @@ const { generateNextRunNumber } = require('./apPaymentRunRunningController');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // คิวผู้อนุมัติเก็บที่ตารางกลาง doc_approval (utils/docApproval.js, doc_kind 'AP_PAYRUN') — ตาราง ap_payment_run_approval เดิมเลิกใช้แล้ว
 const DA = require('../../utils/docApproval');
+const { loadPaymentPolicy, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
 const KIND = 'AP_PAYRUN';
 const apTransactionController = require('./apTransactionController');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -297,7 +298,9 @@ const submitRun = approvalAction('submitting', 'ส่งอนุมัติ�
     // วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายรวมของรอบ (สกุลเงินหลัก) — คำนวณจากรายการจริง
     const total = (await client.query(`
         SELECT COALESCE(SUM(payment_amount_lc), 0)::float AS t FROM ap_payment_run_detail WHERE run_id=$1`, [run.id])).rows[0].t;
-    const q = await DA.buildQueue(client, { kind: KIND, recordId: run.id, menuId, paymentAmount: total });
+    // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (utils/apPaymentPolicy.js)
+    const q = await DA.buildQueue(client, { kind: KIND, recordId: run.id, menuId, paymentAmount: total,
+        filter: selfApproveFilter(await loadPaymentPolicy(client), run.created_by) });
     await client.query(`
         UPDATE ap_payment_run SET status='Submitted', approval_mode=$1, updated_at=NOW(), updated_by=$2 WHERE id=$3`,
         [q.mode, userName, run.id]);
@@ -404,6 +407,7 @@ const deleteRun = (req, res) => runAction(req, res, 'delete_block', 'การ�
 // PUT approve (Submitted → Approved เมื่ออนุมัติครบตามลำดับ หรือคนใดคนหนึ่งถ้า ANY)
 const approveRun = approvalAction('approving', 'อนุมัติสำเร็จ', async (client, run, { userId, userName, remarks }) => {
     if (run.status !== 'Submitted') throw DA.httpErr(400, 'อนุมัติได้เฉพาะเอกสาร Submitted เท่านั้น');
+    await assertNotSelfApprove(client, run.created_by, userId, userName);
     const done = await DA.approveStep(client, { kind: KIND, recordId: run.id, userId, mode: run.approval_mode, remarks });
     if (done) await markApproved(client, run.id, userName);
 });

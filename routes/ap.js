@@ -30,12 +30,17 @@ const apPreCloseCheckController       = require('../controllers/ap/apPreCloseChe
 const apFxRevaluationController       = require('../controllers/ap/apFxRevaluationController');
 const apBulkPaymentController         = require('../controllers/ap/apBulkPaymentController');
 const apVendorToolsController         = require('../controllers/ap/apVendorToolsController');
+const apPaymentPolicyController       = require('../controllers/ap/apPaymentPolicyController');
 
 // ── Vendor Running (auto-code) ─────────────────────────────────────────────
 router.get('/ap_vendor_running/summary', apVendorRunningController.getSummary);
 router.get('/ap_vendor_running/preview_code', apVendorRunningController.previewCode);
 router.get('/ap_vendor_running',              apVendorRunningController.fetchConfig);
 router.post('/ap_vendor_running',             apVendorRunningController.saveConfig);
+
+// ── นโยบายการจ่าย (ApPaymentPolicyScreen) ──────────────────────────────────
+router.get('/ap_payment_policy', apPaymentPolicyController.fetchPolicy);
+router.put('/ap_payment_policy', apPaymentPolicyController.savePolicy);
 
 router.get('/ap_payment_run_running/summary', apPaymentRunRunningController.getSummary);
 router.get('/ap_payment_run_running/preview_code', apPaymentRunRunningController.previewCode);

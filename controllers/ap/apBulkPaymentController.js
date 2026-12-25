@@ -9,6 +9,7 @@ const { describeJournalLines } = require('../../utils/glJournalPreview');
 const { assertRequiredBranch } = require('../../utils/glDims');
 const { postedApAccountId } = require('../../utils/apAccount');
 const DA = require('../../utils/docApproval');
+const { loadPaymentPolicy, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { reasonOf, userIdOf } = require('../../utils/docAction');
 const { ymd } = require('../../utils/dateUtil');
@@ -422,7 +423,9 @@ const submitBatch = batchAction('submitting', 'ส่งอนุมัติส
     if (batch.status !== 'Draft') throw DA.httpErr(400, 'ส่งอนุมัติได้เฉพาะชุดที่เป็น Draft เท่านั้น');
     const total = (await client.query(`
         SELECT COALESCE(SUM(amount_lc), 0)::float AS t FROM ap_bulk_payment_detail WHERE batch_id=$1`, [batch.id])).rows[0].t;
-    const q = await DA.buildQueue(client, { kind: KIND, recordId: batch.id, menuId, paymentAmount: total });
+    // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (utils/apPaymentPolicy.js)
+    const q = await DA.buildQueue(client, { kind: KIND, recordId: batch.id, menuId, paymentAmount: total,
+        filter: selfApproveFilter(await loadPaymentPolicy(client), batch.created_by) });
     await client.query(`UPDATE ap_bulk_payment SET status='Submitted', approval_mode=$1, updated_at=NOW(), updated_by=$2 WHERE id=$3`,
         [q.mode, userName, batch.id]);
     if (q.count === 0) {
@@ -435,6 +438,7 @@ const submitBatch = batchAction('submitting', 'ส่งอนุมัติส
 const approveBatch = batchAction('approving', 'อนุมัติสำเร็จ', async (client, batch, { userId, userName, remarks }) => {
     if (!userId) throw DA.httpErr(401, 'ต้องระบุ UserId');
     if (batch.status !== 'Submitted') throw DA.httpErr(400, 'อนุมัติได้เฉพาะชุดที่เป็น Submitted เท่านั้น');
+    await assertNotSelfApprove(client, batch.created_by, userId, userName);
     const done = await DA.approveStep(client, { kind: KIND, recordId: batch.id, userId, mode: batch.approval_mode, remarks });
     if (done) await setStatus(client, batch.id, 'Approved', userName);
 });
