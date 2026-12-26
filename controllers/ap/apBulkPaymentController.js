@@ -355,7 +355,11 @@ const getBatch = async (req, res) => {
 
 // POST /ap_bulk_payment/batches — สร้างชุดเป็น Draft
 // Body: { bank_account_id, payment_date, payment_method, description, items: [{ap_document_id, amount}] }
+// เลิกสร้างชุดจ่ายใหม่ — ยุบเข้าใบขออนุมัติจ่าย (ผู้ใช้เลือก 2026-12-25, เฟส 2 การจ่ายชำระใหม่)
+//   ใบขออนุมัติจ่ายทำได้ครบกว่า (หัก ณ ที่จ่าย หักมัดจำ ใบจ่ายชำระต่อผู้ขาย) ชุดเดิมยังส่งอนุมัติ/จ่าย/ถอย/ดูย้อนหลังได้
+const BULK_RETIRED_MSG = 'เลิกสร้างชุดจ่ายใหม่แล้ว — ใช้เมนู "ข้อมูลขออนุมัติจ่าย" แทน (รองรับหัก ณ ที่จ่ายและหักมัดจำ) ชุดจ่ายเดิมยังดำเนินการต่อและดูย้อนหลังได้';
 const createBatch = async (req, res) => {
+    if (!req.body?.allow_legacy) return res.status(400).json({ message: BULK_RETIRED_MSG, code: 'BULK_RETIRED' });
     const userName = req.headers.username || null;
     await ensureBulkSchema(req.dbPool);
     const client = await req.dbPool.connect();

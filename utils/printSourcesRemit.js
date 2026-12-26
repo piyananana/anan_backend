@@ -94,6 +94,9 @@ module.exports = (h) => {
       f('total_invoice_amount', 'รวมยอดใบแจ้งหนี้', 'Total invoice amount', 'total', 'money'),
       f('total_this_payment', 'รวมชำระครั้งนี้ (ก่อนหัก ณ ที่จ่าย)', 'Total this payment (before WHT)', 'total', 'money'),
       f('wht_amount', 'ภาษีหัก ณ ที่จ่าย', 'Withholding tax', 'total', 'money'),
+      f('advance_amount', 'หักเงินมัดจำ', 'Deposit deducted', 'total', 'money'),
+      f('advance_label', 'ป้าย "หัก เงินมัดจำ" (ว่างเมื่อไม่มี)', 'Label "Less deposit" (blank when none)', 'total'),
+      f('advance_label_en', 'ป้าย "Less deposit" อังกฤษ (ว่างเมื่อไม่มี)', 'Label "Less deposit" EN (blank when none)', 'total'),
       f('total_amount', 'ยอดชำระทั้งสิ้น', 'Total payment', 'total', 'money'),
       f('amount_text', 'ยอดชำระ (ตัวอักษร)', 'Amount in words (Thai)', 'total'),
       f('amount_text_en', 'ยอดชำระ (ตัวอักษร อังกฤษ)', 'Amount in words (EN)', 'total'),
@@ -206,7 +209,11 @@ module.exports = (h) => {
         SELECT a.transaction_id, x.doc_no, ${ymdSql('x.doc_date')} AS inv_date, ${ymdSql('x.due_date')} AS due,
                to_jsonb(x)->>'tax_invoice_no' AS tax_invoice_no, x.total_amount_lc::float AS inv_amt, a.applied_amount_lc::float AS pay_amt
           FROM ap_transaction_apply a JOIN ap_transaction x ON x.id = a.applied_to_id
-         WHERE a.transaction_id = ANY($1::int[]) ORDER BY a.transaction_id, x.doc_date, x.doc_no, a.id`, [apIds])).rows : [];
+         WHERE a.transaction_id = ANY($1::int[]) AND COALESCE(a.apply_type, 'invoice') = 'invoice'
+         ORDER BY a.transaction_id, x.doc_date, x.doc_no, a.id`, [apIds])).rows : [];
+      // หักเงินมัดจำในใบจ่ายชำระ (apply_type 'advance') — แสดงเป็นยอดหัก ไม่ใช่บรรทัดใบแจ้งหนี้
+      const advs = apIds.length ? (await db.query(`SELECT transaction_id, SUM(applied_amount_lc)::float AS a FROM ap_transaction_apply
+           WHERE transaction_id = ANY($1::int[]) AND apply_type = 'advance' GROUP BY transaction_id`, [apIds])).rows : [];
       const whts = apIds.length ? (await db.query(`SELECT header_id, SUM(wht_amount_lc)::float AS w FROM ap_transaction_wht
            WHERE header_id = ANY($1::int[]) GROUP BY header_id`, [apIds]).catch(() => ({ rows: [] }))).rows : [];
       // 3) เอกสารต้นทางเอง (AR / CM / AP ที่ไม่มีการตัดชำระ)
@@ -253,6 +260,7 @@ module.exports = (h) => {
           : x.batch_no && bulkSeq ? `${s(x.batch_no)}-${bulkSeq}` : docNo;
         const totalPay = round2(lines.reduce((t, l) => t + num(l.this_payment), 0));
         const wht = round2(num(whts.find(w => w.header_id === x.ap_transaction_id)?.w));
+        const adv = round2(num(advs.find(a => a.transaction_id === x.ap_transaction_id)?.a));
         const addr = x.v_addr ? thaiAddress(x.v_addr) : { full: '', line1: '', line2: '' };
         const code = s(x.v_branch);
         const taxId = s(x.v_tax_id);
@@ -281,7 +289,8 @@ module.exports = (h) => {
             vendor_bank_text: [s(x.vb_bank), s(x.vb_branch) && `สาขา${s(x.vb_branch)}`, s(x.vb_no), s(x.vb_name)].filter(Boolean).join(' '),
             currency_code: s(x.currency_code) || base, base_currency_code: base, amount_fc: round2(num(x.amt_fc) || amt),
             total_invoice_amount: round2(lines.reduce((t, l) => t + num(l.invoice_amount), 0)),
-            total_this_payment: totalPay, wht_amount: wht,
+            total_this_payment: totalPay, wht_amount: wht, advance_amount: adv,
+            advance_label: adv ? 'หัก เงินมัดจำ (Deposit)' : '', advance_label_en: adv ? 'Less deposit' : '',
             total_amount: amt, amount_text: bahtText(amt), amount_text_en: englishAmountText(amt, base),
             line_count: lines.length,
           },

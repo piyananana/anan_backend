@@ -122,6 +122,8 @@ router.post('/ap_gl_account_setup/:doc_code', rejectHeaderAccounts, apGlAccountS
 // ── AP Payment Run ─────────────────────────────────────────────────────────
 router.get('/ap_payment_run/my_pending',        apPaymentRunController.fetchMyPending);
 router.get('/ap_payment_run/open_invoices',    apPaymentRunController.fetchOpenInvoicesForRun);
+router.get('/ap_payment_run/deduction_options', apPaymentRunController.fetchDeductionOptions);
+router.get('/ap_payment_run/bank_accounts',  apPaymentRunController.fetchBankAccounts);
 router.get('/ap_payment_run',                  apPaymentRunController.fetchRows);
 router.get('/ap_payment_run/:id',              apPaymentRunController.fetchRow);
 router.post('/ap_payment_run',                 apPaymentRunController.createRun);

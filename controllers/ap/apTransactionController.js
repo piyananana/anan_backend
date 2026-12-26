@@ -22,6 +22,7 @@ const generateDocNo = (client, docId, date, branchId = null) => require('../../u
 const DA = require('../../utils/docApproval');
 const { loadPaymentPolicy, underNoApprovalLimit, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
 const { saveApReturnReason } = require('../../utils/poReturnReason');
+const { tagRunBankItems } = require('../../utils/apRunDeduction');
 const KIND = 'AP_TXN';
 const ensureApprovalSchema = async (pool) => {
     await pool.query(`ALTER TABLE ap_transaction ADD COLUMN IF NOT EXISTS approval_mode VARCHAR(10) DEFAULT 'ALL'`);
@@ -1632,6 +1633,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
             // เลขเช็คจากสมุดเช็ค (จ่ายมัดจำ/จ่ายชำระ) ก่อนสร้างรายการจ่ายธนาคาร
             if (['60', '80'].includes(sysDocType1)) await assignCheckNumbers(client, 'ap_transaction_payment', newHeaderId, 'ap_transaction_id');
             if (['60', '65', '80'].includes(sysDocType1)) await postCmPaymentHelper(client, newHeaderId, glEntryId);
+            if (sysDocType1 === '80') await tagRunBankItems(client, newHeaderId); // ใบจ่ายชำระจากใบขออนุมัติจ่าย (utils/apRunDeduction.js)
         }
     }
 
@@ -1942,6 +1944,7 @@ const postTransaction = async (req, res) => {
             }
             if (['60', '80'].includes(sysDocType1)) await assignCheckNumbers(client, 'ap_transaction_payment', id, 'ap_transaction_id');
             if (['60', '65', '80'].includes(sysDocType1)) await postCmPaymentHelper(client, id, glEntryId);
+            if (sysDocType1 === '80') await tagRunBankItems(client, id); // ใบร่างที่ส่งชำระสร้างไว้ Post ภายหลัง -> ผูกรายการธนาคารกับรอบ
         }
 
         await client.query(`UPDATE ap_transaction SET status='Posted', updated_at=NOW(), updated_by=$1 WHERE id=$2`, [userName, id]);

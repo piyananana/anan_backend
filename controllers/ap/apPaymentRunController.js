@@ -10,6 +10,8 @@ const KIND = 'AP_PAYRUN';
 const apTransactionController = require('./apTransactionController');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { reasonOf, userIdOf, sendErr, blk } = require('../../utils/docAction');
+// การหักต่อผู้ขาย (หัก ณ ที่จ่าย / หักมัดจำ) — เฟส 2 การจ่ายชำระใหม่ 2026-12-25
+const RD = require('../../utils/apRunDeduction');
 
 // --- Fallback auto-generate run_number PR-YYYYMMDD-NNN, used only when the
 // admin has not enabled/configured auto-numbering in ap_payment_run_running ---
@@ -101,8 +103,11 @@ const fetchRow = async (req, res) => {
             WHERE run_id = $1 ORDER BY sort_order, id`, [id]);
 
         await DA.ensureDocApprovalSchema(req.dbPool);
+        const deductions = await RD.loadDeductions(req.dbPool, Number(id));
+        const totals = await RD.runTotals(req.dbPool, Number(id));
         res.status(200).json({
-            ...header, lines: lRes.rows, approvals: await DA.loadApprovals(req.dbPool, KIND, Number(id)),
+            ...header, lines: lRes.rows, deductions, gross_amount_lc: totals.gross, total_amount_lc: totals.net,
+            approvals: await DA.loadApprovals(req.dbPool, KIND, Number(id)),
             ...(await computeRunBlocks(req.dbPool, id)),
             reverse_history: await getReverseHistory(req.dbPool, 'ap_payment_run', id),
         });
@@ -133,13 +138,14 @@ const createRun = async (req, res) => {
     const {
         run_date, description, bank_file_format_id, cm_bank_account_id,
         payment_date, payment_method_id, due_date_filter, check_print_config_id,
-        lines = [],
+        lines = [], deductions = [],
     } = req.body;
     const userName = req.headers['username'] || null;
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
         await ensureApPaymentRunColumns(req.dbPool);
+        await RD.ensureDeductionTable(req.dbPool);
         // กันจ่ายซ้ำ: ใบเดียวกันซ้ำในฉบับ หรืออยู่ในใบขออนุมัติจ่าย/ชุดจ่ายอื่นที่ยังไม่จ่าย (2026-12-02)
         {
             const ids = lines.map(l => Number(l.ap_transaction_id)).filter(Boolean);
@@ -178,15 +184,18 @@ const createRun = async (req, res) => {
                  l.invoice_amount_lc, l.payment_amount_lc,
                  l.currency_code || await getBaseCurrencyCode(client), l.exchange_rate || 1, i]);
         }
+        const tot = await RD.saveDeductions(client, runId, lines, deductions);
+        await client.query(`UPDATE ap_payment_run SET total_amount_lc=$1, gross_amount_lc=$2 WHERE id=$3`, [tot.net, tot.gross, runId]);
         await client.query('COMMIT');
         const full = await req.dbPool.query(`
             SELECT r.*, f.format_code AS bank_file_format_code, f.format_name AS bank_file_format_name
             FROM ap_payment_run r LEFT JOIN cm_bank_file_format f ON f.id = r.bank_file_format_id
             WHERE r.id=$1`, [runId]);
         const linesRes = await req.dbPool.query(`SELECT * FROM ap_payment_run_detail WHERE run_id=$1 ORDER BY sort_order, id`, [runId]);
-        res.status(201).json({ ...full.rows[0], lines: linesRes.rows });
+        res.status(201).json({ ...full.rows[0], lines: linesRes.rows, deductions: await RD.loadDeductions(req.dbPool, runId) });
     } catch (error) {
         await client.query('ROLLBACK');
+        if (error.status) return res.status(error.status).json({ message: error.message });
         console.error('Error creating ap_payment_run:', error);
         res.status(500).json({ message: 'Internal server error' });
     } finally {
@@ -200,13 +209,14 @@ const updateRun = async (req, res) => {
     const {
         run_date, description, bank_file_format_id, cm_bank_account_id,
         payment_date, payment_method_id, due_date_filter, check_print_config_id,
-        lines = [],
+        lines = [], deductions = [],
     } = req.body;
     const userName = req.headers['username'] || null;
     const client = await req.dbPool.connect();
     try {
         await client.query('BEGIN');
         await ensureApPaymentRunColumns(req.dbPool);
+        await RD.ensureDeductionTable(req.dbPool);
         const existing = await client.query(`SELECT status FROM ap_payment_run WHERE id=$1`, [id]);
         if (existing.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Not found' }); }
         if (existing.rows[0].status !== 'Draft') { await client.query('ROLLBACK'); return res.status(400).json({ message: 'แก้ไขได้เฉพาะเอกสาร Draft เท่านั้น' }); }
@@ -246,15 +256,18 @@ const updateRun = async (req, res) => {
                  l.invoice_amount_lc, l.payment_amount_lc,
                  l.currency_code || await getBaseCurrencyCode(client), l.exchange_rate || 1, i]);
         }
+        const tot = await RD.saveDeductions(client, Number(id), lines, deductions);
+        await client.query(`UPDATE ap_payment_run SET total_amount_lc=$1, gross_amount_lc=$2 WHERE id=$3`, [tot.net, tot.gross, id]);
         await client.query('COMMIT');
         const full = await req.dbPool.query(`
             SELECT r.*, f.format_code AS bank_file_format_code, f.format_name AS bank_file_format_name
             FROM ap_payment_run r LEFT JOIN cm_bank_file_format f ON f.id = r.bank_file_format_id
             WHERE r.id=$1`, [id]);
         const linesRes = await req.dbPool.query(`SELECT * FROM ap_payment_run_detail WHERE run_id=$1 ORDER BY sort_order, id`, [id]);
-        res.status(200).json({ ...full.rows[0], lines: linesRes.rows });
+        res.status(200).json({ ...full.rows[0], lines: linesRes.rows, deductions: await RD.loadDeductions(req.dbPool, Number(id)) });
     } catch (error) {
         await client.query('ROLLBACK');
+        if (error.status) return res.status(error.status).json({ message: error.message });
         console.error('Error updating ap_payment_run:', error);
         res.status(500).json({ message: 'Internal server error' });
     } finally {
@@ -295,9 +308,9 @@ const markApproved = (client, id, userName) => client.query(`
 // PUT submit (Draft → Submitted / ไม่มีผู้อนุมัติ + ให้ผ่าน → Approved)
 const submitRun = approvalAction('submitting', 'ส่งอนุมัติสำเร็จ', async (client, run, { menuId, userName }) => {
     if (run.status !== 'Draft') throw DA.httpErr(400, 'ส่งอนุมัติได้เฉพาะเอกสาร Draft เท่านั้น');
-    // วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายรวมของรอบ (สกุลเงินหลัก) — คำนวณจากรายการจริง
-    const total = (await client.query(`
-        SELECT COALESCE(SUM(payment_amount_lc), 0)::float AS t FROM ap_payment_run_detail WHERE run_id=$1`, [run.id])).rows[0].t;
+    await assertRunBank(client, run);
+    // วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายสุทธิของรอบ (สกุลเงินหลัก หลังหัก ณ ที่จ่าย/มัดจำ = เงินออกจริง เหมือนใบจ่ายชำระ)
+    const total = (await RD.runTotals(client, run.id)).net;
     // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (utils/apPaymentPolicy.js)
     const q = await DA.buildQueue(client, { kind: KIND, recordId: run.id, menuId, paymentAmount: total,
         filter: selfApproveFilter(await loadPaymentPolicy(client), run.created_by) });
@@ -465,8 +478,9 @@ const fetchOpenInvoicesForRun = async (req, res) => {
     if (ref_no)      { params.push(`%${ref_no.toUpperCase()}%`); query += ` AND UPPER(COALESCE(t.ref_no,'')) LIKE $${pi++}`; }
     if (date_from)   { params.push(date_from); query += ` AND t.doc_date >= $${pi++}`; }
     if (date_to)     { params.push(date_to);   query += ` AND t.doc_date <= $${pi++}`; }
-    // ใช้กรองเจ้าหนี้ — เฉพาะเจ้าหนี้ที่ตั้ง "ประเภทการชำระหลัก" ตรงกับที่เลือกในใบอนุมัติจ่าย
-    if (payment_method_id) { params.push(payment_method_id); query += ` AND v.payment_method_id = $${pi++}`; }
+    // ใช้กรองเจ้าหนี้ — ตัดเฉพาะเจ้าหนี้ที่ตั้ง "ประเภทการชำระหลัก" เป็นประเภทอื่น
+    // ผู้ขายที่ยังไม่ได้ตั้งประเภทการชำระหลักยังแสดง (เดิมตัดทิ้ง → ใบตั้งหนี้หายจากหน้าต่างเลือก ทั้งที่รายงานกำหนดชำระมี)
+    if (payment_method_id) { params.push(payment_method_id); query += ` AND (v.payment_method_id IS NULL OR v.payment_method_id = $${pi++})`; }
     // ใช้กรองใบแจ้งหนี้ที่ครบกำหนดชำระแล้ว ไม่เกินวันที่ระบุ
     if (due_date_max)      { params.push(due_date_max);      query += ` AND t.due_date <= $${pi++}`; }
     query += ` ORDER BY v.vendor_code, t.doc_date, t.id`;
@@ -513,6 +527,7 @@ const finalizeRun = async (req, res) => {
         if (run.status !== 'Approved') {
             return res.status(400).json({ message: 'ส่งชำระได้เฉพาะเอกสารที่อนุมัติแล้วเท่านั้น' });
         }
+        try { await assertRunBank(req.dbPool, run); } catch (e) { return res.status(400).json({ message: e.message }); }
 
         const docRes = await req.dbPool.query(`SELECT * FROM sa_module_document WHERE id=$1`, [doc_id]);
         if (docRes.rows.length === 0) return res.status(400).json({ message: 'ไม่พบประเภทเอกสารที่เลือก' });
@@ -522,6 +537,11 @@ const finalizeRun = async (req, res) => {
         const lines = linesRes.rows;
         if (lines.length === 0) return res.status(400).json({ message: 'ไม่มีรายการที่จะจ่ายชำระ' });
 
+        // การหักต่อผู้ขาย + ประเภทการชำระจริงของใบ (เดิมส่ง TRANSFER เสมอ แม้เลือกเช็ค)
+        const deductions = await RD.loadDeductions(req.dbPool, Number(id));
+        const method = run.payment_method_id
+            ? (await req.dbPool.query(`SELECT id, method_code, method_name_th, method_type FROM cm_payment_method WHERE id=$1`, [run.payment_method_id])).rows[0]
+            : null;
         const alreadyDoneRes = await req.dbPool.query(
             `SELECT vendor_id FROM ap_payment_run_payment WHERE run_id=$1`, [id]);
         const alreadyDoneVendorIds = new Set(alreadyDoneRes.rows.map(r => r.vendor_id));
@@ -544,8 +564,23 @@ const finalizeRun = async (req, res) => {
                 const currencyCode = vLines[0].currency_code || await getBaseCurrencyCode(req.dbPool);
                 const currencyRes = await req.dbPool.query(
                     `SELECT id FROM cd_currency WHERE currency_code=$1 LIMIT 1`, [currencyCode]);
-                const totalLc = vLines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0);
+                const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+                const grossLc = r2(vLines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0));
+                const vDed = deductions.filter(d => Number(d.vendor_id) === Number(vendorId));
+                const whtDed = vDed.filter(d => d.kind === 'WHT');
+                const advDed = vDed.filter(d => d.kind === 'ADVANCE');
+                // ยอดเงินออกจริง = ยอดจ่ายใบตั้งหนี้ - หัก ณ ที่จ่าย - หักมัดจำ (ใบจ่ายชำระเก็บยอดสุทธิที่ total_amount)
+                const totalLc = r2(grossLc - vDed.reduce((s, d) => s + Number(d.amount_lc || 0), 0));
                 const docDate = run.payment_date || run.run_date;
+                // มัดจำต้องยังเหลือพอ ณ ตอนส่งชำระ (อาจถูกใช้ที่หน้าธุรกรรมเจ้าหนี้ไปหลังอนุมัติ)
+                const advRates = new Map();
+                for (const d of advDed) {
+                    const a = (await req.dbPool.query(`SELECT doc_no, status, balance_amount_lc::float AS bal, exchange_rate::float AS rate FROM ap_transaction WHERE id=$1`, [d.advance_id])).rows[0];
+                    if (!a || a.status !== 'Posted' || a.bal < Number(d.amount_lc) - 0.005) {
+                        throw new Error(`ใบมัดจำ ${d.advance_doc_no || d.advance_id} คงเหลือไม่พอหัก ${Number(d.amount_lc).toLocaleString('en-US', { minimumFractionDigits: 2 })} — ถอยใบขออนุมัติจ่ายเป็นร่างแล้วแก้รายการหัก`);
+                    }
+                    advRates.set(d.advance_id, a.rate || 1);
+                }
 
                 const header = {
                     doc_id,
@@ -564,22 +599,39 @@ const finalizeRun = async (req, res) => {
                     description: run.description || `Payment for ${run.run_number}`,
                     created_by: userName,
                 };
-                const applies = vLines.map(l => ({
-                    applied_to_id: l.ap_transaction_id,
-                    applied_amount_lc: parseFloat(l.payment_amount_lc || 0),
-                    applied_amount_fc: parseFloat(l.payment_amount_lc || 0),
-                    apply_type: 'invoice',
+                const applies = [
+                    ...vLines.map(l => ({
+                        applied_to_id: l.ap_transaction_id,
+                        applied_amount_lc: parseFloat(l.payment_amount_lc || 0),
+                        applied_amount_fc: parseFloat(l.payment_amount_lc || 0),
+                        apply_type: 'invoice',
+                    })),
+                    // หักเงินมัดจำ — ยอดสกุลเงินของใบมัดจำ = ยอดบาท / อัตราของใบมัดจำ
+                    ...advDed.map(d => ({
+                        applied_to_id: d.advance_id,
+                        applied_amount_lc: Number(d.amount_lc),
+                        applied_amount_fc: r2(Number(d.amount_lc) / (advRates.get(d.advance_id) || 1)),
+                        apply_type: 'advance',
+                    })),
+                ];
+                const whts = whtDed.map(d => ({
+                    wht_type: d.wht_type, wht_type_id: d.wht_type_id, income_type: d.income_type,
+                    wht_rate: d.wht_rate, base_amount_lc: d.base_amount_lc, wht_amount_lc: d.amount_lc,
+                    description: `${run.run_number}`,
                 }));
-                const payments = [{
+                // ยอดสุทธิ 0 (หักมัดจำ/ภาษีครบ) ไม่มีเงินออก จึงไม่มีบรรทัดช่องทางจ่าย
+                const payments = totalLc > 0.005 ? [{
                     payment_method_id: run.payment_method_id || null,
-                    payment_method_type: 'TRANSFER',
+                    payment_method_code: method?.method_code || null,
+                    payment_method_name: method?.method_name_th || null,
+                    payment_method_type: method?.method_type || 'TRANSFER',
                     cm_bank_account_id: run.cm_bank_account_id || null,
                     amount_lc: totalLc, amount_fc: totalLc,
                     payment_date: docDate,
-                }];
+                }] : [];
 
                 const fakeReq = {
-                    body: { header, details: [], applies, payments, whts: [], action: post ? 'Post' : 'Draft' },
+                    body: { header, details: [], applies, payments, whts, action: post ? 'Post' : 'Draft' },
                     dbPool: req.dbPool,
                 };
                 let captured = null;
@@ -595,6 +647,7 @@ const finalizeRun = async (req, res) => {
                         `INSERT INTO ap_payment_run_payment (run_id, vendor_id, ap_transaction_id) VALUES ($1,$2,$3)
                          ON CONFLICT (run_id, vendor_id) DO NOTHING`,
                         [id, vendorId, captured.body.id]);
+                    await RD.tagRunBankItems(req.dbPool, captured.body.id); // Post ทันที: ผูกรายการธนาคารกับรอบ
                 } else {
                     errors.push({ vendor_id: vendorId, message: captured?.body?.message || 'สร้างธุรกรรมไม่สำเร็จ' });
                 }
@@ -625,7 +678,49 @@ const finalizeRun = async (req, res) => {
     }
 };
 
+// ประเภทการชำระที่เงินออกจากบัญชีธนาคาร ต้องระบุ "จ่ายจากบัญชีธนาคาร" — ไม่งั้นไม่เกิดรายการธนาคาร (cm_payment)
+// จึงกระทบยอดธนาคาร/ทะเบียนเช็คไม่ได้ และเช็คถูกปฏิเสธตอน Post (เฟส 2 การจ่ายชำระใหม่ 2026-12-25)
+const BANK_METHOD_TYPES = ['TRANSFER', 'CHECK', 'MOBILE_BANKING'];
+const assertRunBank = async (db, run) => {
+    if (!run.payment_method_id || run.cm_bank_account_id) return;
+    const m = (await db.query(`SELECT method_type FROM cm_payment_method WHERE id=$1`, [run.payment_method_id])).rows[0];
+    if (m && BANK_METHOD_TYPES.includes(String(m.method_type || '').toUpperCase())) {
+        throw DA.httpErr(400, 'กรุณาเลือก "จ่ายจากบัญชีธนาคาร" ก่อน (ประเภทการชำระนี้จ่ายผ่านธนาคาร)');
+    }
+};
+
+// --- GET /ap_payment_run/bank_accounts — บัญชีธนาคารที่ใช้จ่ายได้ (ไม่รวมกองเงินสดย่อย) ---
+const fetchBankAccounts = async (req, res) => {
+    try {
+        const rows = (await req.dbPool.query(`
+            SELECT ba.id, ba.account_code, ba.account_name_th, ba.account_name_en, ba.account_number, ba.currency_code,
+                   b.bank_name_thai AS bank_name_th, b.bank_name_eng AS bank_name_en
+              FROM cm_bank_account ba LEFT JOIN cd_bank b ON b.id = ba.bank_id
+             WHERE ba.is_active = true AND COALESCE(ba.cm_type, '') <> 'PETTY_CASH'
+             ORDER BY ba.account_code`)).rows;
+        res.status(200).json(rows);
+    } catch (error) {
+        console.error('Error fetching bank accounts for payment run:', error);
+        res.status(500).json({ message: error.message || 'Internal server error' });
+    }
+};
+
+// --- GET /ap_payment_run/deduction_options?vendor_id=&run_id= — ประเภทภาษีหัก ณ ที่จ่าย + ใบมัดจำที่ยังหักได้ของผู้ขาย ---
+const fetchDeductionOptions = async (req, res) => {
+    const vendorId = parseInt(req.query.vendor_id, 10);
+    if (!vendorId) return res.status(400).json({ message: 'ต้องระบุ vendor_id' });
+    try {
+        const runId = parseInt(req.query.run_id, 10) || null;
+        res.status(200).json({ wht_types: await RD.whtTypes(req.dbPool), advances: await RD.openAdvances(req.dbPool, vendorId, runId) });
+    } catch (error) {
+        console.error('Error fetching deduction options:', error);
+        res.status(500).json({ message: error.message || 'Internal server error' });
+    }
+};
+
 module.exports = {
+    fetchDeductionOptions,
+    fetchBankAccounts,
     fetchRows,
     fetchRow,
     createRun,

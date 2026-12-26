@@ -75,7 +75,8 @@ const fetchDocs = async (db, acc, asOf, obDate, includeMatchedFrom) => {
         SELECT '${type}' AS type, ${a}.id, to_char(${a}.${dateCol}, 'YYYY-MM-DD') AS date, ${a}.${docCol} AS doc_no,
                ${a}.check_no, ${a}.${partyCol} AS party_name, ${acctAmountSql(a, acc.isBase)} AS amount,
                ${a}.status, COALESCE(${a}.is_reconciled, FALSE) AS is_reconciled, ${a}.statement_line_id,
-               ${a}.source_type, ${a}.payment_method_type, to_char(${a}.clearing_date, 'YYYY-MM-DD') AS clearing_date
+               ${a}.source_type, ${a}.payment_method_type, to_char(${a}.clearing_date, 'YYYY-MM-DD') AS clearing_date,
+               ${t === 'cm_payment' ? `${a}.ap_payment_run_id` : 'NULL::int'} AS run_id
           FROM ${t} ${a}
          WHERE ${a}.bank_account_id = $1 AND ${a}.status ${LIVE} AND ${a}.${dateCol} <= $2::date
            AND ($3::date IS NULL OR ${a}.${dateCol} > $3::date)
@@ -131,6 +132,26 @@ const suggest = (lines, docs, days, useRef) => {
         const d = cands[0];
         used.add(`${d.type}${d.id}`);
         out.push({ statement_line_id: l.id, docs: [{ type: d.type, id: d.id }], by_ref: !!refHit(d) });
+    }
+    // รอบที่ 2: ใบขออนุมัติจ่าย AP ที่โอนผ่านไฟล์ธนาคาร ธนาคารตัดยอดก้อนเดียวทั้งรอบ — รายการจ่ายที่ไม่ใช่เช็คของรอบเดียวกัน
+    // รวมยอดเท่ารายการถอนในบรรทัดเดียว -> แนะนำจับคู่ทั้งกลุ่ม (เฟส 2 การจ่ายชำระใหม่ 2026-12-25; เช็คแยกรายใบเพราะขึ้นเงินคนละวัน)
+    const matched = new Set(out.map(o => o.statement_line_id));
+    for (const l of lines.filter(x => !x.is_reconciled && !matched.has(x.id) && x.withdrawal_amount > 0)) {
+        const byRun = new Map();
+        for (const d of docs) {
+            if (d.type !== 'PAYMENT' || !d.run_id || d.is_reconciled || used.has(`${d.type}${d.id}`)) continue;
+            if (String(d.payment_method_type || '').toUpperCase() === 'CHECK' || dayDiff(d.date, l.line_date) > days) continue;
+            if (!byRun.has(d.run_id)) byRun.set(d.run_id, []);
+            byRun.get(d.run_id).push(d);
+        }
+        for (const group of byRun.values()) {
+            if (group.length < 2) continue;
+            const sum = Math.round(group.reduce((t, d) => t + d.amount, 0) * 100) / 100;
+            if (Math.abs(sum - l.withdrawal_amount) >= 0.005) continue;
+            for (const d of group) used.add(`${d.type}${d.id}`);
+            out.push({ statement_line_id: l.id, docs: group.map(d => ({ type: d.type, id: d.id })), by_ref: false, by_run: true });
+            break;
+        }
     }
     return out;
 };
@@ -391,4 +412,4 @@ const recordFee = async (req, res) => {
     res.status(201).json({ cm_transaction_id: txId || null, doc_no: out.body?.header?.doc_no ?? out.body?.doc_no ?? null });
 };
 
-module.exports = { fetchItems, match, unreconcileStatementLine, recordFee };
+module.exports = { fetchItems, match, unreconcileStatementLine, recordFee, suggest }; // suggest: ใช้ทดสอบการแนะนำจับคู่
