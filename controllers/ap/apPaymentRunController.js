@@ -5,7 +5,9 @@ const { generateNextRunNumber } = require('./apPaymentRunRunningController');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // คิวผู้อนุมัติเก็บที่ตารางกลาง doc_approval (utils/docApproval.js, doc_kind 'AP_PAYRUN') — ตาราง ap_payment_run_approval เดิมเลิกใช้แล้ว
 const DA = require('../../utils/docApproval');
-const { loadPaymentPolicy, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
+const { loadPaymentPolicy, selfApproveFilter, assertNotSelfApprove, releaseBlockReason } = require('../../utils/apPaymentPolicy');
+// เฟส 3: ระงับจ่าย / บัญชีผู้ขายรออนุมัติ (utils/apPaymentControl.js)
+const PC = require('../../utils/apPaymentControl');
 const KIND = 'AP_PAYRUN';
 const apTransactionController = require('./apTransactionController');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -89,7 +91,7 @@ const fetchRow = async (req, res) => {
                    f.format_code AS bank_file_format_code,
                    f.format_name AS bank_file_format_name,
                    r.check_print_config_id, cpc.config_name AS check_print_config_name,
-                   r.created_by, r.updated_by, r.void_reason
+                   r.created_by, r.updated_by, r.void_reason, r.cm_bank_account_id
             FROM ap_payment_run r
             LEFT JOIN cm_bank_file_format f ON f.id = r.bank_file_format_id
             LEFT JOIN cm_payment_method pm ON pm.id = r.payment_method_id
@@ -108,6 +110,11 @@ const fetchRow = async (req, res) => {
         res.status(200).json({
             ...header, lines: lRes.rows, deductions, gross_amount_lc: totals.gross, total_amount_lc: totals.net,
             approvals: await DA.loadApprovals(req.dbPool, KIND, Number(id)),
+            // ผู้ใช้นี้ปล่อยจ่าย (ส่งชำระ) ได้หรือไม่ ตามนโยบายผู้ปล่อยจ่าย
+            release_block: header.status === 'Approved'
+                ? await releaseBlockReason(req.dbPool, { id: Number(id), created_by: header.created_by },
+                    Number(req.headers['userid']) || null, req.headers['username'] || null)
+                : null,
             ...(await computeRunBlocks(req.dbPool, id)),
             reverse_history: await getReverseHistory(req.dbPool, 'ap_payment_run', id),
         });
@@ -309,6 +316,7 @@ const markApproved = (client, id, userName) => client.query(`
 const submitRun = approvalAction('submitting', 'ส่งอนุมัติสำเร็จ', async (client, run, { menuId, userName }) => {
     if (run.status !== 'Draft') throw DA.httpErr(400, 'ส่งอนุมัติได้เฉพาะเอกสาร Draft เท่านั้น');
     await assertRunBank(client, run);
+    await assertRunPayable(client, run);
     // วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายสุทธิของรอบ (สกุลเงินหลัก หลังหัก ณ ที่จ่าย/มัดจำ = เงินออกจริง เหมือนใบจ่ายชำระ)
     const total = (await RD.runTotals(client, run.id)).net;
     // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (utils/apPaymentPolicy.js)
@@ -456,6 +464,7 @@ const fetchOpenInvoicesForRun = async (req, res) => {
     const { vendor_code, date_from, date_to, payment_method_id, due_date_max, ref_no, run_id } = req.query;
     const exRun = parseInt(run_id, 10) || null; // ฉบับที่กำลังแก้ — ไม่นับว่าซ้ำ
     await req.dbPool.query(`ALTER TABLE ap_vendor ADD COLUMN IF NOT EXISTS payment_method_id INTEGER`).catch(() => {});
+    await PC.ensureControlSchema(req.dbPool);
     let query = `
         SELECT t.id AS txn_id, t.doc_no, t.doc_date, t.due_date, t.ref_no,
                t.total_amount_lc, t.balance_amount_lc,
@@ -463,7 +472,12 @@ const fetchOpenInvoicesForRun = async (req, res) => {
                v.id AS vendor_id, v.vendor_code, v.vendor_name_th, v.vendor_name_en,
                b.bank_name, b.branch_name AS bank_branch_name,
                b.account_number, b.account_name,
-               t.branch_id, ${openRefSelect('t', exRun ? String(exRun) : 'NULL')}
+               t.branch_id, ${openRefSelect('t', exRun ? String(exRun) : 'NULL')},
+               v.payment_hold AS vendor_hold, v.payment_hold_reason AS vendor_hold_reason,
+               t.payment_hold AS invoice_hold, t.payment_hold_reason AS invoice_hold_reason,
+               (SELECT c.status FROM ap_vendor_bank_change c WHERE c.vendor_id = v.id
+                   AND (c.status = 'Pending' OR (c.status = 'Approved' AND c.effective_at > NOW()))
+                 ORDER BY c.id DESC LIMIT 1) AS bank_change_status
         FROM ap_transaction t
         JOIN sa_module_document d ON d.id = t.doc_id
         JOIN ap_vendor v ON v.id = t.vendor_id
@@ -528,6 +542,10 @@ const finalizeRun = async (req, res) => {
             return res.status(400).json({ message: 'ส่งชำระได้เฉพาะเอกสารที่อนุมัติแล้วเท่านั้น' });
         }
         try { await assertRunBank(req.dbPool, run); } catch (e) { return res.status(400).json({ message: e.message }); }
+        // ผู้ปล่อยจ่าย (แยกหน้าที่) + ผู้ขาย/ใบที่ระงับจ่าย + บัญชีผู้ขายรออนุมัติ — เฟส 3
+        const relBlock = await releaseBlockReason(req.dbPool, run, Number(req.headers['userid']) || null, userName);
+        if (relBlock) return res.status(403).json({ message: relBlock, code: 'RELEASER' });
+        try { await assertRunPayable(req.dbPool, run); } catch (e) { return res.status(400).json({ message: e.message, code: e.code }); }
 
         const docRes = await req.dbPool.query(`SELECT * FROM sa_module_document WHERE id=$1`, [doc_id]);
         if (docRes.rows.length === 0) return res.status(400).json({ message: 'ไม่พบประเภทเอกสารที่เลือก' });
@@ -689,6 +707,17 @@ const assertRunBank = async (db, run) => {
     }
 };
 
+// ผู้ขาย/ใบตั้งหนี้ในรอบที่ระงับจ่าย + (ถ้าโอน) ผู้ขายที่บัญชีรับเงินรออนุมัติ/อยู่ในช่วงพัก — โยน 400
+const assertRunPayable = async (db, run) => {
+    const lines = (await db.query(`SELECT vendor_id, ap_transaction_id FROM ap_payment_run_detail WHERE run_id=$1`, [run.id])).rows;
+    const m = run.payment_method_id
+        ? (await db.query(`SELECT method_type FROM cm_payment_method WHERE id=$1`, [run.payment_method_id])).rows[0] : null;
+    await PC.assertPayable(db, {
+        vendorIds: lines.map((l) => l.vendor_id), invoiceIds: lines.map((l) => l.ap_transaction_id),
+        transfer: PC.isTransferType(m?.method_type),
+    });
+};
+
 // --- GET /ap_payment_run/bank_accounts — บัญชีธนาคารที่ใช้จ่ายได้ (ไม่รวมกองเงินสดย่อย) ---
 const fetchBankAccounts = async (req, res) => {
     try {
@@ -733,5 +762,5 @@ module.exports = {
     deleteRun,
     finalizeRun,
     fetchMyPending,
-    fetchOpenInvoicesForRun,
+    fetchOpenInvoicesForRun, assertRunPayable,
 };

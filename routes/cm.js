@@ -191,6 +191,7 @@ router.get('/cm_bank_file_export/payments',  cmBankFileExportController.getPayme
 router.post('/cm_bank_file_export/generate', cmBankFileExportController.generateFile);
 router.get('/cm_bank_file_export/logs',      cmBankFileExportController.getLogs);
 router.get('/cm_bank_file_export/logs/:id',  cmBankFileExportController.getLog);
+router.put('/cm_bank_file_export/logs/:id/cancel', cmBankFileExportController.cancelLog);
 
 
 // cm_bank_statement_import

@@ -31,6 +31,7 @@ const apFxRevaluationController       = require('../controllers/ap/apFxRevaluati
 const apBulkPaymentController         = require('../controllers/ap/apBulkPaymentController');
 const apVendorToolsController         = require('../controllers/ap/apVendorToolsController');
 const apPaymentPolicyController       = require('../controllers/ap/apPaymentPolicyController');
+const apPaymentReleaseController      = require('../controllers/ap/apPaymentReleaseController');
 
 // ── Vendor Running (auto-code) ─────────────────────────────────────────────
 router.get('/ap_vendor_running/summary', apVendorRunningController.getSummary);
@@ -39,8 +40,22 @@ router.get('/ap_vendor_running',              apVendorRunningController.fetchCon
 router.post('/ap_vendor_running',             apVendorRunningController.saveConfig);
 
 // ── นโยบายการจ่าย (ApPaymentPolicyScreen) ──────────────────────────────────
+router.get('/ap_payment_policy/users', apPaymentPolicyController.fetchUsers);
 router.get('/ap_payment_policy', apPaymentPolicyController.fetchPolicy);
 router.put('/ap_payment_policy', apPaymentPolicyController.savePolicy);
+
+// ── ศูนย์ปล่อยจ่าย (ApPaymentReleaseScreen) เฟส 3 ─────────────────────────────
+router.get('/ap_payment_release/summary',                apPaymentReleaseController.fetchSummary);
+router.get('/ap_payment_release/doc_types',              apPaymentReleaseController.fetchDocTypes);
+router.get('/ap_payment_release/hold_search',            apPaymentReleaseController.holdSearch);
+router.get('/ap_payment_release/files/:id',              apPaymentReleaseController.fetchFile);
+router.post('/ap_payment_release/runs/:id/release',      apPaymentReleaseController.releaseRun);
+router.post('/ap_payment_release/runs/:id/bank_file',    apPaymentReleaseController.createRunFile);
+router.put('/ap_payment_release/files/:id/cancel',       apPaymentReleaseController.cancelFile);
+router.put('/ap_payment_release/bank_changes/:id/approve', apPaymentReleaseController.approveBankChange);
+router.put('/ap_payment_release/bank_changes/:id/reject',  apPaymentReleaseController.rejectBankChange);
+router.put('/ap_payment_release/hold/vendor/:id',        apPaymentReleaseController.holdVendor);
+router.put('/ap_payment_release/hold/invoice/:id',       apPaymentReleaseController.holdInvoice);
 
 router.get('/ap_payment_run_running/summary', apPaymentRunRunningController.getSummary);
 router.get('/ap_payment_run_running/preview_code', apPaymentRunRunningController.previewCode);

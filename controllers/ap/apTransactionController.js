@@ -23,6 +23,17 @@ const DA = require('../../utils/docApproval');
 const { loadPaymentPolicy, underNoApprovalLimit, selfApproveFilter, assertNotSelfApprove } = require('../../utils/apPaymentPolicy');
 const { saveApReturnReason } = require('../../utils/poReturnReason');
 const { tagRunBankItems } = require('../../utils/apRunDeduction');
+// เฟส 3 การจ่ายชำระใหม่: ระงับจ่าย / บัญชีผู้ขายรออนุมัติ / ล็อกไฟล์ธนาคาร
+const PC = require('../../utils/apPaymentControl');
+// ก่อน Post ใบแจ้งชำระ/ใบจ่ายชำระ: ผู้ขายหรือใบตั้งหนี้ที่ระงับจ่าย จ่ายไม่ได้ / โอนให้ผู้ขายที่บัญชีรออนุมัติไม่ได้
+const assertApPayable = async (client, sdt, vendorId, applies, payments) => {
+    if (!['70', '80'].includes(sdt)) return;
+    await PC.assertPayable(client, {
+        vendorIds: [vendorId],
+        invoiceIds: (applies || []).filter((a) => !a.apply_type || a.apply_type === 'invoice').map((a) => a.applied_to_id),
+        transfer: (payments || []).some((p) => PC.isTransferType(p.payment_method_type)),
+    });
+};
 const KIND = 'AP_TXN';
 const ensureApprovalSchema = async (pool) => {
     await pool.query(`ALTER TABLE ap_transaction ADD COLUMN IF NOT EXISTS approval_mode VARCHAR(10) DEFAULT 'ALL'`);
@@ -958,7 +969,8 @@ const AP_REVERSE_INFO_SQL = `
            (SELECT string_agg(DISTINCT to_char(fr.reval_date, 'DD/MM/YYYY'), ', ')
               FROM ap_fx_revaluation_detail fd JOIN ap_fx_revaluation fr ON fr.id = fd.revaluation_id
              WHERE fd.invoice_id = t.id AND fr.status NOT IN ('Void', 'Deleted')) AS in_fx_reval,
-           ${bankItemsClearedSql('AP', 't')} AS cm_cleared
+           ${bankItemsClearedSql('AP', 't')} AS cm_cleared,
+           ${PC.apActiveFileSql('t')} AS in_bank_file
       FROM ap_transaction t
       JOIN sa_module_document d ON d.id = t.doc_id
       LEFT JOIN gl_posting_period p  ON p.id = t.period_id
@@ -966,7 +978,7 @@ const AP_REVERSE_INFO_SQL = `
       LEFT JOIN gl_posting_period gp ON gp.id = g.period_id
      WHERE t.id = $1`;
 // คอลัมน์ของรายการธนาคาร (cm_receipt/cm_payment) ที่ subquery cm_cleared ใช้ — เพิ่มก่อนอ่านเสมอ
-const queryAPReverseInfo = async (db, id) => { await ensureBankItemColumns(db); return db.query(AP_REVERSE_INFO_SQL, [id]); };
+const queryAPReverseInfo = async (db, id) => { await ensureBankItemColumns(db); await PC.ensureFileLock(db); return db.query(AP_REVERSE_INFO_SQL, [id]); };
 
 const getApReverseBlock = (r) => {
     if (['Submitted', 'Approved'].includes(r.status)) return null;
@@ -981,6 +993,7 @@ const getApReverseBlock = (r) => {
     if (r.in_payment_run) return { code: 'PAYMENT_RUN', ref: r.in_payment_run };
     if (r.in_fx_reval) return { code: 'FX_REVAL', ref: r.in_fx_reval };
     if (r.cm_cleared) return { code: 'CM_CLEARED', ref: r.cm_cleared };
+    if (r.in_bank_file) return { code: 'BANK_FILE', ref: r.in_bank_file };
     return null;
 };
 
@@ -996,6 +1009,7 @@ const AP_REVERSE_BLOCK_MESSAGES = {
     PAYMENT_RUN:    'เอกสารนี้อยู่ในชุดจ่ายเงินที่ยังไม่เสร็จ',
     FX_REVAL:       'เอกสารนี้อยู่ในการปรับมูลค่าอัตราแลกเปลี่ยน',
     CM_CLEARED:     'รายการรับ/จ่ายเงินผ่านธนาคารของเอกสารนี้เคลียร์/กระทบยอดแล้ว',
+    BANK_FILE:      'รายการจ่ายของเอกสารนี้อยู่ในไฟล์โอนธนาคารที่สร้างแล้ว ต้องยกเลิกไฟล์ที่ "ศูนย์ปล่อยจ่าย" ก่อน',
 };
 // --- ยกเลิก (Void): ใช้เมื่อถอยเป็นร่างไม่ได้ (เช่น งวดเดิมปิดแล้ว) ---
 // ยกเลิกได้เฉพาะ Posted ที่ไม่มีเอกสารอื่นอ้างอิง  ไม่ดูงวดของเอกสารเดิม เพราะลงรายการกลับในงวดของวันที่ยกเลิก
@@ -1009,6 +1023,7 @@ const getApVoidBlock = (r) => {
     if (r.in_payment_run) return { code: 'PAYMENT_RUN', ref: r.in_payment_run };
     if (r.in_fx_reval) return { code: 'FX_REVAL', ref: r.in_fx_reval };
     if (r.cm_cleared) return { code: 'CM_CLEARED', ref: r.cm_cleared };
+    if (r.in_bank_file) return { code: 'BANK_FILE', ref: r.in_bank_file };
     return null;
 };
 AP_REVERSE_BLOCK_MESSAGES.NOT_POSTED = 'ยกเลิกได้เฉพาะเอกสารที่โพสต์แล้ว (เอกสารร่างให้ลบแทน)';
@@ -1457,6 +1472,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
         const sdt = (await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id=$1`, [header.doc_id])).rows[0]?.sys_doc_type || '';
         // preApproved: เอกสารต้นทางผ่านการอนุมัติจ่ายมาแล้ว (ซื้อเงินสด IM '14' อนุมัติตามวงเงินจ่ายที่เอกสาร IM)
             if (!preApproved && await requiresApproval(client, sdt, { refNo: header.ref_no, vendorId: header.vendor_id, amount: header.total_amount_lc || 0 })) throw new Error(MUST_APPROVE_MSG);
+            await assertApPayable(client, sdt, header.vendor_id, applies, payments);
     }
 
     const periodRes = await client.query(
@@ -1925,6 +1941,8 @@ const postTransaction = async (req, res) => {
         const sysDocTypeRes = await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id=$1`, [tx.doc_id]);
         const sysDocType1 = sysDocTypeRes.rows[0]?.sys_doc_type || '';
         const isRaPost = sysDocType1 === '70';
+        try { await assertApPayable(client, sysDocType1, tx.vendor_id, aRes.rows, pRes.rows); }
+        catch (e) { await client.query('ROLLBACK'); return res.status(400).json({ message: e.message, code: e.code }); }
 
         let glEntryId = null;
         if (!isRaPost) {

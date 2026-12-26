@@ -509,6 +509,12 @@
  "POST /api/ap/ap_gl_account_setup/:doc_code": [
   "ApGlAccountSetupScreen"
  ],
+ "POST /api/ap/ap_payment_release/runs/:id/bank_file": [
+  "ApPaymentReleaseScreen"
+ ],
+ "POST /api/ap/ap_payment_release/runs/:id/release": [
+  "ApPaymentReleaseScreen"
+ ],
  "POST /api/ap/ap_payment_run": [
   "ApPaymentRunScreen"
  ],
@@ -1290,6 +1296,21 @@
  "PUT /api/ap/ap_payment_policy": [
   "ApPaymentPolicyScreen"
  ],
+ "PUT /api/ap/ap_payment_release/bank_changes/:id/approve": [
+  "ApPaymentReleaseScreen"
+ ],
+ "PUT /api/ap/ap_payment_release/bank_changes/:id/reject": [
+  "ApPaymentReleaseScreen"
+ ],
+ "PUT /api/ap/ap_payment_release/files/:id/cancel": [
+  "ApPaymentReleaseScreen"
+ ],
+ "PUT /api/ap/ap_payment_release/hold/invoice/:id": [
+  "ApPaymentReleaseScreen"
+ ],
+ "PUT /api/ap/ap_payment_release/hold/vendor/:id": [
+  "ApPaymentReleaseScreen"
+ ],
  "PUT /api/ap/ap_payment_run/:id": [
   "ApPaymentRunScreen"
  ],
@@ -1457,6 +1478,9 @@
  ],
  "PUT /api/cm/cm_bank_account/:id": [
   "CmBankAccountScreen"
+ ],
+ "PUT /api/cm/cm_bank_file_export/logs/:id/cancel": [
+  "CmBankFileExportScreen"
  ],
  "PUT /api/cm/cm_bank_file_format/:id": [
   "CmBankFileFormatScreen"

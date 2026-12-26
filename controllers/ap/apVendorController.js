@@ -7,6 +7,9 @@ const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 // ar_customer price_list_id ทุกประการ
 const { ensureImPriceListTable } = require('../im/imPriceListController');
 const { normalizeTaxBranch } = require('../../utils/taxBranch');
+// เฟส 3 การจ่ายชำระใหม่: เก็บประวัติ/ขออนุมัติการเปลี่ยนบัญชีรับเงิน (utils/apPaymentControl.js)
+const PC = require('../../utils/apPaymentControl');
+const { loadPaymentPolicy } = require('../../utils/apPaymentPolicy');
 
 // รหัสสาขาตามทะเบียน VAT (5 หลัก, 00000 = สำนักงานใหญ่) — 1 สาขา = 1 รหัสผู้ขาย (มิเรอร์ ar_customer)
 const ensureTaxBranchColumn = (db) => db.query(`ALTER TABLE ap_vendor ADD COLUMN IF NOT EXISTS tax_branch_code VARCHAR(5)`).catch(() => {});
@@ -59,6 +62,11 @@ const fetchRowById = async (pool, id) => {
     addresses:     addresses.rows,
     contacts:      contacts.rows,
     bank_accounts: banks.rows,
+    // การเปลี่ยนบัญชีรับเงินล่าสุดที่ยังมีผล (รออนุมัติ / อยู่ในช่วงพักโอน)
+    bank_change: await PC.ensureControlSchema(pool).then(() => pool.query(
+      `SELECT id, status, effective_at, changed_by, changed_at FROM ap_vendor_bank_change
+        WHERE vendor_id=$1 AND (status='Pending' OR (status='Approved' AND effective_at > NOW())) ORDER BY id DESC LIMIT 1`, [id]))
+      .then((r) => r.rows[0] || null).catch(() => null),
   };
 };
 
@@ -360,10 +368,17 @@ const updateRow = async (req, res) => {
     }
     await client.query(`DELETE FROM ap_vendor_address      WHERE vendor_id=$1`, [id]);
     await client.query(`DELETE FROM ap_vendor_contact      WHERE vendor_id=$1`, [id]);
+    const oldBanks = (await client.query(`SELECT * FROM ap_vendor_bank_account WHERE vendor_id=$1 ORDER BY id`, [id])).rows;
     await client.query(`DELETE FROM ap_vendor_bank_account WHERE vendor_id=$1`, [id]);
     await insertRelated(client, id, addresses, contacts, bank_accounts);
+    const bankChange = await PC.recordBankChange(client, Number(id), oldBanks, bank_accounts || [], {
+      userName, userId: Number(req.headers['userid']) || null, policy: await loadPaymentPolicy(client),
+    });
     await client.query('COMMIT');
     const full = await fetchRowById(req.dbPool, id);
+    if (bankChange?.status === 'Pending') {
+      full.message = 'บันทึกแล้ว — บัญชีรับเงินที่เปลี่ยนต้องรออนุมัติที่เมนู "ศูนย์ปล่อยจ่าย" ระหว่างนี้โอนเงินให้ผู้ขายรายนี้ไม่ได้';
+    }
     res.status(200).json(full);
   } catch (error) {
     await client.query('ROLLBACK');
