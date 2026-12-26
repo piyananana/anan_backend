@@ -5,6 +5,8 @@
 //      ระหว่างรออนุมัติ/พัก — โอน (TRANSFER/MOBILE_BANKING) ให้ผู้ขายรายนั้นไม่ได้ ส่วนเช็ค/เงินสดจ่ายได้
 //   3) ล็อกไฟล์ธนาคาร: cm_bank_file_export_log มี status Active/Cancelled + sha256 ของไฟล์
 //      รายการจ่ายที่อยู่ในไฟล์ Active สร้างไฟล์ซ้ำไม่ได้ และถอย/ยกเลิกใบจ่ายชำระไม่ได้ จนกว่าจะยกเลิกไฟล์ (ระบุเหตุผล)
+//   4) ผลการโอนจากธนาคาร (เฟส 4): cm_bank_file_export_line.result_status Success/Failed
+//      รายการที่ธนาคารแจ้งว่าโอนไม่สำเร็จ (Failed) ไม่ล็อกอีก — สร้างไฟล์ใหม่หรือยกเลิกใบจ่ายชำระ (ใบตั้งหนี้กลับเป็นรอจ่าย) ได้
 'use strict';
 const crypto = require('crypto');
 
@@ -20,7 +22,8 @@ const ensureControlSchema = async (db) => {
   const ready = (await db.query(`
     SELECT (SELECT COUNT(*) FROM information_schema.columns WHERE table_name IN ('ap_vendor','ap_transaction') AND column_name = 'payment_hold_at') = 2
        AND to_regclass('public.ap_vendor_bank_change') IS NOT NULL
-       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'cm_bank_file_export_log' AND column_name = 'ap_payment_run_id') AS ok`)).rows[0].ok;
+       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'cm_bank_file_export_log' AND column_name = 'ap_payment_run_id')
+       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'cm_bank_file_export_line' AND column_name = 'result_status') AS ok`)).rows[0].ok;
   if (ready) { if (dbName && typeof db.release !== 'function') ensured.add(dbName); return; }
   for (const t of ['ap_vendor', 'ap_transaction']) {
     await db.query(`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS payment_hold BOOLEAN NOT NULL DEFAULT false`);
@@ -52,7 +55,9 @@ const ensureControlSchema = async (db) => {
 // ตารางประวัติไฟล์โอน (สร้างที่ cmBankFileExportController เดิม) + คอลัมน์ล็อก
 const ensureFileLock = async (db) => {
   const ok = (await db.query(`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'cm_bank_file_export_log'
-                                               AND column_name = 'ap_payment_run_id') AS ok`)).rows[0].ok;
+                                               AND column_name = 'ap_payment_run_id')
+                                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'cm_bank_file_export_line'
+                                               AND column_name = 'result_status') AS ok`)).rows[0].ok;
   if (ok) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS cm_bank_file_export_log (
@@ -69,7 +74,19 @@ const ensureFileLock = async (db) => {
   await db.query(`ALTER TABLE cm_bank_file_export_log ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
   await db.query(`ALTER TABLE cm_bank_file_export_log ADD COLUMN IF NOT EXISTS cancelled_by VARCHAR(100)`);
   await db.query(`ALTER TABLE cm_bank_file_export_log ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ`);
+  // ผลการโอนรายบรรทัด (เฟส 4)
+  await db.query(`
+    ALTER TABLE cm_bank_file_export_line
+      ADD COLUMN IF NOT EXISTS result_status VARCHAR(20),
+      ADD COLUMN IF NOT EXISTS result_date   DATE,
+      ADD COLUMN IF NOT EXISTS result_ref    VARCHAR(200),
+      ADD COLUMN IF NOT EXISTS result_note   TEXT,
+      ADD COLUMN IF NOT EXISTS result_by     VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS result_at     TIMESTAMPTZ`);
 };
+
+/** เงื่อนไข SQL: บรรทัดไฟล์ (alias l) ที่ยังล็อกรายการจ่าย — ไม่นับบรรทัดที่ธนาคารแจ้งว่าโอนไม่สำเร็จ */
+const lineLocks = (l = 'l') => `COALESCE(${l}.result_status, '') <> 'Failed'`;
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s ?? ''), 'utf8').digest('hex');
 
@@ -195,18 +212,21 @@ const activeFileLines = async (db, paymentIds) => {
     SELECT l.payment_id, g.id AS log_id, g.file_name, p.ap_doc_no
       FROM cm_bank_file_export_line l JOIN cm_bank_file_export_log g ON g.id = l.log_id
       LEFT JOIN cm_payment p ON p.id = l.payment_id
-     WHERE l.payment_id = ANY($1::int[]) AND g.status = 'Active'`, [ids])).rows;
+     WHERE l.payment_id = ANY($1::int[]) AND g.status = 'Active' AND ${lineLocks('l')}`, [ids])).rows;
 };
 
 /** SQL: ไฟล์โอน Active ที่มีรายการจ่ายของใบ AP นี้ (ใช้ใน AP_REVERSE_INFO_SQL) */
 const apActiveFileSql = (t = 't') => `(SELECT string_agg(DISTINCT g.file_name, ', ')
      FROM cm_payment cp JOIN cm_bank_file_export_line l ON l.payment_id = cp.id
      JOIN cm_bank_file_export_log g ON g.id = l.log_id
-    WHERE cp.ap_transaction_id = ${t}.id AND cp.status <> 'Voided' AND g.status = 'Active')`;
+    WHERE cp.ap_transaction_id = ${t}.id AND cp.status <> 'Voided' AND g.status = 'Active' AND ${lineLocks('l')})`;
 
 const cancelFile = async (db, id, reason, userName) => {
   await ensureFileLock(db);
   if (!String(reason || '').trim()) throw httpErr(400, 'กรุณาระบุเหตุผลที่ยกเลิกไฟล์');
+  // ธนาคารโอนสำเร็จแล้วบางรายการ — ยกเลิกไฟล์จะทำให้รายการนั้นสร้างไฟล์ใหม่ได้ (โอนซ้ำ)
+  const ok = (await db.query(`SELECT COUNT(*)::int AS n FROM cm_bank_file_export_line WHERE log_id = $1 AND result_status = 'Success'`, [id])).rows[0].n;
+  if (ok) throw httpErr(400, `ไฟล์นี้มีรายการที่ธนาคารโอนสำเร็จแล้ว ${ok} รายการ ยกเลิกไฟล์ไม่ได้ (ถ้าบันทึกผลผิด ให้ล้างผลก่อน)`, { code: 'HAS_SUCCESS' });
   const r = await db.query(`UPDATE cm_bank_file_export_log SET status='Cancelled', cancel_reason=$1, cancelled_by=$2, cancelled_at=NOW()
                              WHERE id=$3 AND status='Active' RETURNING id`, [String(reason).trim(), userName || null, id]);
   if (!r.rowCount) throw httpErr(400, 'ไม่พบไฟล์ที่ยังใช้งานอยู่');
@@ -215,5 +235,5 @@ const cancelFile = async (db, id, reason, userName) => {
 module.exports = {
   httpErr, TRANSFER_TYPES, isTransferType, ensureControlSchema, ensureFileLock, sha256,
   holdMessages, setHold, recordBankChange, sameAccounts, acctList, bankBlockedVendors, assertPayable, decideBankChange,
-  activeFileLines, apActiveFileSql, cancelFile,
+  activeFileLines, apActiveFileSql, cancelFile, lineLocks,
 };

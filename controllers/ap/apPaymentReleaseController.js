@@ -1,12 +1,15 @@
 // controllers/ap/apPaymentReleaseController.js — ศูนย์ปล่อยจ่าย (ApPaymentReleaseScreen) เฟส 3 การจ่ายชำระใหม่ 2026-12-26
 //   รอปล่อยจ่าย (ใบขออนุมัติจ่ายที่อนุมัติแล้ว) / ไฟล์โอนที่ต้องสร้าง / เช็ครอพิมพ์ / ไฟล์โอนที่สร้างแล้ว (ล็อก, รอธนาคาร)
 //   บัญชีผู้ขายรออนุมัติ / ระงับการจ่าย
+//   เฟส 4: ผลการโอนจากธนาคาร (นำเข้าไฟล์ผล / บันทึกเอง) — utils/apBankResult.js
 'use strict';
 const PC = require('../../utils/apPaymentControl');
 const { loadPaymentPolicy, releaseBlockReason, isCreator } = require('../../utils/apPaymentPolicy');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
 const runCtl = require('./apPaymentRunController');
 const fileCtl = require('../cm/cmBankFileExportController');
+const BR = require('../../utils/apBankResult');
+const { today } = require('../../utils/dateUtil');
 
 const uid = (req) => Number(req.headers['userid']) || null;
 const uname = (req) => req.headers['username'] || null;
@@ -30,7 +33,7 @@ const PENDING_TRANSFER_SQL = `
    WHERE p.ap_payment_run_id IS NOT NULL AND p.status <> 'Voided'
      AND UPPER(COALESCE(p.payment_method_type, '')) IN ('TRANSFER', 'MOBILE_BANKING')
      AND NOT EXISTS (SELECT 1 FROM cm_bank_file_export_line l JOIN cm_bank_file_export_log g ON g.id = l.log_id
-                      WHERE l.payment_id = p.id AND g.status = 'Active')`;
+                      WHERE l.payment_id = p.id AND g.status = 'Active' AND ${PC.lineLocks('l')})`;
 
 // GET /ap_payment_release/summary
 const fetchSummary = async (req, res) => {
@@ -103,7 +106,14 @@ const fetchSummary = async (req, res) => {
              g.status, g.file_hash, g.cancel_reason, g.cancelled_by, g.cancelled_at, r.run_number,
              ba.account_code AS bank_account_code,
              (SELECT COUNT(*)::int FROM cm_bank_file_export_line l JOIN cm_payment p ON p.id = l.payment_id
-               WHERE l.log_id = g.id AND (COALESCE(p.is_reconciled, false) OR p.status = 'Cleared')) AS cleared_count
+               WHERE l.log_id = g.id AND (COALESCE(p.is_reconciled, false) OR p.status = 'Cleared')) AS cleared_count,
+             (SELECT COUNT(*)::int FROM cm_bank_file_export_line l WHERE l.log_id = g.id AND l.result_status = 'Success') AS success_count,
+             (SELECT COUNT(*)::int FROM cm_bank_file_export_line l WHERE l.log_id = g.id AND l.result_status = 'Failed') AS failed_count,
+             (SELECT COUNT(*)::int FROM cm_bank_file_export_line l JOIN cm_payment p ON p.id = l.payment_id
+               WHERE l.log_id = g.id AND l.result_status = 'Failed' AND p.status <> 'Voided'
+                 AND NOT EXISTS (SELECT 1 FROM cm_bank_file_export_line l2 JOIN cm_bank_file_export_log g2 ON g2.id = l2.log_id
+                                  WHERE l2.payment_id = l.payment_id AND l2.id <> l.id AND g2.status = 'Active'
+                                    AND ${PC.lineLocks('l2')})) AS failed_open_count
         FROM cm_bank_file_export_log g
         LEFT JOIN ap_payment_run r ON r.id = g.ap_payment_run_id
         LEFT JOIN cm_bank_account ba ON ba.id = g.bank_account_id
@@ -252,7 +262,110 @@ const setHold = (table) => async (req, res) => {
   } catch (err) { fail(res, err, 'hold'); }
 };
 
+// ---------- ผลการโอนจากธนาคาร (เฟส 4) ----------
+const ensureResultMap = async (db) => db.query(`
+  CREATE TABLE IF NOT EXISTS ap_bank_result_map (
+    format_id  INTEGER PRIMARY KEY,
+    mapping    JSONB NOT NULL DEFAULT '{}',
+    updated_by VARCHAR(100),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+
+// GET /ap_payment_release/files/:id/lines — บรรทัดของไฟล์ + ผลการโอน + การตั้งค่าคอลัมน์ไฟล์ผลที่จำไว้ของรูปแบบนี้
+const fetchFileLines = async (req, res) => {
+  try {
+    await PC.ensureControlSchema(req.dbPool);
+    await ensureResultMap(req.dbPool);
+    const file = (await req.dbPool.query(`
+      SELECT g.id, g.file_name, g.format_id, g.format_name, g.row_count, g.total_amount::float AS total_amount, g.status,
+             g.created_by, g.created_at, r.run_number, ba.account_code AS bank_account_code, ba.account_name_th AS bank_account_name
+        FROM cm_bank_file_export_log g
+        LEFT JOIN ap_payment_run r ON r.id = g.ap_payment_run_id
+        LEFT JOIN cm_bank_account ba ON ba.id = g.bank_account_id
+       WHERE g.id = $1`, [req.params.id])).rows[0];
+    if (!file) return res.status(404).json({ message: 'Not found' });
+    const map = file.format_id
+      ? (await req.dbPool.query(`SELECT mapping FROM ap_bank_result_map WHERE format_id = $1`, [file.format_id])).rows[0]?.mapping || null
+      : null;
+    res.json({ file, lines: await BR.loadFileLines(req.dbPool, file.id), result_map: map });
+  } catch (err) { fail(res, err, 'file lines'); }
+};
+
+// POST /ap_payment_release/files/:id/match { rows: [{ ref, account, amount, ok, note, date }], mapping? }
+// จับคู่แถวของไฟล์ผลกับบรรทัดไฟล์โอน (ยังไม่บันทึก) + จำการตั้งค่าคอลัมน์ของรูปแบบนี้
+const matchResults = async (req, res) => {
+  try {
+    await PC.ensureControlSchema(req.dbPool);
+    const file = (await req.dbPool.query(`SELECT id, format_id FROM cm_bank_file_export_log WHERE id = $1`, [req.params.id])).rows[0];
+    if (!file) return res.status(404).json({ message: 'Not found' });
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (!rows.length) return res.status(400).json({ message: 'ไฟล์ผลไม่มีรายการ' });
+    if (file.format_id && req.body?.mapping && typeof req.body.mapping === 'object') {
+      await ensureResultMap(req.dbPool);
+      await req.dbPool.query(`
+        INSERT INTO ap_bank_result_map (format_id, mapping, updated_by, updated_at) VALUES ($1, $2, $3, NOW())
+        ON CONFLICT (format_id) DO UPDATE SET mapping = EXCLUDED.mapping, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [file.format_id, JSON.stringify(req.body.mapping), uname(req)]);
+    }
+    const lines = await BR.loadFileLines(req.dbPool, file.id);
+    res.json({ matches: BR.matchRows(lines, rows), lines });
+  } catch (err) { fail(res, err, 'match results'); }
+};
+
+// POST /ap_payment_release/files/:id/results { date, items: [{ line_id, status, date?, ref?, note? }] }
+const saveResults = async (req, res) => {
+  const client = await req.dbPool.connect();
+  let began = false;
+  try {
+    await PC.ensureControlSchema(req.dbPool);
+    await assertReleaser(client, req);
+    await client.query('BEGIN'); began = true;
+    const r = await BR.applyResults(client, req.params.id, req.body?.items, {
+      userName: uname(req), userId: uid(req), defaultDate: req.body?.date || today(),
+    });
+    await client.query('COMMIT');
+    res.json({ ...r, message: `บันทึกผลการโอนแล้ว: สำเร็จ ${r.success} (เคลียร์รายการจ่าย ${r.cleared}) ไม่สำเร็จ ${r.failed}` });
+  } catch (err) {
+    if (began) await client.query('ROLLBACK').catch(() => {});
+    fail(res, err, 'save results');
+  } finally { client.release(); }
+};
+
+// PUT /ap_payment_release/file_lines/:id/clear_result — ล้างผลที่บันทึกผิด
+const clearLineResult = async (req, res) => {
+  const client = await req.dbPool.connect();
+  let began = false;
+  try {
+    await PC.ensureControlSchema(req.dbPool);
+    await assertReleaser(client, req);
+    await client.query('BEGIN'); began = true;
+    await BR.clearResult(client, req.params.id);
+    await client.query('COMMIT');
+    res.json({ message: 'ล้างผลการโอนแล้ว' });
+  } catch (err) {
+    if (began) await client.query('ROLLBACK').catch(() => {});
+    fail(res, err, 'clear result');
+  } finally { client.release(); }
+};
+
+// POST /ap_payment_release/file_lines/:id/return_to_open { reason } — โอนไม่สำเร็จ → ยกเลิกใบจ่ายชำระ ใบตั้งหนี้กลับเป็นรอจ่าย
+const returnLineToOpen = async (req, res) => {
+  const client = await req.dbPool.connect();
+  let began = false;
+  try {
+    await PC.ensureControlSchema(req.dbPool);
+    await assertReleaser(client, req);
+    await client.query('BEGIN'); began = true;
+    const r = await BR.returnToOpen(client, req.params.id, req.body?.reason, { userId: uid(req), userName: uname(req) });
+    await client.query('COMMIT');
+    res.json({ message: `ยกเลิกใบจ่ายชำระ ${r.ap_doc_no || ''} แล้ว ใบตั้งหนี้กลับเป็นรอจ่าย เลือกเข้ารอบการจ่ายถัดไปได้` });
+  } catch (err) {
+    if (began) await client.query('ROLLBACK').catch(() => {});
+    fail(res, err, 'return to open');
+  } finally { client.release(); }
+};
+
 module.exports = {
+  fetchFileLines, matchResults, saveResults, clearLineResult, returnLineToOpen,
   fetchSummary, fetchDocTypes, releaseRun, createRunFile, fetchFile, cancelFile,
   approveBankChange: decide(true), rejectBankChange: decide(false), holdSearch,
   holdVendor: setHold('ap_vendor'), holdInvoice: setHold('ap_transaction'),

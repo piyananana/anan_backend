@@ -5,6 +5,9 @@
  "DELETE /api/ap/ap_fx_revaluation/:id": [
   "ApFxRevaluationScreen"
  ],
+ "DELETE /api/ap/ap_payment_plan/schedules/:id": [
+  "ApPaymentScheduleScreen"
+ ],
  "DELETE /api/ap/ap_payment_run/:id": [
   "ApPaymentRunScreen"
  ],
@@ -508,6 +511,21 @@
  ],
  "POST /api/ap/ap_gl_account_setup/:doc_code": [
   "ApGlAccountSetupScreen"
+ ],
+ "POST /api/ap/ap_payment_plan/proposal": [
+  "ApPaymentScheduleScreen"
+ ],
+ "POST /api/ap/ap_payment_plan/schedules": [
+  "ApPaymentScheduleScreen"
+ ],
+ "POST /api/ap/ap_payment_release/file_lines/:id/return_to_open": [
+  "ApPaymentReleaseScreen"
+ ],
+ "POST /api/ap/ap_payment_release/files/:id/match": [
+  "ApPaymentReleaseScreen"
+ ],
+ "POST /api/ap/ap_payment_release/files/:id/results": [
+  "ApPaymentReleaseScreen"
  ],
  "POST /api/ap/ap_payment_release/runs/:id/bank_file": [
   "ApPaymentReleaseScreen"
@@ -1293,6 +1311,9 @@
  "PUT /api/ap/ap_fx_revaluation/:id/reverse": [
   "ApFxRevaluationScreen"
  ],
+ "PUT /api/ap/ap_payment_plan/schedules/:id": [
+  "ApPaymentScheduleScreen"
+ ],
  "PUT /api/ap/ap_payment_policy": [
   "ApPaymentPolicyScreen"
  ],
@@ -1300,6 +1321,9 @@
   "ApPaymentReleaseScreen"
  ],
  "PUT /api/ap/ap_payment_release/bank_changes/:id/reject": [
+  "ApPaymentReleaseScreen"
+ ],
+ "PUT /api/ap/ap_payment_release/file_lines/:id/clear_result": [
   "ApPaymentReleaseScreen"
  ],
  "PUT /api/ap/ap_payment_release/files/:id/cancel": [

@@ -32,6 +32,7 @@ const apBulkPaymentController         = require('../controllers/ap/apBulkPayment
 const apVendorToolsController         = require('../controllers/ap/apVendorToolsController');
 const apPaymentPolicyController       = require('../controllers/ap/apPaymentPolicyController');
 const apPaymentReleaseController      = require('../controllers/ap/apPaymentReleaseController');
+const apPaymentPlanController = require('../controllers/ap/apPaymentPlanController');
 
 // ── Vendor Running (auto-code) ─────────────────────────────────────────────
 router.get('/ap_vendor_running/summary', apVendorRunningController.getSummary);
@@ -56,6 +57,21 @@ router.put('/ap_payment_release/bank_changes/:id/approve', apPaymentReleaseContr
 router.put('/ap_payment_release/bank_changes/:id/reject',  apPaymentReleaseController.rejectBankChange);
 router.put('/ap_payment_release/hold/vendor/:id',        apPaymentReleaseController.holdVendor);
 router.put('/ap_payment_release/hold/invoice/:id',       apPaymentReleaseController.holdInvoice);
+// เฟส 4: ผลการโอนจากธนาคาร
+router.get('/ap_payment_release/files/:id/lines',        apPaymentReleaseController.fetchFileLines);
+router.post('/ap_payment_release/files/:id/match',       apPaymentReleaseController.matchResults);
+router.post('/ap_payment_release/files/:id/results',     apPaymentReleaseController.saveResults);
+router.put('/ap_payment_release/file_lines/:id/clear_result',   apPaymentReleaseController.clearLineResult);
+router.post('/ap_payment_release/file_lines/:id/return_to_open', apPaymentReleaseController.returnLineToOpen);
+// เฟส 4: ปฏิทินรอบการจ่าย + ข้อเสนอจ่าย + แผนการจ่ายและเงินสด
+router.get('/ap_payment_plan/options',                   apPaymentPlanController.fetchOptions);
+router.get('/ap_payment_plan/schedules',                 apPaymentPlanController.fetchSchedules);
+router.post('/ap_payment_plan/schedules',                apPaymentPlanController.createSchedule);
+router.put('/ap_payment_plan/schedules/:id',             apPaymentPlanController.updateSchedule);
+router.delete('/ap_payment_plan/schedules/:id',          apPaymentPlanController.deleteSchedule);
+router.get('/ap_payment_plan/proposal',                  apPaymentPlanController.fetchProposal);
+router.post('/ap_payment_plan/proposal',                 apPaymentPlanController.createFromProposal);
+router.get('/ap_payment_plan/cash_plan',                 apPaymentPlanController.fetchCashPlan);
 
 router.get('/ap_payment_run_running/summary', apPaymentRunRunningController.getSummary);
 router.get('/ap_payment_run_running/preview_code', apPaymentRunRunningController.previewCode);

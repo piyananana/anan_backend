@@ -69,7 +69,7 @@ const getPayments = async (req, res) => {
             LEFT JOIN cd_bank         cb ON cb.id = ba.bank_id
             LEFT JOIN LATERAL (SELECT COUNT(*) AS cnt, MAX(g.created_at) AS last_at
                                  FROM cm_bank_file_export_line l JOIN cm_bank_file_export_log g ON g.id = l.log_id
-                                WHERE l.payment_id = p.id AND g.status = 'Active') ex ON TRUE
+                                WHERE l.payment_id = p.id AND g.status = 'Active' AND COALESCE(l.result_status, '') <> 'Failed') ex ON TRUE
             WHERE ${wheres.join(' AND ')}
             ORDER BY p.payment_date, p.id`, params)).rows;
         // บัญชีรับโอนของผู้รับ (ตัวเดียวกับที่ใส่ในไฟล์)
