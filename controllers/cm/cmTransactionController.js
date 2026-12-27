@@ -10,6 +10,7 @@
 
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
+const { assertGlBalanced } = require('../../utils/glBalance');
 const { headerDims, lineDims, ensureDetailDimColumns, detailDimParams, assertRequiredDims, assertRequiredBranch } = require('../../utils/glDims');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
@@ -469,6 +470,7 @@ const postGlEntry = async (client, headerId, header, details, applies, payments,
         `, [glHeaderId, lineNo++, l.account_id, l.description, l.debit_lc, l.credit_lc, l.debit_fc, l.credit_fc,
             ...(l.dims || hDims)]);
     }
+    await assertGlBalanced(client, glHeaderId, docNo); // เดบิต = เครดิต (utils/glBalance.js)
 
     return glHeaderId;
 };

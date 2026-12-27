@@ -1,4 +1,4 @@
-const { openRefSelect, findOpenConflict, conflictMessage } = require('../../utils/apPayGuard');
+const { openRefSelect, findOpenConflict, conflictMessage, assertRunLines } = require('../../utils/apPayGuard');
 // controllers/ap/apPaymentRunController.js
 
 const { generateNextRunNumber } = require('./apPaymentRunRunningController');
@@ -160,6 +160,7 @@ const createRun = async (req, res) => {
             const c = await findOpenConflict(client, ids);
             if (c) { await client.query('ROLLBACK'); return res.status(400).json({ message: conflictMessage(c) }); }
         }
+        await assertRunLines(client, lines); // ยอดจ่ายไม่เกินยอดคงค้าง / ผู้ขายตรงกับใบตั้งหนี้
         const runNumber = await generateRunNumber(client, run_date);
         const total = lines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0);
         const hRes = await client.query(`
@@ -234,6 +235,7 @@ const updateRun = async (req, res) => {
             const c = await findOpenConflict(client, ids, { excludeRunId: Number(id) });
             if (c) { await client.query('ROLLBACK'); return res.status(400).json({ message: conflictMessage(c) }); }
         }
+        await assertRunLines(client, lines); // ยอดจ่ายไม่เกินยอดคงค้าง / ผู้ขายตรงกับใบตั้งหนี้
 
         const total = lines.reduce((s, l) => s + parseFloat(l.payment_amount_lc || 0), 0);
         await client.query(`

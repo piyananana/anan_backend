@@ -44,4 +44,28 @@ async function findOpenConflict(db, ids, { excludeRunId = null, excludeBatchId =
 
 const conflictMessage = (c) => `ใบตั้งหนี้ ${c.doc_no} อยู่ใน ${c.ref} ที่ยังไม่จ่ายแล้ว — ต้องเอาออกจากฉบับนั้นก่อน`;
 
-module.exports = { OPEN, openRefSelect, findOpenConflict, conflictMessage };
+/** ตรวจบรรทัดใบขออนุมัติจ่าย/ชุดจ่าย: ใบตั้งหนี้ต้อง Post แล้ว, ผู้ขายตรงกับใบตั้งหนี้, ยอดจ่าย > 0 และไม่เกินยอดคงค้าง
+ *  (ยอดคงค้างหักใบจ่ายชำระที่เป็นร่าง/รออนุมัติไว้แล้ว) — ผิด = throw { status: 400 } */
+async function assertRunLines(db, lines) {
+  const ids = [...new Set((lines || []).map(l => Number(l.ap_transaction_id)).filter(Boolean))];
+  const inv = new Map();
+  if (ids.length) {
+    for (const r of (await db.query(
+      `SELECT id, doc_no, vendor_id, status, balance_amount_lc::float8 AS bal FROM ap_transaction WHERE id = ANY($1::int[])`, [ids])).rows) inv.set(r.id, r);
+  }
+  const fmt = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const errs = [];
+  for (const l of lines || []) {
+    const t = inv.get(Number(l.ap_transaction_id));
+    const label = t?.doc_no || l.invoice_no || l.ap_transaction_id;
+    if (!t) { errs.push(`ไม่พบใบตั้งหนี้ ${label}`); continue; }
+    if (t.status !== 'Posted') errs.push(`ใบตั้งหนี้ ${label} ยังไม่ Post`);
+    if (l.vendor_id != null && Number(l.vendor_id) !== Number(t.vendor_id)) errs.push(`ใบตั้งหนี้ ${label} ไม่ใช่ของผู้ขายในบรรทัดนี้`);
+    const amt = Number(l.payment_amount_lc) || 0;
+    if (amt <= 0) errs.push(`ใบตั้งหนี้ ${label}: ยอดจ่ายต้องมากกว่า 0`);
+    else if (amt > t.bal + 0.005) errs.push(`ใบตั้งหนี้ ${label}: ยอดจ่าย ${fmt(amt)} เกินยอดคงค้าง ${fmt(t.bal)}`);
+  }
+  if (errs.length) { const e = new Error(errs.join(String.fromCharCode(10))); e.status = 400; throw e; }
+}
+
+module.exports = { OPEN, openRefSelect, findOpenConflict, conflictMessage, assertRunLines };

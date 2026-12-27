@@ -5,3 +5,7 @@ backups/
 uploads/
 public/
 *.log
+
+# system test outputs (regenerated each run)
+tests/system/results/
+tests/system/*.log

@@ -1,6 +1,7 @@
 // File: controllers/gl/glEntriesController.js
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { assertRequiredBranch } = require('../../utils/glDims');
+const { assertGlBalanced } = require('../../utils/glBalance');
 
 // --- Helper: Validate required dimensions per detail line before Post ---
 const validateDimRules = async (client, details) => {
@@ -122,6 +123,7 @@ const createTransaction = async (req, res) => {
         if (action === 'Post') {
             await validateDimRules(client, details);
             await assertRequiredBranch(client, details, header.branch_id);
+            await assertGlBalanced(client, newHeaderId, finalDocNo);
         }
 
         await client.query('COMMIT');
@@ -132,7 +134,7 @@ const createTransaction = async (req, res) => {
         if (err.code === '23505' && err.constraint === 'gl_entry_header_doc_no_key') {
             return res.status(400).json({ error: 'เลขที่เอกสารนี้ถูกใช้แล้ว (รวมถึงรายการที่ลบแล้ว) กรุณาใช้เลขที่อื่น' });
         }
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message, code: err.code });
     } finally {
         client.release();
     }
@@ -216,13 +218,14 @@ const updateTransaction = async (req, res) => {
         if (action === 'Post') {
             await validateDimRules(client, details);
             await assertRequiredBranch(client, details, header.branch_id);
+            await assertGlBalanced(client, id);
         }
 
         await client.query('COMMIT');
         res.json({ message: 'Updated' });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message, code: err.code });
     } finally {
         client.release();
     }

@@ -1,4 +1,6 @@
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
+const { assertGlBalanced } = require('../../utils/glBalance');
+const { assertApplies } = require('../../utils/applyGuard');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { ensureVtSchema } = require('../../utils/vtSchema');
 const { branchCodeSql } = require('../../utils/taxBranch');
@@ -621,14 +623,24 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         // ===== ได้รับเงินมัดจำคืน (65) =====
         // DR: Cash/Bank (เต็มจำนวนที่ได้รับคืนจริง)
         // CR: Advance AP (สุทธิจาก VAT) / CR: กลับรายการ VAT ซื้อ (ตามสัดส่วนของมัดจำเดิมที่มี VAT)
-        if (cashAccountId) {
+        // ตามช่องทางรับ/จ่ายเงินจริง (โอน/เช็ค → บัญชีธนาคาร) แบบเดียวกับใบมัดจำ — ไม่มีช่องทางจึงใช้บัญชีเงินสดของประเภทเอกสาร
+        const paymentsRf = header._payments || [];
+        if (paymentsRf.some(p => Number(p.amount_lc))) {
+            for (const p of paymentsRf) {
+                const pAmount = Number(p.amount_lc) || 0;
+                if (pAmount === 0) continue;
+                const pGlAccountId = await resolvePaymentGlAccount(client, p, setup, cashAccountId);
+                if (pGlAccountId) {
+                    glDetails.push({ account_id: pGlAccountId, description: `รับคืนมัดจำ ${p.payment_method_code || ''} ${docNo}`,
+                        debit_lc: pAmount, credit_lc: 0, debit_fc: Number(p.amount_fc) || pAmount, credit_fc: 0 });
+                }
+            }
+        } else if (cashAccountId) {
             glDetails.push({
                 account_id: cashAccountId,
                 description: `รับคืนมัดจำ ${docNo}`,
-                debit_lc: totalAmount,
-                credit_lc: 0,
-                debit_fc: Number(header.total_amount_fc) || 0,
-                credit_fc: 0,
+                debit_lc: totalAmount, credit_lc: 0,
+                debit_fc: Number(header.total_amount_fc) || 0, credit_fc: 0,
             });
         }
 
@@ -637,6 +649,7 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         let refundVatLc = 0;
         let refundVatFc = 0;
         const refundPend = new Map(); // account_id → { lc, fc }
+        const refundAdvAcc = new Map(); // บัญชีเงินมัดจำจ่ายของใบมัดจำ → น้ำหนัก (ยอดที่ได้คืน)
         const refundApplies = (header._applies || []).filter(a => (a.apply_type || '') === 'advance_refund');
         for (const a of refundApplies) {
             const advId     = a.applied_to_id;
@@ -644,7 +657,9 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             if (!advId || appliedFc === 0) continue;
             const advRes = await client.query(
                 `SELECT total_amount_fc, vat_amount_fc, vat_amount_lc,
-                        ${depositDeferredVatSql('ap_transaction')} AS pend_lc, ${depositDeferredVatSql('ap_transaction', 'vat_amount_fc')} AS pend_fc
+                        ${depositDeferredVatSql('ap_transaction')} AS pend_lc, ${depositDeferredVatSql('ap_transaction', 'vat_amount_fc')} AS pend_fc,
+                        (SELECT s.advance_account_id FROM sa_module_document d JOIN ap_gl_account_setup s ON s.doc_code = d.doc_code
+                          WHERE d.id = ap_transaction.doc_id LIMIT 1) AS advance_account_id
                    FROM ap_transaction WHERE id = $1`, [advId]
             );
             if (advRes.rows.length === 0) continue;
@@ -655,6 +670,8 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             const pendFc = round2(Number(advRes.rows[0].pend_fc) * ratio);
             refundVatFc += (Number(advRes.rows[0].vat_amount_fc) - Number(advRes.rows[0].pend_fc)) * ratio;
             refundVatLc += (Number(advRes.rows[0].vat_amount_lc) - Number(advRes.rows[0].pend_lc)) * ratio;
+            const depAcc = Number(advRes.rows[0].advance_account_id) || advanceAccountId;
+            if (depAcc) refundAdvAcc.set(depAcc, (refundAdvAcc.get(depAcc) || 0) + appliedFc);
             if (pendLc) {
                 const acc = depositPendingAccount((await depositParts(client, a)).dep);
                 const cur = refundPend.get(acc) || { lc: 0, fc: 0 };
@@ -667,16 +684,19 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         const advanceNetLc = round2(totalAmount - refundVatLc - refundPendLc);
         const advanceNetFc = round2((Number(header.total_amount_fc) || 0) - refundVatFc - refundPendFc);
 
-        if (advanceAccountId) {
-            glDetails.push({
-                account_id: advanceAccountId,
-                description: `ตัดมัดจำจ่าย ${docNo}`,
-                debit_lc: 0,
-                credit_lc: advanceNetLc,
-                debit_fc: 0,
-                credit_fc: advanceNetFc,
-            });
-        }
+        // ส่วนก่อน VAT ล้างบัญชีเงินมัดจำที่ใบมัดจำแต่ละใบลงไว้ (แบ่งตามยอดที่คืน) — ไม่ได้ตั้งจึงใช้ของประเภทเอกสารนี้
+        const advGroups = [...refundAdvAcc.entries()];
+        if (!advGroups.length && advanceAccountId) advGroups.push([advanceAccountId, 1]);
+        const advW = advGroups.reduce((s, [, w]) => s + w, 0) || 1;
+        let restLc = advanceNetLc, restFc = advanceNetFc;
+        advGroups.forEach(([acc, w], i) => {
+            const last = i === advGroups.length - 1;
+            const lc = last ? round2(restLc) : round2(advanceNetLc * w / advW);
+            const fc = last ? round2(restFc) : round2(advanceNetFc * w / advW);
+            restLc -= lc; restFc -= fc;
+            glDetails.push({ account_id: acc, description: `ตัดมัดจำจ่าย ${docNo}`,
+                credit_lc: lc, debit_lc: 0, credit_fc: fc, debit_fc: 0 });
+        });
         if (refundVatLc > 0.005 && vatAccountId) {
             glDetails.push({
                 account_id: vatAccountId,
@@ -811,9 +831,10 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
 
         // CR: เงินมัดจำจ่าย (ตัดมัดจำ) — ส่วนก่อน VAT เข้าบัญชีเงินมัดจำจ่าย ส่วน VAT ของมัดจำ Cr ภาษีซื้อ (ใบตั้งหนี้ลงภาษีซื้อ
         // เต็มจำนวนแล้ว VAT ของมัดจำจึงต้องกลับรายการ ไม่งั้นภาษีซื้อส่วนมัดจำถูกนับ 2 ครั้ง) — รวมยอดเท่าเดิม
-        if (totalAdvanceDeducted > 0 && advanceAccountId) {
+        if (totalAdvanceDeducted > 0) {
             header._depositParts = [];
             let vatLcSum = 0, vatFcSum = 0;
+            const advByAcc = new Map(); // บัญชีเงินมัดจำจ่ายที่ใบมัดจำแต่ละใบลงไว้ → { lc, fc } (ล้างบัญชีเดียวกับใบมัดจำ)
             const pendByAcc = new Map(); // VAT รอตัดของมัดจำ → ล้างบัญชีภาษีซื้อรอตัดของใบมัดจำ
             for (const a of advanceDeductions) {
                 const part = await depositParts(client, a);
@@ -830,17 +851,20 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
                     const cur = pendByAcc.get(acc) || { lc: 0, fc: 0 };
                     pendByAcc.set(acc, { lc: cur.lc + pendLc, fc: cur.fc + part.pendFc });
                 }
+                // ส่วนก่อน VAT ล้างบัญชีเงินมัดจำจ่ายของใบมัดจำ (ตั้งค่าบัญชีของประเภทเอกสารมัดจำ) — ไม่ได้ตั้งจึงใช้ของประเภทเอกสารนี้
+                const depAcc = Number(part.dep.advance_account_id) || advanceAccountId;
+                if (!depAcc) throw new Error(`ยังไม่ได้ตั้งค่าบัญชีเงินมัดจำจ่าย (ประเภทเอกสารของใบมัดจำ ${part.dep.doc_no} หรือประเภทเอกสารนี้)`);
+                const sepVat = !!(vatLc && vatAccountId);
+                const curA = advByAcc.get(depAcc) || { lc: 0, fc: 0 };
+                advByAcc.set(depAcc, {
+                    lc: curA.lc + appliedLc - (sepVat ? vatLc : 0) - pendLc,
+                    fc: curA.fc + (Number(a.applied_amount_fc) || 0) - (sepVat ? part.vatFc : 0) - (pendLc ? part.pendFc : 0),
+                });
             }
-            const pendLcSum = [...pendByAcc.values()].reduce((s, v) => s + v.lc, 0);
-            const pendFcSum = [...pendByAcc.values()].reduce((s, v) => s + v.fc, 0);
-            glDetails.push({
-                account_id: advanceAccountId,
-                description: `ตัดมัดจำ ${docNo}`,
-                debit_lc: 0,
-                credit_lc: round2(totalAdvanceDeducted - vatLcSum - pendLcSum),
-                debit_fc: 0,
-                credit_fc: round2(totalAdvanceDeductedFc - vatFcSum - pendFcSum),
-            });
+            for (const [acc, v] of advByAcc) {
+                glDetails.push({ account_id: acc, description: `ตัดมัดจำ ${docNo}`,
+                    credit_lc: round2(v.lc), debit_lc: 0, credit_fc: round2(v.fc), debit_fc: 0 });
+            }
             for (const [acc, v] of pendByAcc) {
                 glDetails.push({ account_id: acc, description: `ล้าง VAT รอตัดของมัดจำที่ตัด ${docNo}`,
                     debit_lc: 0, credit_lc: round2(v.lc), debit_fc: 0, credit_fc: round2(v.fc) });
@@ -927,6 +951,9 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             ...(row.dims || hDims),
         ]);
     }
+
+    // เดบิต = เครดิต ก่อน COMMIT (utils/glBalance.js) — ยอดตัดชำระ/วิธีชำระไม่ตรงกัน หรือขาดบัญชีที่ตั้งค่า จะไม่ถูกบันทึก
+    await assertGlBalanced(client, glEntryId, docNo);
 
     return glEntryId;
 };
@@ -1359,7 +1386,9 @@ const fetchOpenAdvances = async (req, res) => {
                    ${depositDeferredVatSql('t')} AS deferred_vat_amount_lc,
                    ${depositDeferredVatSql('t', 'vat_amount_fc')} AS deferred_vat_amount_fc,
                    t.currency_code, t.exchange_rate,
-                   d.doc_code, d.sys_doc_type
+                   d.doc_code, d.sys_doc_type,
+                   -- บัญชีเงินมัดจำจ่ายที่ใบมัดจำลงไว้ (ตั้งค่าของประเภทเอกสารมัดจำ) — ใบที่หัก/รับคืนล้างบัญชีนี้ (ตัวอย่างรายการบัญชี)
+                   (SELECT s.advance_account_id FROM ap_gl_account_setup s WHERE s.doc_code = d.doc_code LIMIT 1) AS advance_account_id
             FROM ap_transaction t
             JOIN sa_module_document d ON d.id = t.doc_id
             LEFT JOIN LATERAL (SELECT SUM(a.applied_amount_fc) * t.exchange_rate AS amt FROM ap_transaction_apply a
@@ -1641,6 +1670,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
     // Update invoice balances
     await adjustInvoiceBalances(client, newHeaderId, +1);
     await assertCnApplies(client, newHeaderId);
+    await assertApplies(client, 'ap', newHeaderId); // จ่ายเกินยอด / หักมัดจำเกิน / เอกสารของผู้ขายรายอื่น (utils/applyGuard.js)
 
     // Insert payment rows
     await ensurePaymentTable(client);
@@ -1741,7 +1771,7 @@ const createTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(error.status || 500).json({ message: error.message || 'Internal server error', code: error.code });
     } finally {
         client.release();
     }
@@ -1858,6 +1888,7 @@ const updateTransaction = async (req, res) => {
         }
         await adjustInvoiceBalances(client, id, +1);
         await assertCnApplies(client, id);
+        await assertApplies(client, 'ap', id);
         const totalWhtLc = (whts || []).reduce((s, w) => s + (Number(w.wht_amount_lc) || 0), 0);
         await client.query(`UPDATE ap_transaction SET wht_amount_lc=$1 WHERE id=$2`, [totalWhtLc, id]);
 
@@ -1892,7 +1923,7 @@ const updateTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(error.status || 500).json({ message: error.message || 'Internal server error', code: error.code });
     } finally {
         client.release();
     }
