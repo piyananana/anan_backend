@@ -112,5 +112,27 @@ module.exports = {
       t.expect(near(after, rep.OUTPUT.totals.all.vat - done.v, 0.02), `ภาษีขายหลังยกเลิก ${after} (คาด ${r2(rep.OUTPUT.totals.all.vat - done.v)}) vt=${JSON.stringify(vt)}`);
       return `${done.doc_no} ภาษี ${done.v}: ${rep.OUTPUT.totals.all.vat} -> ${after}`;
     }, { critical: false, independent: true });
+
+    await t.step('ถอยแล้วโพสต์ใบคืน / รับคืนเงินมัดจำ (65) ที่มีภาษี: รายการภาษีเป็นยอดลบ (กลับรายการภาษีของใบมัดจำ)', async () => {
+      const docs = await t.q(`SELECT 'ar' m, t.id, t.doc_no, t.vat_amount_lc::float v FROM ar_transaction t JOIN sa_module_document s ON s.id=t.doc_id
+          WHERE s.sys_doc_type='65' AND t.status='Posted' AND t.vat_amount_lc > 0
+        UNION ALL SELECT 'ap', t.id, t.doc_no, t.vat_amount_lc::float FROM ap_transaction t JOIN sa_module_document s ON s.id=t.doc_id
+          WHERE s.sys_doc_type='65' AND t.status='Posted' AND t.vat_amount_lc > 0 ORDER BY 1, 2 LIMIT 4`);
+      if (!docs.length) return 'ไม่มีใบ 65 ที่มีภาษีให้ทดสอบ';
+      const out = [];
+      for (const d of docs) {
+        const url = `/api/${d.m}/${d.m}_transaction/${d.id}`;
+        t.ok(await t.api.put(`${url}/reverse`, { reason: '[SYSTEST] H1' }), `ถอย ${d.doc_no}`);
+        if (d.m === 'ap') t.ok(await t.api.put(`${url}/post`, {}), `โพสต์ ${d.doc_no}`);
+        else {
+          const g = t.ok(await t.api.get(url), `เปิด ${d.doc_no}`);
+          t.ok(await t.api.put(url, { header: g.header, details: g.details, applies: g.applies, payments: g.payments, whts: g.whts || [], action: 'Post' }), `โพสต์ ${d.doc_no}`);
+        }
+        const vt = (await t.q(`SELECT COALESCE(SUM(vat_amount_lc),0)::float v FROM vt_transaction WHERE module_code=$1 AND source_header_id=$2 AND NOT is_voided`, [d.m.toUpperCase(), d.id]))[0].v;
+        t.expect(near(vt, -d.v, 0.02), `${d.doc_no}: ภาษีในรายงาน ${vt} คาด ${-d.v}`);
+        out.push(`${d.doc_no} ${vt}`);
+      }
+      return out.join(', ');
+    }, { critical: false, independent: true });
   },
 };

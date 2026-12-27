@@ -194,8 +194,8 @@ const insertVtRecords = async (client, headerId, header, details, sysDocType) =>
         (Number(d.vat_amount_fc) !== 0 || (zeroCodes.has(d.vat_type) && Number(d.subtotal_lc || 0) !== 0)) &&
         !d.is_deferred_vat
     );
-    // Credit Note (sys_doc_type='50','55') → VAT เป็นลบ (ลดยอดภาษีขาย)
-    const vatSign = (['50', '55'].includes(sysDocType)) ? -1 : 1;
+    // ลดหนี้ ('50','55') และคืนเงินมัดจำ ('65' — กลับรายการภาษีขายที่ออกตอนรับมัดจำ) → VAT เป็นลบ (ลดยอดภาษีขาย)
+    const vatSign = (['50', '55', '65'].includes(sysDocType)) ? -1 : 1;
 
     for (const d of vatDetails) {
         await client.query(`

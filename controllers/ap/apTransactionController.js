@@ -94,8 +94,8 @@ const insertVtRecords = async (client, headerId, header, details, sysDocType) =>
     if (vatDetails.length && ['10', '30', '50', '60'].includes(sysDocType) && !taxInvoiceOf(header)[0]) {
         throw new Error('กรุณาระบุเลขที่ใบกำกับภาษีของผู้ขาย (เอกสารมีภาษีซื้อ)');
     }
-    // CN-AP (30) → VAT is negative (reduces input VAT)
-    const vatSign = (sysDocType === '30') ? -1 : 1;
+    // ลดหนี้ ('30','55') และรับคืนเงินมัดจำ ('65' — กลับรายการภาษีซื้อที่ขอคืนตอนจ่ายมัดจำ) → VAT เป็นลบ (ลดยอดภาษีซื้อ)
+    const vatSign = (['30', '55', '65'].includes(sysDocType)) ? -1 : 1;
 
     for (const d of vatDetails) {
         await client.query(`

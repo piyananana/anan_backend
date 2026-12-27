@@ -19,7 +19,7 @@ const AR_ZERO_SQL = `
     LEFT JOIN ar_customer c ON c.id = t.customer_id
    WHERE t.status IN ('Posted', 'Void') AND COALESCE(s.sys_doc_type, '') <> '70'
      AND COALESCE(d.is_deferred_vat, false) = false AND COALESCE(d.subtotal_lc, 0) <> 0`;
-const AR_SIGN = `(CASE WHEN s.sys_doc_type IN ('50', '55') THEN -1 ELSE 1 END)`;
+const AR_SIGN = `(CASE WHEN s.sys_doc_type IN ('50', '55', '65') THEN -1 ELSE 1 END)`; // ลดหนี้ / คืนเงินมัดจำ = ลดยอดขาย
 const AR_COLS = `'AR', 'OUTPUT_VAT', t.doc_id, t.id, d.id, t.doc_no`;
 const AR_REST = `0, d.subtotal_lc * ${AR_SIGN} * SG, 0, d.subtotal_fc * ${AR_SIGN} * SG, 0, t.currency_id, COALESCE(t.exchange_rate, 1),
         t.customer_id, COALESCE(t.customer_name_th, ''), COALESCE(NULLIF(t.bill_to_tax_id, ''), c.tax_id),
