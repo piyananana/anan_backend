@@ -1,5 +1,6 @@
 // controllers/sa/creditApprovalController.js — endpoint ขออนุมัติเกินวงเงินเครดิต ใช้ร่วม AR / IM (ดู utils/creditCheck.js)
 // สร้าง handler ชุดเดียวกันให้แต่ละโมดูลผ่าน makeCreditHandlers
+const { httpStatus } = require('../../utils/httpStatus');
 const C = require('../../utils/creditCheck');
 
 const DOCS = {
@@ -50,7 +51,7 @@ const DOCS = {
 
 const fail = (res, e) => {
   if (!e.status) console.error('credit approval error:', e);
-  res.status(e.status || 500).json({ message: e.message || 'Internal server error' });
+  res.status(httpStatus(e)).json({ message: e.message || 'Internal server error' });
 };
 
 const makeCreditHandlers = (module) => {

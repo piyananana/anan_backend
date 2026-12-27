@@ -12,6 +12,7 @@
 //   - ปัดจำนวนแนะนำขึ้นเป็นหน่วยซื้อเริ่มต้นของสินค้า (im_uom_conversion.is_purchase_default) ตามทศนิยมของหน่วย
 //   - ผู้ขาย/ราคาล่าสุดจากใบสั่งซื้อที่อนุมัติแล้วเท่านั้น พร้อมสกุลเงิน ราคาแปลงเป็นต่อหน่วยซื้อ
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { imItemFilters, IM_STOCK_MOVES, ensureOpeningTables, strs } = require('../../utils/imReportFilter');
@@ -242,7 +243,7 @@ const fetchSuggestions = async (req, res) => {
         res.status(200).json({ rows, covered_by_unconfirmed: coveredByUnconfirmed, as_of: asOf, demand: demandSrc, deduct });
     } catch (error) {
         console.error('Error fetching po_replenishment suggestions:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

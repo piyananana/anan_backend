@@ -14,6 +14,7 @@
 //  15. ส่งนับซ้ำ (first_counted_qty)  16. เกณฑ์ผลต่างสูง (im_accounting_setting)  17. สรุปก่อนส่ง + ตัวอย่างรายการบัญชี
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const ExcelJS = require('exceljs');
 const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage() });
@@ -470,7 +471,7 @@ const fetchRow = async (req, res) => {
 
 const sendErr = (res, label, error) => {
     if (!error.status) console.error(`Error ${label} im_stock_count:`, error);
-    res.status(error.status || 500).json({ message: error.message || 'Internal server error', ...(error.extra || {}) });
+    res.status(httpStatus(error)).json({ message: error.message || 'Internal server error', ...(error.extra || {}) });
 };
 
 // ขอบเขตการนับจาก body (ไม่ส่ง = ทั้งคลัง)
@@ -959,7 +960,7 @@ const fetchSummary = async (req, res) => {
         res.status(200).json(s);
     } catch (error) {
         console.error('Error fetching im_stock_count summary:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -983,7 +984,7 @@ const approvalAction = (label, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} im_stock_count:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1198,7 +1199,7 @@ const reverseCount = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error reversing im_stock_count:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1238,7 +1239,7 @@ const voidCount = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error voiding im_stock_count:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1265,7 +1266,7 @@ const deleteCount = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error deleting im_stock_count:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

@@ -3,6 +3,7 @@
 //   GET /mo_work_center/usage          จำนวนสูตร/ขั้นตอน/ใบสั่งผลิตที่ยังไม่ปิด ต่อศูนย์งาน (การ์ดแผงซ้าย)
 //   GET /mo_work_center/:id/summary    สูตรที่ใช้ (ต้นทุนแปรรูปต่อรอบตามอัตราปัจจุบัน) + ใบสั่งผลิตที่ยังไม่ปิด + ประสิทธิภาพปีนี้
 // ต้นทุนแปรรูปต่อขั้นตอน = แรงงาน×ค่าแรง + เครื่องจักร×(ค่าเครื่องจักร+ค่าโสหุ้ย) + ติดตั้ง×ค่าแรง (เหมือน computeBomRolledUpCost)
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 
 const has = async (db, table) =>
@@ -32,7 +33,7 @@ const fetchWorkCenterUsage = async (req, res) => {
         res.json([...out.values()]);
     } catch (err) {
         console.error('Error fetching work center usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -115,7 +116,7 @@ const fetchWorkCenterSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching work center summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -167,7 +168,7 @@ const fetchBomCosts = async (req, res) => {
         res.json(out);
     } catch (err) {
         console.error('Error fetching bom costs:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -247,7 +248,7 @@ const fetchBomSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching bom summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 

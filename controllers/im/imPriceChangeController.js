@@ -7,6 +7,7 @@
 // Draft/Pending -> Void (ยกเลิกทั้งใบ, ทำได้ก่อน Approved เท่านั้น — หลัง Approved ต้องสร้างธุรกรรมใหม่มาหักกลับ)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureImPriceListTable, findOverlapAgainstExisting } = require('./imPriceListController');
 const { ensureImItemCategoryTable } = require('./imItemCategoryController');
 // เลขที่เอกสารมาจากระบบประเภทเอกสาร (sa_module_document) เดียวกับธุรกรรม IM ปกติ (GRN/DLN/AJS ฯลฯ) — ไม่ใช่ตาราง
@@ -484,7 +485,7 @@ const approvalAction = (label, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} im_price_change:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -614,7 +615,7 @@ const changeAction = async (req, res, kind, label, work) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error(`Error ${kind} im_price_change:`, error);
-        sendErr(res, error.status || 500, error.message || 'Internal server error');
+        sendErr(res, httpStatus(error), error.message || 'Internal server error');
     } finally { client.release(); }
 };
 

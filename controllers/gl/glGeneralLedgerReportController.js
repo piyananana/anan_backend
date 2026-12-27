@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 // ดึงข้อมูลรายการเคลื่อนไหวสำหรับบัญชีแยกประเภท (GL Report)
 const getGeneralLedgerTransactions = async (req, res) => {
@@ -63,7 +64,7 @@ const getGeneralLedgerTransactions = async (req, res) => {
         res.json(result.rows);
     } catch (err) {
         console.error('Error in getGeneralLedgerTransactions:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -96,7 +97,7 @@ const getReportBeginningBalance = async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 

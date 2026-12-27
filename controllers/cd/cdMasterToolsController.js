@@ -1,6 +1,7 @@
 // controllers/cd/cdMasterToolsController.js
 // ข้อมูลสรุปสำหรับหน้าจอข้อมูลทั่วไป (CD) แบบ B ของ IM (user 2026-11-29, project_cd_master_screens_redesign)
 // + ข้อความบอกเหตุผลเมื่อลบไม่ได้ (เดิม FK ทำให้ขึ้น Internal server error)
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 
 const has = async (db, table) =>
@@ -51,7 +52,7 @@ const fetchBranchUsage = async (req, res) => {
         res.json([...out.values()]);
     } catch (err) {
         console.error('Error fetching branch usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -87,7 +88,7 @@ const fetchBranchSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching branch summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -108,7 +109,7 @@ const fetchBankUsage = async (req, res) => {
             for (const r of (await db.query(`SELECT bank_id id, COUNT(*) n FROM cm_bank_account WHERE bank_id IS NOT NULL GROUP BY 1`)).rows) row(Number(r.id)).company_account_count = Number(r.n);
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching bank usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching bank usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const fetchBankSummary = async (req, res) => {
@@ -124,7 +125,7 @@ const fetchBankSummary = async (req, res) => {
             pdc = (await db.query(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) a FROM cm_post_dated_check WHERE bank_id = $1 AND status = 'Holding'`, [id])).rows[0];
         }
         res.json({ accounts, pdc_holding_count: Number(pdc.n), pdc_holding_amount: num(pdc.a) });
-    } catch (err) { console.error('Error fetching bank summary:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching bank summary:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const bankDeleteBlock = (db, id) => deleteBlock(db, id, [
@@ -142,7 +143,7 @@ const fetchBusinessTypeUsage = async (req, res) => {
             for (const r of (await db.query(`SELECT business_type_id id, COUNT(*) n FROM ${t} WHERE business_type_id IS NOT NULL GROUP BY 1`)).rows) row(Number(r.id))[k] = Number(r.n);
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching business type usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching business type usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const fetchBusinessTypeSummary = async (req, res) => {
@@ -161,7 +162,7 @@ const fetchBusinessTypeSummary = async (req, res) => {
         const customers = await side('ar_customer', 'customer_code', 'customer_name_th', 'customer_name_en', 'ar_customer_group', 'customer_group_id');
         const vendors = await side('ap_vendor', 'vendor_code', 'vendor_name_th', 'vendor_name_en', 'ap_vendor_group', 'vendor_group_id');
         res.json({ customers, vendors });
-    } catch (err) { console.error('Error fetching business type summary:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching business type summary:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const businessTypeDeleteBlock = (db, id) => deleteBlock(db, id, [
@@ -181,7 +182,7 @@ const fetchTerritoryUsage = async (req, res) => {
             for (const r of (await db.query(`SELECT sales_territory_id id, COUNT(*) n FROM ar_customer WHERE sales_territory_id IS NOT NULL GROUP BY 1`)).rows) row(Number(r.id)).customer_count = Number(r.n);
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching territory usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching territory usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const fetchTerritorySummary = async (req, res) => {
@@ -207,7 +208,7 @@ const fetchTerritorySummary = async (req, res) => {
         }
         res.json({ sub_count: ids.length - 1, salespeople, salesperson_count: salespeople.length, salesperson_count_all: spAll,
             customer_count: cuDirect, customer_count_all: cuAll });
-    } catch (err) { console.error('Error fetching territory summary:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching territory summary:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const territoryDeleteBlock = (db, id) => deleteBlock(db, id, [
@@ -236,7 +237,7 @@ const fetchSalespersonUsage = async (req, res) => {
             }
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching salesperson usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching salesperson usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const fetchSalespersonSummary = async (req, res) => {
@@ -266,7 +267,7 @@ const fetchSalespersonSummary = async (req, res) => {
                 .map((r) => ({ ...r, share_percent: r.share_percent == null ? null : Number(r.share_percent) }));
         }
         res.json({ month_sales: num(sales.a), month_doc_count: Number(sales.n), customers, customer_count: cuTotal, primary_customer_count: cuPrimary });
-    } catch (err) { console.error('Error fetching salesperson summary:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching salesperson summary:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const salespersonDeleteBlock = (db, id) => deleteBlock(db, id, [
@@ -300,7 +301,7 @@ const fetchCurrencyUsage = async (req, res) => {
             for (const r of (await db.query(`SELECT currency_code c, account_code FROM cm_bank_account WHERE currency_code IS NOT NULL ORDER BY account_code`)).rows) row(r.c).bank_accounts.push(r.account_code);
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching currency usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching currency usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const currencyDeleteBlock = async (db, id) => {
@@ -347,7 +348,7 @@ const fetchVatUsage = async (req, res) => {
         }
         const items = (await has(db, 'im_item')) ? Number((await db.query(`SELECT COUNT(*) n FROM im_item`)).rows[0].n) : 0;
         res.json({ item_total: items, rows: [...out.values()] });
-    } catch (err) { console.error('Error fetching vat usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching vat usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 const vatDeleteBlock = async (db, id) => {
@@ -383,7 +384,7 @@ const fetchWhtUsage = async (req, res) => {
             }
         }
         res.json([...out.values()]);
-    } catch (err) { console.error('Error fetching wht usage:', err); res.status(500).json({ error: err.message }); }
+    } catch (err) { console.error('Error fetching wht usage:', err); res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 // ar/im_transaction_wht ตั้ง ON DELETE SET NULL — ลบประเภทแล้วเอกสารจะหลุดการอ้างอิง จึงต้องกันไว้ทุกตาราง

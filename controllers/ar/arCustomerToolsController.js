@@ -8,6 +8,7 @@
 // วงเงินที่ใช้ไปในหน้ารายละเอียด = ยอดค้าง + ใบส่งสินค้ารอตั้งหนี้ (IM 32) เหมือนตอนตรวจวงเงินจริง
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { customerExposure, ensureCreditSchema } = require('../../utils/creditCheck');
 
@@ -30,7 +31,7 @@ const fetchBalances = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('ar_customer balances error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -128,7 +129,7 @@ const fetchSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ar_customer summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -177,7 +178,7 @@ const fetchGroupSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ar_customer_group summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -215,7 +216,7 @@ const fetchCollectorSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ar_collector summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -275,7 +276,7 @@ const fetchYearEndSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ar_year_end summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

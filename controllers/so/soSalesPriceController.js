@@ -11,6 +11,7 @@
 //   แบ่งแถวตามพนักงานขาย (v_sales_line_sp) — share_factor ใช้กับยอดเงินเมื่อรวมตามพนักงานขาย
 //   ตัวกรองชุดเดียวกับรายงานตารางไขว้ (buildBase) · สูงสุด LIMIT แถว
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { buildBase } = require('./soSalesAnalysisController');
@@ -96,7 +97,7 @@ const fetchPriceCheck = async (req, res) => {
         res.json({ truncated, limit: LIMIT, base_currency: base, rows: truncated ? r.rows.slice(0, LIMIT) : r.rows });
     } catch (err) {
         console.error('sales_price_check:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

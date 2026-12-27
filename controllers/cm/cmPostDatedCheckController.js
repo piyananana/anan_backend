@@ -1,5 +1,6 @@
 // controllers/cm/cmPostDatedCheckController.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { ymd, today } = require('../../utils/dateUtil');
@@ -51,7 +52,7 @@ const fetchRows = async (req, res) => {
         const where = wheres.length ? 'WHERE ' + wheres.join(' AND ') : '';
         const r = await client.query(`${BASE_SELECT} ${where} ORDER BY p.check_date, p.id`, params);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -122,7 +123,7 @@ const fetchRow = async (req, res) => {
         const row = await fetchById(client, req.params.id);
         if (!row) return res.status(404).json({ error: 'Not found' });
         res.json(row);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -158,7 +159,7 @@ const revertCheck = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -189,7 +190,7 @@ const createRow = async (req, res) => {
              amount, currency_code || await getBaseCurrencyCode(client), our_bank_account_id || null,
              linked_receipt_id || null, linked_payment_id || null, notes || null, createdBy]);
         res.status(201).json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -215,7 +216,7 @@ const updateRow = async (req, res) => {
              notes || null, id]);
         if (!r.rows.length) return res.status(404).json({ error: 'ไม่พบข้อมูล หรือสถานะไม่ใช่ Holding' });
         res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -243,7 +244,7 @@ const presentCheck = async (req, res) => {
             [deposit_date || null, id]);
         if (!r.rows.length) return res.status(400).json({ error: 'ไม่พบรายการ หรือสถานะไม่ใช่ Holding' });
         res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -265,7 +266,7 @@ const clearCheck = async (req, res) => {
             [cleared_date || null, id]);
         if (!r.rows.length) return res.status(400).json({ error: 'ไม่พบรายการ หรือสถานะไม่ถูกต้อง' });
         res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -288,7 +289,7 @@ const returnCheck = async (req, res) => {
             [returned_date || null, notes || null, id]);
         if (!r.rows.length) return res.status(400).json({ error: 'ไม่พบรายการ หรือสถานะไม่ถูกต้อง' });
         res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -316,7 +317,7 @@ const changeStatus = async (req, res, { allowed, toStatus, logStatus, setDate, b
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -356,7 +357,7 @@ const bulkDeposit = async (req, res) => {
         res.json({ count: ids.length });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -388,7 +389,7 @@ const replaceCheck = async (req, res) => {
         res.status(201).json(await fetchById(client, n.id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -404,7 +405,7 @@ const getSummary = async (req, res) => {
             GROUP BY direction, status
             ORDER BY direction, status`);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

@@ -15,6 +15,7 @@
 // GET /so/sales_returns/lines — บรรทัดคืน/ลดหนี้/เพิ่มหนี้ (kinds=ret,cn,dn) + drill_dim/drill_key + เอกสารขายที่อ้างถึง
 //   (IM ref_im_transaction_id หรือ AR ref_doc_no) และจำนวนวันจากวันขายถึงวันคืน · สูงสุด 2,000 บรรทัด
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase, DIMS } = require('./soSalesAnalysisController');
 const { ensureReturnReasonSchema } = require('../../utils/returnReason');
@@ -82,7 +83,7 @@ const fetchReturns = async (req, res) => {
         res.json({ row_dim: rowDim, by_salesperson: useSp, rows: r.rows });
     } catch (err) {
         console.error('sales_returns:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -130,7 +131,7 @@ const fetchReturnLines = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('sales_returns/lines:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

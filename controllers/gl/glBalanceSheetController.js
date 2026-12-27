@@ -5,6 +5,7 @@
 //   กำไร(ขาดทุน)สุทธิของปี (รายได้ − ค่าใช้จ่าย สะสมถึงงวด) แสดงที่บัญชีสรุปผลกำไรขาดทุน (gl_closing_config.income_summary_account_id)
 //     ถ้าไม่ได้ตั้งบัญชีนี้ จะเพิ่มแถว "กำไร(ขาดทุน)สุทธิ" ใต้ส่วนของเจ้าของ (account_id = 0) เพื่อให้งบดุลสมดุล
 //   เครื่องหมายตามหมวด: ASSET = dr − cr, LIABILITY/EQUITY = cr − dr (บัญชีหักแสดงติดลบ)
+const { httpStatus } = require('../../utils/httpStatus');
 const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 const { ymd } = require('../../utils/dateUtil');
 
@@ -109,7 +110,7 @@ const getBalanceSheet = async (req, res) => {
     });
   } catch (err) {
     console.error('Balance sheet error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(httpStatus(err)).json({ error: err.message });
   } finally {
     client.release();
   }

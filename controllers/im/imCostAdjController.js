@@ -18,6 +18,7 @@
 //   สินค้าที่จ่ายออกหมดแล้วยกเลิกไม่ได้ (มูลค่าไปอยู่ในต้นทุนขายแล้ว) — ให้ทำใบปรับมูลค่าใบใหม่แทน
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -235,7 +236,7 @@ const fetchDocs = async (req, res) => {
         if (q.include_deleted !== '1') w.push(`h.status <> 'Deleted'`);
         const r = await req.dbPool.query(`${HEADER_SQL} ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY h.doc_date DESC, h.id DESC LIMIT 5000`, p);
         res.json(r.rows);
-    } catch (e) { console.error('cost_adj docs:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('cost_adj docs:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ต่อบรรทัด: ต้นทุนปัจจุบัน (ร่าง/รออนุมัติ) หรือค่าที่โพสต์แล้ว
@@ -261,7 +262,7 @@ const fetchDoc = async (req, res) => {
         const d = await fullDoc(req.dbPool, req.params.id);
         if (!d) return res.status(404).json({ message: 'ไม่พบใบปรับมูลค่าสินค้า' });
         res.json(d);
-    } catch (e) { console.error('cost_adj doc:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('cost_adj doc:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // GET /im_cost_adj/item_costs?warehouse_id&item_ids — ต้นทุนปัจจุบันสำหรับหน้าจอร่าง
@@ -276,7 +277,7 @@ const fetchItemCosts = async (req, res) => {
             out.push({ item_id: id, item_code: s.item.item_code, costing_method: s.item.costing_method, qty: s.qty, value: s.value, avg: s.avg, rows: s.rows.length });
         }
         res.json(out);
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── บันทึกร่าง ──────────────────────────────────────────────────────────────
@@ -320,7 +321,7 @@ const txn = async (req, res, work, status = 200) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error('cost_adj:', e);
-        res.status(e.status || 500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -420,7 +421,7 @@ const fetchMyPending = async (req, res) => {
              WHERE h.status = 'Submitted' AND ${DA.myTurnSql('h', '$1', '$2')}
              ORDER BY h.submitted_at DESC NULLS LAST, h.id DESC`, [KIND, userId]);
         res.json(r.rows);
-    } catch (e) { console.error('cost_adj my_pending:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('cost_adj my_pending:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── ตัวอย่างรายการบัญชี / โพสต์ ─────────────────────────────────────────────
@@ -439,7 +440,7 @@ const previewJournal = async (req, res) => {
         const plans = await planAll(req.dbPool, h);
         const { lines } = await buildJournal(req.dbPool, h, plans);
         res.json({ posted: false, journal: await journalJson(req.dbPool, lines) });
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const insertGl = async (client, { setup, h, lines, docDate, periodId, imId, description, keptNo }) => {
@@ -553,7 +554,7 @@ const reasonAction = (kind, label, work) => async (req, res) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error(`cost_adj ${kind}:`, e);
-        sendErr(res, e.status || 500, e.message);
+        sendErr(res, httpStatus(e), e.message);
     } finally { client.release(); }
 };
 

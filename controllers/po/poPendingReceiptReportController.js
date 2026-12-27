@@ -9,6 +9,7 @@
 //        warehouse_ids, item_code_from/to, category_ids, overdue_only=1, vendor_ids, item_ids (เดิมยังใช้ได้)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { apReportFilters } = require('../../utils/apReportFilter');
@@ -106,7 +107,7 @@ const fetchReport = async (req, res) => {
         res.status(200).json(rows);
     } catch (error) {
         console.error('Error fetching PO pending receipt report:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

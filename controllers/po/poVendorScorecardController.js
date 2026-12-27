@@ -14,6 +14,7 @@
 // GET/PUT /po/vendor_scorecard/setting — น้ำหนักคะแนนและเกณฑ์เกรด (ค่าของบริษัท หนึ่งแถว)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { apReportFilters } = require('../../utils/apReportFilter');
 const { ints, strs } = require('../../utils/imReportFilter');
@@ -50,7 +51,7 @@ const readSetting = async (db) => {
 };
 
 const fetchSetting = async (req, res) => {
-    try { res.json(await readSetting(req.dbPool)); } catch (e) { console.error('scorecard setting:', e); res.status(500).json({ message: e.message }); }
+    try { res.json(await readSetting(req.dbPool)); } catch (e) { console.error('scorecard setting:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const updateSetting = async (req, res) => {
@@ -71,7 +72,7 @@ const updateSetting = async (req, res) => {
                    min_lines = $8, updated_by = $9, updated_at = now()`,
             [s.w_otd, s.w_full, s.w_quality, s.w_price, s.grade_a, s.grade_b, s.grade_c, s.min_lines, req.headers.username || null]);
         res.json(await readSetting(req.dbPool));
-    } catch (e) { console.error('scorecard setting:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('scorecard setting:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ไตรมาสของวันที่ 'YYYY-MM-DD' → 'YYYY-Qn'
@@ -207,7 +208,7 @@ const fetchReport = async (req, res) => {
         res.json({ as_of: asOf, truncated: d.truncated || ins.truncated, setting: await readSetting(db), rows });
     } catch (err) {
         console.error('vendor_scorecard:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

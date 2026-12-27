@@ -2,6 +2,7 @@
 //   ปฏิทินรอบการจ่าย (ApPaymentScheduleScreen): ตั้งรอบประจำ + ข้อเสนอจ่ายอัตโนมัติ → สร้างใบขออนุมัติจ่ายฉบับร่าง
 //   แผนการจ่ายและเงินสด (ApCashPlanScreen): ยอดต้องจ่าย/คาดว่าจะรับ รายสัปดาห์ เทียบยอดเงินในบัญชี
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const SC = require('../../utils/apPaymentSchedule');
 const PC = require('../../utils/apPaymentControl');
 const RD = require('../../utils/apRunDeduction');
@@ -15,7 +16,7 @@ const uname = (req) => req.headers['username'] || null;
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const fail = (res, err, label) => {
   if (!err.status) console.error(`ap plan ${label}:`, err);
-  res.status(err.status || 500).json({ message: err.message || 'Internal server error' });
+  res.status(httpStatus(err)).json({ message: err.message || 'Internal server error' });
 };
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 

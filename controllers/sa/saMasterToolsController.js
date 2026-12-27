@@ -3,6 +3,7 @@
 //   GET /sa_user/usage          เข้าใช้ล่าสุด สาขา สิทธิ์ รหัสผ่าน ต่อผู้ใช้ (การ์ดแผงซ้าย)
 //   GET /sa_user/:id/summary    กลุ่ม สิทธิ์เมนู/เอกสาร ผู้อนุมัติ พนักงานขาย การเข้าใช้ 10 ครั้งล่าสุด
 // + ข้อความบอกเหตุผลเมื่อลบไม่ได้ + คัดลอกสิทธิ์จากผู้ใช้อื่น + ตรวจรหัสผ่านตามนโยบาย
+const { httpStatus } = require('../../utils/httpStatus');
 const PasswordPolicyService = require('../../services/saPasswordPolicyService');
 
 const has = async (db, table) =>
@@ -42,7 +43,7 @@ const fetchUserUsage = async (req, res) => {
         res.json({ password_expiry_days: p ? Number(p.password_expiry_days) || 0 : 0, password_notification_days: p ? Number(p.password_notification_days) || 0 : 0, users: [...out.values()] });
     } catch (err) {
         console.error('Error fetching user usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -86,7 +87,7 @@ const fetchUserSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching user summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -157,7 +158,7 @@ const fetchGroupUsage = async (req, res) => {
         res.json([...out.values()]);
     } catch (err) {
         console.error('Error fetching group usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -203,7 +204,7 @@ const fetchGroupSummary = async (req, res) => {
         res.json({ sub_count: ids.length - 1, members, member_count: members.length, member_count_all: allMembers, menus, menu_count: menuCount });
     } catch (err) {
         console.error('Error fetching group summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -239,7 +240,7 @@ const fetchCompanySummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching company summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -297,7 +298,7 @@ const fetchModuleDocUsage = async (req, res) => {
         })));
     } catch (err) {
         console.error('Error fetching module document usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -338,7 +339,7 @@ const fetchModuleDocSummary = async (req, res) => {
         res.json({ preview, doc_total: docs.total, doc_year: docs.year, branches, users, refs, children });
     } catch (err) {
         console.error('Error fetching module document summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -354,7 +355,7 @@ const moduleDocUseNextFree = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('Error moving to next free number:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -387,7 +388,7 @@ const docNumberBranchOverview = async (req, res) => {
         res.json({ docs, branches, rows });
     } catch (err) {
         console.error('Error fetching doc number overview:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -447,7 +448,7 @@ const docResetList = async (req, res) => {
         res.json(out);
     } catch (err) {
         console.error('Error fetching doc number reset list:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -463,7 +464,7 @@ const docResetPreview = async (req, res) => {
         res.json(out);
     } catch (err) {
         console.error('Error previewing doc number reset:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -486,7 +487,7 @@ const docResetMany = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Error resetting doc numbers:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }

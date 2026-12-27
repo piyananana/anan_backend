@@ -1,6 +1,7 @@
 // controllers/gl/glResetController.js — ล้างข้อมูลหลัก/การตั้งค่าของ GL (เครื่องมือผู้พัฒนาระบบ)
 // รายการบัญชี/ยอดสะสม/ปิดงวด/ปิดปี ล้างที่หน้าจอ "ล้างธุรกรรมทุกโมดูล" (saSystemResetController)
 // — ต้องไม่มีธุรกรรมค้างก่อนจึงจะล้างที่นี่ได้
+const { httpStatus } = require('../../utils/httpStatus');
 const { transactionTotal, rejectIfTransactions, countRefs, clearRefs } = require('../../utils/resetGuard');
 
 // ตรวจว่า requester เป็น developer (user_type = 'developer')
@@ -188,7 +189,7 @@ const resetMasterData = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error resetting GL master data:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     } finally {
         client.release();
     }

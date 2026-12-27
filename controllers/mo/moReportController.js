@@ -7,6 +7,7 @@
 //   GET /mo_work_center/report/efficiency ประสิทธิภาพศูนย์งานตามวันที่บันทึกเวลา (ข้อ 3) + GET .../efficiency/logs รายการบันทึกเวลา
 // ต้นทุนแรงงาน/เครื่องจักร/โสหุ้ยใช้ต้นทุนที่ลงบัญชีจริงจากบันทึกเวลา (labor_cost/overhead_cost) ไม่นับที่กลับรายการ (ข้อ 1)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today, ymd } = require('../../utils/dateUtil');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
 const { IM_EFFECTIVE_TX } = require('../im/imEffectiveTxSql');
@@ -95,7 +96,7 @@ const fetchStatusReport = async (req, res) => {
         })));
     } catch (e) {
         console.error('MO status report error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -204,7 +205,7 @@ const fetchCostVarianceReport = async (req, res) => {
         res.json(rows);
     } catch (e) {
         console.error('MO cost/variance report error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -286,7 +287,7 @@ const fetchWipValuationReport = async (req, res) => {
         });
     } catch (e) {
         console.error('MO WIP valuation report error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -345,7 +346,7 @@ const fetchCostRollupReport = async (req, res) => {
         res.json({ cost_basis: basis, tolerance_pct: tol, rows: out });
     } catch (e) {
         console.error('BOM cost rollup report error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -401,7 +402,7 @@ const fetchEfficiencyReport = async (req, res) => {
         })).filter(x => q.include_idle === '1' || Number(x.log_count) > 0));
     } catch (e) {
         console.error('Work center efficiency report error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -426,7 +427,7 @@ const fetchEfficiencyLogs = async (req, res) => {
         res.json(r.rows.map(x => ({ ...x, log_date: ymd(x.log_date) })));
     } catch (e) {
         console.error('Work center efficiency logs error:', e);
-        res.status(500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 

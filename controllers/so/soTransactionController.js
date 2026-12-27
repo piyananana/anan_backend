@@ -10,6 +10,7 @@
 // Draft/Approved/PartiallyDelivered ได้ แต่บล็อกถ้ามี DLN Posted/Delivered อ้างอิงเข้ามาแล้ว
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { generateDocNo, ensureImTransactionTable } = require('../im/imTransactionController');
 const { getBaseCurrencyCode, BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -321,7 +322,7 @@ const createTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating so_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -443,7 +444,7 @@ const updateTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating so_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -468,7 +469,7 @@ const approvalAction = (label, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} so_transaction:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

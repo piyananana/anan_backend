@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { openRefSelect, findOpenConflict, conflictMessage, assertRunLines } = require('../../utils/apPayGuard');
 // controllers/ap/apPaymentRunController.js
 
@@ -307,7 +308,7 @@ const approvalAction = (label, okMsg, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} ap_payment_run:`, error);
-        res.status(error.status || 500).json({ message: error.status ? error.message : 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.status ? error.message : 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -710,7 +711,7 @@ const finalizeRun = async (req, res) => {
         });
     } catch (error) {
         console.error('Error finalizing ap_payment_run:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 
@@ -748,7 +749,7 @@ const fetchBankAccounts = async (req, res) => {
         res.status(200).json(rows);
     } catch (error) {
         console.error('Error fetching bank accounts for payment run:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 
@@ -762,7 +763,7 @@ const fetchDeductionOptions = async (req, res) => {
                                 credit_notes: await RD.openCreditNotes(req.dbPool, vendorId, runId) });
     } catch (error) {
         console.error('Error fetching deduction options:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 

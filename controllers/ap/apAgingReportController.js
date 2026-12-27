@@ -1,4 +1,5 @@
 // controllers/ap/apAgingReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { apReportFilters } = require('../../utils/apReportFilter');
 // รายงานเจ้าหนี้คงค้างตามอายุหนี้ (AP Aging Report)
@@ -113,7 +114,7 @@ const getAgingReport = async (req, res) => {
         res.json(Array.from(vendorMap.values()));
     } catch (err) {
         console.error('AP Aging Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

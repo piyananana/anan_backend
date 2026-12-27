@@ -3,6 +3,7 @@
 // severity: ERROR = ต้องแก้ก่อนปิด (ปิดสิ้นปีไม่ได้), WARNING = ควรตรวจ, INFO = แจ้งให้ทราบ
 // แก้: เทียบ CM กับ GL ภายในปีบัญชีของวันที่ (เดิมรวม GL ทุกปี + gl_beginning_balance → หลังปิดปีนับซ้ำ) และรวมเงินสดย่อย
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { ymd } = require('../../utils/dateUtil');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
@@ -180,7 +181,7 @@ const fetchPeriods = async (req, res) => {
                    COALESCE(cm_status, 'OPEN') AS cm_status, gl_status
               FROM gl_posting_period ORDER BY period_start_date, id`)).rows;
         res.json(years.map(y => ({ ...y, periods: periods.filter(p => p.fiscal_year_id === y.id) })));
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
 };
 
 // GET /cm_pre_close_check?period_id=&cm_type=   (period_date= ยังรับได้เพื่อเข้ากันได้)
@@ -202,7 +203,7 @@ const runChecks = async (req, res) => {
         }
         const r = await runPreCloseChecks(client, { asOf, periodStart, cmType: ['BANK', 'PETTY_CASH'].includes(cm_type) ? cm_type : null });
         res.json({ ...r, period });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

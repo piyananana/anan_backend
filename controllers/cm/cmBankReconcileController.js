@@ -8,6 +8,7 @@
 // - งบกระทบยอด: ยอดตาม Statement + เงินฝากระหว่างทาง − เช็คจ่ายค้าง − ฝากที่ยังไม่บันทึก + ถอนที่ยังไม่บันทึก = ยอดตามบัญชี
 // รายการก่อน/ตรงวันยกมาไม่นับ (ยอดคงเหลือฝั่ง CM เริ่มจากยอดยกมา — utils/cmBankBalance.js)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { ensureReconcileColumns, acctAmountSql } = require('../../utils/cmBankItems');
@@ -197,7 +198,7 @@ const fetchItems = async (req, res) => {
                 difference: explained === null ? null : r2(book - explained),
             },
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -295,7 +296,7 @@ const match = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         if (err instanceof MatchError) return res.status(400).json({ error: err.message, code: err.code, ref: err.ref });
-        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -338,7 +339,7 @@ const unreconcileStatementLine = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -395,7 +396,7 @@ const recordFee = async (req, res) => {
             ref_no: l.reference || null, created_by: req.headers.username || null,
         };
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         // คืน connection ทุกทาง รวมถึงตอบกลับกลางทางเมื่อตรวจไม่ผ่าน (user 2026-12-05, project_system_review_round2 ข้อ 2)
         client.release();

@@ -4,6 +4,7 @@
 //                                  idle_days = เฉพาะสินค้าไม่เคลื่อนไหวเกิน N วัน, below_reorder = เฉพาะยอดต่ำกว่าจุดสั่งซื้อ
 //   GET /im_report/pending_drafts  เอกสาร IM ร่างในช่วง (utils/imReportFilter.js)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureImPriceColumns } = require('../../utils/vatCalc');
 const { imItemFilters, imWarehouseFilters, IM_STOCK_MOVES, ensureOpeningTables, getPendingDrafts } = require('../../utils/imReportFilter');
@@ -55,7 +56,7 @@ const getItems = async (req, res) => {
         res.json((await client.query(sql, params)).rows);
     } catch (err) {
         console.error('IM item report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

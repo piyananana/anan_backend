@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { openRefSelect, findOpenConflict, conflictMessage } = require('../../utils/apPayGuard');
 const { apReportFilters } = require('../../utils/apReportFilter');
 // controllers/ap/apBulkPaymentController.js
@@ -89,7 +90,7 @@ const getEligibleInvoices = async (req, res) => {
             ORDER BY v.vendor_code, t.due_date, t.doc_no`,
             params);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -187,7 +188,7 @@ const previewBulkPayment = async (req, res) => {
         const { lines } = await prepareBulkPayment(client, req.body);
         res.json({ journal: await describeJournalLines(client, lines) });
     } catch (err) {
-        res.status(err.status || 500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -283,7 +284,7 @@ const payItems = async (client, body, createdBy) => {
 
 const errOut = (res, err, label) => {
     if (!err.status) console.error(`Error ${label} ap_bulk_payment:`, err);
-    res.status(err.status || 500).json({ error: err.message, message: err.message || 'Internal server error' });
+    res.status(httpStatus(err)).json({ error: err.message, message: err.message || 'Internal server error' });
 };
 
 // รายการของชุดในรูปแบบเดียวกับ body ของ preview/prepare

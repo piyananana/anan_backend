@@ -1,4 +1,5 @@
 // controllers/im/imTransactionReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { parseStatuses, IM_LINE_QTY, IM_LINE_VALUE } = require('./imEffectiveTxSql');
 const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
@@ -100,7 +101,7 @@ const getTransactionReport = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('IM Transaction Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

@@ -8,6 +8,7 @@
 //     เดิม: ยอดคงค้างปัจจุบันของ 10/50 เทียบยอด GL ทุกปีรวมกัน (นับยอดยกมาซ้ำ, ไม่นับ 55/ลดหนี้ยังไม่ตัด, ไม่ใช่ ณ สิ้นปี)
 //     AP: ตั้งหนี้/เพิ่มหนี้ − ตัดชำระ/ลดหนี้ที่ลงวันที่ถึงสิ้นปี − ใบลดหนี้ที่ยังไม่ตัด + ผลปรับมูลค่า FX ที่ยังไม่กลับรายการ ณ สิ้นปี
 //     GL: ยอดเครดิตสุทธิของบัญชีเดียวกันในงวดของปีบัญชีนี้ (รวมงวดยกยอด) — แบบเดียวกับงบดุล
+const { httpStatus } = require('../../utils/httpStatus');
 const { ymd } = require('../../utils/dateUtil');
 
 const DR = ['10', '50', '55'];   // ตั้งหนี้ / เพิ่มหนี้ → เพิ่มเจ้าหนี้
@@ -142,7 +143,7 @@ const preCloseCheck = async (req, res) => {
         });
     } catch (err) {
         console.error('AP preCloseCheck error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

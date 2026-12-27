@@ -1,4 +1,5 @@
 // controllers/ap/apTransactionReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { apReportFilters, strs } = require('../../utils/apReportFilter');
 // รายงานธุรกรรมเจ้าหนี้ — ยอดสรุปและรายละเอียดตามประเภทเอกสาร
@@ -114,7 +115,7 @@ const getTransactionReport = async (req, res) => {
         res.json(Array.from(vendorMap.values()));
     } catch (err) {
         console.error('AP Transaction Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

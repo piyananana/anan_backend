@@ -1,4 +1,5 @@
 // File: controllers/gl/glEntriesController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { assertRequiredBranch } = require('../../utils/glDims');
 const { assertGlBalanced } = require('../../utils/glBalance');
@@ -134,7 +135,7 @@ const createTransaction = async (req, res) => {
         if (err.code === '23505' && err.constraint === 'gl_entry_header_doc_no_key') {
             return res.status(400).json({ error: 'เลขที่เอกสารนี้ถูกใช้แล้ว (รวมถึงรายการที่ลบแล้ว) กรุณาใช้เลขที่อื่น' });
         }
-        res.status(err.status || 500).json({ error: err.message, code: err.code });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code });
     } finally {
         client.release();
     }
@@ -225,7 +226,7 @@ const updateTransaction = async (req, res) => {
         res.json({ message: 'Updated' });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(err.status || 500).json({ error: err.message, code: err.code });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code });
     } finally {
         client.release();
     }
@@ -272,7 +273,7 @@ const deleteTransaction = async (req, res) => {
         res.json({ message: 'Deleted' });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -350,7 +351,7 @@ const reverseTransaction = async (req, res) => {
         res.json({ message: 'Reversed to Draft' });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -407,7 +408,7 @@ const getTransactions = async (req, res) => {
         const result = await req.dbPool.query(sql, params);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -470,7 +471,7 @@ const getTransactionById = async (req, res) => {
 
     } catch (err) {
         console.error('Error fetching transaction:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

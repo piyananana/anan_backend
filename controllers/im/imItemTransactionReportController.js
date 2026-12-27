@@ -3,6 +3,7 @@
 // ตัวกรองมาตรฐาน IM (utils/imReportFilter.js): สินค้า (กลุ่มรวมกลุ่มย่อย ประเภท วิธีคิดต้นทุน) + คลัง + สาขาของเอกสาร
 // รวมยอดยกมาที่นำเข้า (sys_doc_type 'OB') เมื่อเลือกสถานะผ่านรายการ และไม่ได้กรองประเภทเอกสารที่ไม่รวม OB (แก้ 2026-12-02)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { IM_EFFECTIVE_DOC_NO, parseStatuses, IM_LINE_QTY, IM_LINE_VALUE } = require('./imEffectiveTxSql');
 const { reportUom } = require('../../utils/reportUom');
@@ -103,7 +104,7 @@ const getItemTransactionReport = async (req, res) => {
         res.json(result.rows);
     } catch (err) {
         console.error('IM Item Transaction Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

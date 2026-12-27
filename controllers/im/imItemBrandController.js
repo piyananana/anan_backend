@@ -4,6 +4,7 @@
 //        · มิติ brand ของรายงานวิเคราะห์การขาย (soSalesAnalysisController DIMS)
 //   โครงเดียวกับ imPriceGroupController.js — รหัสแก้ไม่ได้หลังสร้าง, ลบได้เฉพาะยี่ห้อที่ยังไม่มีสินค้าใช้
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 
 const ensureImItemBrandTable = makeEnsureOnce([['im_item_brand', 'brand_code'], ['im_item', 'brand_id']], async (db) => {
@@ -45,7 +46,7 @@ const fetchRows = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('im_item_brand fetch:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -55,7 +56,7 @@ const fetchActiveRows = async (req, res) => {
         res.json((await req.dbPool.query(`SELECT * FROM im_item_brand WHERE is_active ORDER BY brand_code`)).rows);
     } catch (err) {
         console.error('im_item_brand active:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -67,7 +68,7 @@ const fetchRow = async (req, res) => {
         res.json(r.rows[0]);
     } catch (err) {
         console.error('im_item_brand row:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -91,7 +92,7 @@ const addRow = async (req, res) => {
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: `รหัสยี่ห้อ '${b.code}' มีอยู่แล้ว` });
         console.error('im_item_brand add:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -108,7 +109,7 @@ const updateRow = async (req, res) => {
         res.json(r.rows[0]);
     } catch (err) {
         console.error('im_item_brand update:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -122,7 +123,7 @@ const deleteRow = async (req, res) => {
         res.status(204).send();
     } catch (err) {
         console.error('im_item_brand delete:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

@@ -1,4 +1,5 @@
 // controllers/cm/cmReportController.js — CM Reporting
+const { httpStatus } = require('../../utils/httpStatus');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { cmAccountFilters, cmFilteredAccounts, strs } = require('../../utils/cmReportFilter');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
@@ -83,7 +84,7 @@ const getCashPosition = async (req, res) => {
             });
         }
         res.json({ date_from, date_to, rows });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -201,7 +202,7 @@ const getBankTransactions = async (req, res) => {
         }
 
         res.json({ date_from, date_to, accounts });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -294,7 +295,7 @@ const getCheckRegister = async (req, res) => {
             total_issued:   Math.round(totalIssued   * 100) / 100,
             total_received: Math.round(totalReceived * 100) / 100,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

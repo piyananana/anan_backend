@@ -8,6 +8,7 @@
 //   ตัวกรองชุดเดียวกับรายงานตารางไขว้ (buildBase) — ช่วงวันที่ของ buildBase = ตั้งแต่ต้นจนถึง as_of
 //   คะแนน R/F/M และกลุ่มคิดที่หน้าจอ (เปลี่ยนเกณฑ์ได้โดยไม่ต้องเรียกใหม่)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase } = require('./soSalesAnalysisController');
 
@@ -44,7 +45,7 @@ const fetchRfm = async (req, res) => {
         res.json({ as_of: asOf, months, by_salesperson: useSp, rows: r.rows });
     } catch (err) {
         console.error('sales_rfm:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

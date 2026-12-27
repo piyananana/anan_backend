@@ -3,6 +3,7 @@
 //   บัญชีผู้ขายรออนุมัติ / ระงับการจ่าย
 //   เฟส 4: ผลการโอนจากธนาคาร (นำเข้าไฟล์ผล / บันทึกเอง) — utils/apBankResult.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const PC = require('../../utils/apPaymentControl');
 const { loadPaymentPolicy, releaseBlockReason, isCreator } = require('../../utils/apPaymentPolicy');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
@@ -15,7 +16,7 @@ const uid = (req) => Number(req.headers['userid']) || null;
 const uname = (req) => req.headers['username'] || null;
 const fail = (res, err, label) => {
   if (!err.status) console.error(`ap release ${label}:`, err);
-  res.status(err.status || 500).json({ message: err.message || 'Internal server error', code: err.code });
+  res.status(httpStatus(err)).json({ message: err.message || 'Internal server error', code: err.code });
 };
 
 // ผู้ปล่อยจ่ายเท่านั้นที่สร้าง/ยกเลิกไฟล์โอนได้ เมื่อนโยบายกำหนดให้มีผู้ปล่อยจ่ายแยก

@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/sa/saFavoriteMenuController.js
 // เมนูโปรดของผู้ใช้ (หน้าหลัก: แถบเมนูซ้าย + การ์ดเมนูโปรด) — เก็บต่อผู้ใช้ เรียงตาม sort_order
 // ผู้ใช้ระบุจาก header UserId (ทุกคนแก้ได้เฉพาะของตัวเอง)
@@ -29,7 +30,7 @@ const getFavorites = async (req, res) => {
         res.json(r.rows.map((x) => x.menu_id));
     } catch (err) {
         console.error('getFavorites error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -60,7 +61,7 @@ const saveFavorites = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('saveFavorites error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }

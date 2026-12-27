@@ -1,5 +1,6 @@
 // controllers/cm/cmBankStatementController.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ymd } = require('../../utils/dateUtil');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -145,7 +146,7 @@ const changeStatus = async (req, res, { getBlock, toStatus, logStatus }) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -195,7 +196,7 @@ const fetchRows = async (req, res) => {
         const result = await client.query(
             `${BASE_SELECT} ${where} ORDER BY s.statement_date_from DESC, s.id DESC`, params);
         res.json(result.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -207,7 +208,7 @@ const fetchRow = async (req, res) => {
         const row = await fetchById(client, req.params.id);
         if (!row) return res.status(404).json({ error: 'Not found' });
         res.json(row);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -235,7 +236,7 @@ const fetchLines = async (req, res) => {
                                       WHERE l.statement_id = $1 ORDER BY l.line_date, l.id`, [req.params.id]);
             });
         res.json(result.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -273,7 +274,7 @@ const createRow = async (req, res) => {
         res.status(201).json(await fetchById(client, result.rows[0].id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -299,7 +300,7 @@ const updateRow = async (req, res) => {
         if (result.rows.length === 0)
             return res.status(400).json({ error: 'ไม่สามารถแก้ไขได้ หรือสถานะไม่ใช่ Draft' });
         res.json(await fetchById(client, id));
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -323,7 +324,7 @@ const confirmRow = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -362,7 +363,7 @@ const addLine = async (req, res) => {
                 body.reference         || null,
             ]);
         res.status(201).json(result.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -393,7 +394,7 @@ const updateLine = async (req, res) => {
         if (result.rows.length === 0)
             return res.status(400).json({ error: 'ไม่สามารถแก้ไขได้ หรือ Statement ไม่ใช่ Draft' });
         res.json(result.rows[0]);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -411,7 +412,7 @@ const deleteLine = async (req, res) => {
         if (result.rows.length === 0)
             return res.status(400).json({ error: 'ลบได้เฉพาะ Draft เท่านั้น' });
         res.json({ message: 'Deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

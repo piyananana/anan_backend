@@ -5,6 +5,7 @@
 //        (ค้างรับแต่ไม่มีเหตุผล / มีใบรับร่าง / สถานะเปลี่ยน) ใบอื่นปิดได้ — คืนผลรายใบ
 //   GET  /po_transaction/close_log — ประวัติการปิดล่าสุด (sa_document_reverse_log to_status 'Closed')
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { poReceivedSql } = require('../../utils/imLineUom');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { apReportFilters } = require('../../utils/apReportFilter');
@@ -74,7 +75,7 @@ const fetchClosableList = async (req, res) => {
         })));
     } catch (error) {
         console.error('Error fetching closable PO list:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

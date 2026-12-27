@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/sa/saPermToolsController.js
 // หน้าสิทธิ์ของ SA แบบ B (user 2026-11-29, project_sa_remaining_screens_mock)
 //   GET  /sa_user_menu/overview              ตัวเลขสิทธิ์เมนูต่อผู้ใช้ + เมนูกลุ่มที่ยังไม่ได้รับ
@@ -91,7 +92,7 @@ const userMenuOverview = async (req, res) => {
         res.json({ total_menus: total, users: [...out.values()] });
     } catch (err) {
         console.error('Error fetching user menu overview:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -109,7 +110,7 @@ const pullGroupsToUser = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Error pulling group permissions:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -143,7 +144,7 @@ const groupMenuOverview = async (req, res) => {
         res.json({ groups: [...out.values()] });
     } catch (err) {
         console.error('Error fetching group menu overview:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -161,7 +162,7 @@ const pushGroupToMembers = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Error pushing group permissions:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -216,7 +217,7 @@ const userDocOverview = async (req, res) => {
         res.json({ total_docs: total, module_menus: moduleMenus, users: [...out.values()] });
     } catch (err) {
         console.error('Error fetching user document overview:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -268,7 +269,7 @@ const approverOverview = async (req, res) => {
         res.json({ menus: [...out.values()], legacy_rows: legacy });
     } catch (err) {
         console.error('Error fetching approver overview:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

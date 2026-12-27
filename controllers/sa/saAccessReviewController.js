@@ -6,6 +6,7 @@
 // ระดับที่เห็น (user สั่ง ข้อ 5): developer = developer+administrator+user, administrator = administrator+user, อื่น = user
 // คำนวณข้อสังเกต (ไม่เข้าใช้ รหัสผ่านเกินอายุ ขัด SoD สิทธิ์นอกกลุ่ม) ที่หน้าจอ — backend ส่งข้อมูลดิบที่กรองระดับแล้ว
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensurePermAudit } = require('../../utils/permAudit');
 
 const VISIBLE = {
@@ -98,7 +99,7 @@ const getAccessReview = async (req, res) => {
         });
     } catch (err) {
         console.error('access review error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -128,7 +129,7 @@ const getChanges = async (req, res) => {
         res.json({ rows, log_since: (await db.query(`SELECT MIN(changed_at) since FROM sa_perm_change_log`)).rows[0].since });
     } catch (err) {
         console.error('access review changes error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -164,7 +165,7 @@ const createSodRule = async (req, res) => {
         res.status(201).json(row);
     } catch (err) {
         if (err.code === '23505') return res.status(400).json({ message: 'รหัสกฎนี้มีอยู่แล้ว' });
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -183,7 +184,7 @@ const updateSodRule = async (req, res) => {
         res.json(row);
     } catch (err) {
         if (err.code === '23505') return res.status(400).json({ message: 'รหัสกฎนี้มีอยู่แล้ว' });
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -193,7 +194,7 @@ const deleteSodRule = async (req, res) => {
         if (!r.rowCount) return res.status(404).json({ message: 'ไม่พบกฎนี้' });
         res.json({ ok: true });
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

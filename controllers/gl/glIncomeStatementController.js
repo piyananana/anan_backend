@@ -5,6 +5,7 @@
 //   ไม่นับรายการปิดบัญชีสิ้นปี (gl_year_end_closing.step3_entry_id) — ไม่อย่างนั้นทั้งปีหลังปิดบัญชีจะเป็นศูนย์
 //   เครื่องหมายตามหมวด: REVENUE = cr − dr, EXPENSE = dr − cr (บัญชีหักรายได้แสดงติดลบ)
 //   พารามิเตอร์เดิม period_id = ต้นปีถึงงวดนั้น
+const { httpStatus } = require('../../utils/httpStatus');
 const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 
 const getIncomeStatement = async (req, res) => {
@@ -107,7 +108,7 @@ const getIncomeStatement = async (req, res) => {
     res.json({ rows, prev_fy_code: prevFy?.fy_code || null });
   } catch (err) {
     console.error('Income statement error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(httpStatus(err)).json({ error: err.message });
   } finally {
     client.release();
   }

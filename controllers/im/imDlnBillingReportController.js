@@ -1,4 +1,5 @@
 // controllers/im/imDlnBillingReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { netUnitPriceSql, ensureImPriceColumns } = require('../../utils/vatCalc');
 const { today } = require('../../utils/dateUtil');
 const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
@@ -95,7 +96,7 @@ const getDlnBillingReport = async (req, res) => {
         res.json(Array.from(customerMap.values()));
     } catch (err) {
         console.error('IM DLN Billing Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

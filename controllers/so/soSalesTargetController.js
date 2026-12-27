@@ -14,6 +14,7 @@
 //        → rows: [{rk, code, name, name_en, level, has_target, target[12], actual[12], prev[12], prev_upto[12]}]
 //        prev_upto = ยอดปีก่อนถึงวันเดียวกันของปีก่อน (ใช้เทียบช่วงเดียวกัน) · ไม่รวมเดือนหลัง as_of
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase, DIMS } = require('./soSalesAnalysisController');
@@ -162,7 +163,7 @@ const fetchTargets = async (req, res) => {
         res.json({ year, dim, hierarchical: !!MASTERS[dim]?.parent, updated_at: u.rows[0]?.at, updated_by: u.rows[0]?.by, rows });
     } catch (err) {
         console.error('sales_target:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -205,7 +206,7 @@ const saveTargets = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('sales_target save:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -261,7 +262,7 @@ const fetchTargetReport = async (req, res) => {
         res.json({ year, dim, as_of: asOf, prev_upto: prevUpto, hierarchical: hier, by_salesperson: dim === 'salesperson' || !!q.salesperson_id, has_targets: targeted.size > 0, rows: out });
     } catch (err) {
         console.error('sales_target_report:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

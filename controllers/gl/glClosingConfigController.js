@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/gl/glClosingConfigController.js
 
 const getConfig = async (req, res) => {
@@ -19,7 +20,7 @@ const getConfig = async (req, res) => {
     }
     res.status(200).json(result.rows[0]);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -71,7 +72,7 @@ const saveConfig = async (req, res) => {
     }
     res.status(200).json(result.rows[0]);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -136,7 +137,7 @@ const fetchSummary = async (req, res) => {
     });
   } catch (err) {
     console.error('gl_closing_config summary:', err);
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   } finally {
     client.release();
   }

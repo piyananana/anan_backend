@@ -13,6 +13,7 @@
 //  - ถอยชุดต้องมีเหตุผล บันทึก sa_document_reverse_log, ดูรายการในชุดได้ (GET /batch/:id)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const XLSX = require('xlsx');
 const { withEnSheets, isEnglishReq, labelRow, colWidths } = require('../../utils/importLabels');
 const multer = require('multer');
@@ -553,7 +554,7 @@ const confirmImport = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         if (!err.status) console.error('Import confirm error:', err);
-        res.status(err.status || 500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally { client.release(); }
 };
 
@@ -707,7 +708,7 @@ const reverseBatch = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error reversing opening balance batch:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

@@ -3,6 +3,7 @@
 //   สร้างไฟล์: รายการที่ไม่มีเลขบัญชีผู้รับ สร้างไม่ได้ (user 2026-12-02) — บันทึกไฟล์ + รายการลง cm_bank_file_export_log/_line
 //   เพื่อกรอง "ส่งออกแล้ว" กันโอนซ้ำ และดาวน์โหลดไฟล์เดิมได้
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { renderBankFile, enrichPayments } = require('../../utils/cmBankFile');
@@ -85,7 +86,7 @@ const getPayments = async (req, res) => {
             }
         }
         res.json(rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -157,7 +158,7 @@ const generateFile = async (req, res) => {
         res.json(out);
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(err.status || 500).json({ error: err.message, message: err.message, code: err.code });
+        res.status(httpStatus(err)).json({ error: err.message, message: err.message, code: err.code });
     } finally { client.release(); }
 };
 
@@ -166,7 +167,7 @@ const cancelLog = async (req, res) => {
     try {
         await PC.cancelFile(req.dbPool, req.params.id, req.body?.reason, req.headers.username);
         res.json({ message: 'ยกเลิกไฟล์แล้ว' });
-    } catch (err) { res.status(err.status || 500).json({ error: err.message, message: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message, message: err.message }); }
 };
 
 // GET /cm_bank_file_export/logs?bank_account_id — ประวัติไฟล์ (ไม่ส่งเนื้อไฟล์)
@@ -183,7 +184,7 @@ const getLogs = async (req, res) => {
               FROM cm_bank_file_export_log g ${where}
              ORDER BY g.created_at DESC, g.id DESC LIMIT 200`, params);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -196,7 +197,7 @@ const getLog = async (req, res) => {
         if (!r) return res.status(404).json({ error: 'Not found' });
         r.hash_ok = !r.file_hash || PC.sha256(r.content) === r.file_hash; // เนื้อไฟล์ถูกแก้ในฐานข้อมูลหรือไม่
         res.json(r);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

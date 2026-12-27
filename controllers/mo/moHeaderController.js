@@ -16,6 +16,7 @@
 // สถานะ Closed (ปิดพร้อม WIP true-up เข้าบัญชีผลต่าง) จะเพิ่มพร้อมกับ costing engine ('95' unit_cost) ในขั้นถัดไป
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { generateDocNo } = require('../im/imTransactionController');
 const { fetchMoGlSetup, ensureMoGlAccountSetupTable, MO_GL_LABELS, MO_GL_LABELS_EN } = require('./moGlAccountSetupController');
 const { describeJournalLines } = require('../../utils/glJournalPreview');
@@ -542,7 +543,7 @@ const approvalAction = (label, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} mo_header:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1136,7 +1137,7 @@ const explodeSubAssembly = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error exploding MO sub-assembly:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -1437,7 +1438,7 @@ const logOperationTime = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error logging operation time:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

@@ -22,6 +22,7 @@
 //   ถอย/ยกเลิกที่หน้าจอนี้ไม่ได้ — ทำพร้อมกับการถอย/ยกเลิกใบรับ (undoPriceDiff / voidPriceDiff เรียกจาก imTransactionController)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -100,7 +101,7 @@ const fetchApCharges = async (req, res) => {
                AND ($4 = '%%' OR a.doc_no ILIKE $4 OR d.description ILIKE $4 OR COALESCE(v.vendor_code, a.vendor_code) ILIKE $4 OR COALESCE(v.vendor_name_th, a.vendor_name_th) ILIKE $4)
              ORDER BY a.doc_date DESC, a.doc_no, d.line_no LIMIT 500`, p);
         res.json(r.rows.map((x) => ({ ...x, available: r2(Number(x.amount) - Number(x.allocated)) })).filter((x) => x.available > 0.004));
-    } catch (e) { console.error('landed ap_charges:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('landed ap_charges:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // GET /im_landed_cost/receipts?warehouse_id&date_from&date_to&q — ใบรับสินค้าจากผู้ขายในคลังนี้
@@ -124,7 +125,7 @@ const fetchReceipts = async (req, res) => {
              GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
              ORDER BY t.doc_date DESC, t.doc_no LIMIT 500`, p);
         res.json(r.rows);
-    } catch (e) { console.error('landed receipts:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('landed receipts:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // สัดส่วนที่ยังอยู่ในคลัง (0..1) ของบรรทัดรับ
@@ -162,7 +163,7 @@ const fetchReceiptLines = async (req, res) => {
     const wh = parseInt(req.query.warehouse_id, 10);
     const ids = `${req.query.im_ids || ''}`.split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0).slice(0, 200);
     if (!wh) return res.status(400).json({ message: 'ต้องระบุคลัง' });
-    try { res.json(ids.length ? await receiptLines(req.dbPool, wh, ids) : []); } catch (e) { res.status(500).json({ message: e.message }); }
+    try { res.json(ids.length ? await receiptLines(req.dbPool, wh, ids) : []); } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── ปันส่วน ─────────────────────────────────────────────────────────────────
@@ -270,7 +271,7 @@ const fetchDocs = async (req, res) => {
         if (q.date_to) { p.push(`${q.date_to}`.slice(0, 10)); w.push(`h.doc_date <= $${p.length}::date`); }
         if (q.include_deleted !== '1') w.push(`h.status <> 'Deleted'`);
         res.json((await req.dbPool.query(`${HEADER_SQL} ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY h.doc_date DESC, h.id DESC LIMIT 5000`, p)).rows);
-    } catch (e) { console.error('landed docs:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('landed docs:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const laterMovements = async (db, h) => (await db.query(`
@@ -344,7 +345,7 @@ const fetchDoc = async (req, res) => {
         const d = await fullDoc(req.dbPool, req.params.id);
         if (!d) return res.status(404).json({ message: 'ไม่พบใบปันต้นทุนแฝง' });
         res.json(d);
-    } catch (e) { console.error('landed doc:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('landed doc:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── บันทึกร่าง ──────────────────────────────────────────────────────────────
@@ -399,7 +400,7 @@ const txn = async (req, res, work, status = 200) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error('landed:', e);
-        res.status(e.status || 500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -481,7 +482,7 @@ const fetchMyPending = async (req, res) => {
              WHERE h.status = 'Submitted' AND ${DA.myTurnSql('h', '$1', '$2')}
              ORDER BY h.submitted_at DESC NULLS LAST, h.id DESC`, [KIND, userId]);
         res.json(r.rows);
-    } catch (e) { console.error('landed my_pending:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('landed my_pending:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── ตัวอย่าง / โพสต์ ────────────────────────────────────────────────────────
@@ -501,7 +502,7 @@ const previewJournal = async (req, res) => {
         const { lines } = await buildJournal(req.dbPool, h, plan);
         res.json({ posted: false, journal: await CA.journalJson(req.dbPool, lines),
             plan: plan.plans.map((p) => ({ line_id: p.line.id, allocated: p.allocated, ratio: r4(p.ratio), to_stock: p.toStock, to_cogs: p.toCogs })) });
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const postDoc = (req, res) => txn(req, res, async (client) => {
@@ -560,7 +561,7 @@ const reasonAction = (kind, label, work) => async (req, res) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error(`landed ${kind}:`, e);
-        sendErr(res, e.status || 500, e.message);
+        sendErr(res, httpStatus(e), e.message);
     } finally { client.release(); }
 };
 

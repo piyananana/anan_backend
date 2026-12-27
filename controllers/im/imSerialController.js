@@ -1,6 +1,7 @@
 // controllers/im/imSerialController.js — ทะเบียนซีเรียล (ImSerialScreen) + ซีเรียลที่อยู่ในคลังสำหรับเลือกตอนจ่ายออก
 // lot/serial ขั้นที่ 3 (user 2026-12-05) — อ่านอย่างเดียว ซีเรียลเปลี่ยนสถานะผ่านการ Post เอกสาร IM เท่านั้น (utils/imSerial)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const SER = require('../../utils/imSerial');
 
 const ensure = async (db) => {
@@ -40,7 +41,7 @@ const fetchRows = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('im_serial fetchRows:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -59,7 +60,7 @@ const fetchAvailable = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('im_serial fetchAvailable:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -85,7 +86,7 @@ const fetchRow = async (req, res) => {
         res.json({ ...row, movements: moves });
     } catch (err) {
         console.error('im_serial fetchRow:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

@@ -18,6 +18,7 @@
 //   docs: รายการประกอบของแต่ละส่วน (เอกสารที่ผลต่างไม่เป็น 0, รายการ GL อื่น, ชุดยอดยกมา, รายการปิดงวด) สูงสุด 3,000 แถว
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { IM_EFFECTIVE_TX } = require('./imEffectiveTxSql');
 const { ensureOpeningTables, ints } = require('../../utils/imReportFilter');
 const { fetchDefaultMode } = require('../../utils/imAccountingMode');
@@ -187,7 +188,7 @@ const fetchCostRecon = async (req, res) => {
         res.json({ as_of: asOf, default_mode: defMode, last_closing: lastClose, truncated, accounts, docs });
     } catch (err) {
         console.error('cost_recon:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -254,7 +255,7 @@ const fetchCostVariance = async (req, res) => {
         res.json({ rows: rows.map((r) => ({ ...r, amount: r2(r.amount), source: sourceOf(r) })) });
     } catch (err) {
         console.error('cost_variance:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -354,7 +355,7 @@ const fetchCostHealth = async (req, res) => {
         res.json({ threshold_pct: thr * 100, limit: HEALTH_LIMIT, rows: rows.map((r) => ({ ...r, impact: r.impact == null ? null : r2(r.impact) })) });
     } catch (err) {
         console.error('cost_health:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

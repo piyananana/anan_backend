@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { cmFilteredAccounts } = require('../../utils/cmReportFilter');
 // controllers/cm/cmBankGlReconcileController.js
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
@@ -82,7 +83,7 @@ const getReport = async (req, res) => {
             total_matched:   rows.filter(r => r.is_matched).length,
             total_unmatched: rows.filter(r => !r.is_matched).length,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

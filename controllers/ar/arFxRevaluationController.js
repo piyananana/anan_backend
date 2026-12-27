@@ -1,4 +1,5 @@
 // controllers/ar/arFxRevaluationController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -236,7 +237,7 @@ const fetchOutstandingCurrencies = async (req, res) => {
         `, [DR_TYPES, reval_date]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -256,7 +257,7 @@ const fetchRows = async (req, res) => {
         `);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -292,7 +293,7 @@ const fetchRow = async (req, res) => {
             reverse_history: await getReverseHistory(req.dbPool, 'ar_fx_revaluation', id),
         });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -310,7 +311,7 @@ const previewReval = async (req, res) => {
             ...(await revalJournal(client, { details, isUnrealized: method !== 'realized' })),
         });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -365,7 +366,7 @@ const createReval = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('createReval error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

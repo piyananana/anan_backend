@@ -9,6 +9,7 @@
 // (มิเรอร์ paid/applied guard ที่ใช้ทั่วทั้งระบบสำหรับ "จะย้อนไม่ได้ถ้ามีอะไรอ้างอิงไปแล้ว")
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { generateDocNo } = require('../im/imTransactionController');
 const { getBaseCurrencyCode, BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
@@ -308,7 +309,7 @@ const createTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating po_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -420,7 +421,7 @@ const updateTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating po_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -445,7 +446,7 @@ const approvalAction = (label, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} po_transaction:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

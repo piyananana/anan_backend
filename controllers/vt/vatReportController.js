@@ -14,6 +14,7 @@
 //   สาขาของรายการ = สาขาของเอกสารต้นทาง → สาขาที่มีเลข ภ.พ.20 เอง / สาขาที่ให้ไปรวม / สำนักงานใหญ่ (ไม่ระบุสาขา)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureVtSchema } = require('../../utils/vtSchema');
 const { loadCompany } = require('../../utils/printDataSources');
@@ -57,7 +58,7 @@ const fetchBranches = async (req, res) => {
         });
     } catch (err) {
         console.error('VAT branches error:', err);
-        res.status(500).json({ message: err.message, error: err.message });
+        res.status(httpStatus(err)).json({ message: err.message, error: err.message });
     } finally { client.release(); }
 };
 
@@ -304,7 +305,7 @@ const getVatReport = async (req, res) => {
         });
     } catch (err) {
         console.error('VAT Report error:', err);
-        res.status(500).json({ message: err.message, error: err.message });
+        res.status(httpStatus(err)).json({ message: err.message, error: err.message });
     } finally {
         client.release();
     }

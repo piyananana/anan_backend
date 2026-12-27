@@ -2,6 +2,7 @@
 // Year-end closing: 6-step wizard
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+const { httpStatus } = require('../../utils/httpStatus');
 const { logReverse } = require('../../utils/reverseLog');
 
 // เลขที่เอกสาร: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
@@ -96,7 +97,7 @@ const listClosings = async (req, res) => {
     }
     res.json(years);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -116,7 +117,7 @@ const getOrInitClosing = async (req, res) => {
     }
     res.status(200).json(await withExtra(req.dbPool, result.rows[0].id));
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -222,7 +223,7 @@ const runStep1 = async (req, res) => {
 
     res.status(200).json({ ok, ...step1Result });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -261,7 +262,7 @@ const previewStep3 = async (req, res) => {
 
     res.status(200).json(balRes.rows);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -364,7 +365,7 @@ const confirmStep3 = async (req, res) => {
     res.status(200).json({ ok: true, entry_id: entryId, doc_no: docNo });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   } finally {
     client.release();
   }
@@ -414,7 +415,7 @@ const previewStep4 = async (req, res) => {
       by_branch: byBranch,
     });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -497,7 +498,7 @@ const confirmStep4 = async (req, res) => {
     res.status(200).json({ ok: true, entry_id: entryId, doc_no: docNo, net_income: -netIncome });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   } finally {
     client.release();
   }
@@ -539,7 +540,7 @@ const previewStep5 = async (req, res) => {
 
     res.status(200).json(balRes.rows);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -621,7 +622,7 @@ const confirmStep5 = async (req, res) => {
     res.status(200).json({ ok: true, entry_id: entryId, doc_no: docNo });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   } finally {
     client.release();
   }
@@ -644,7 +645,7 @@ const confirmStep2 = async (req, res) => {
     );
     res.status(200).json({ ok: true });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -685,7 +686,7 @@ const confirmStep6 = async (req, res) => {
     res.status(200).json({ ok: true });
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   } finally {
     client.release();
   }

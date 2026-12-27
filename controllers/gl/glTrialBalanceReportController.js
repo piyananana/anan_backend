@@ -1,4 +1,5 @@
 // controllers/gl/glTrialBalanceReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 
 const getTrialBalance = async (req, res) => {
@@ -305,7 +306,7 @@ const getTrialBalance = async (req, res) => {
     }
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message });
+    res.status(httpStatus(err)).json({ error: err.message });
   }
 };
 

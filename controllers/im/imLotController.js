@@ -2,6 +2,7 @@
 // ล็อตถูกสร้างอัตโนมัติตอนรับเข้าครั้งแรก (utils/imLot.registerLotReceipt) — หน้านี้แก้วันผลิต/วันหมดอายุ/ล็อตผู้ขาย/หมายเหตุ
 // และเปลี่ยนสถานะ ปกติ / กักกัน / ระงับใช้ (ต้องมีเหตุผล เก็บประวัติใน im_lot_status_log)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const LOT = require('../../utils/imLot');
 const { ymd } = require('../../utils/dateUtil');
 
@@ -46,7 +47,7 @@ const fetchRows = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('im_lot fetchRows:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -77,7 +78,7 @@ const fetchRow = async (req, res) => {
         res.json({ ...lot, balances: balances.rows, status_log: log.rows, documents: docs.rows });
     } catch (err) {
         console.error('im_lot fetchRow:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -118,7 +119,7 @@ const updateRow = async (req, res) => {
         await client.query('ROLLBACK').catch(() => {});
         if (err.status) return res.status(err.status).json({ message: err.message, message_en: err.en });
         console.error('im_lot updateRow:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally { client.release(); }
 };
 
@@ -162,7 +163,7 @@ const fetchAvailable = async (req, res) => {
         res.json(out);
     } catch (err) {
         console.error('im_lot fetchAvailable:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

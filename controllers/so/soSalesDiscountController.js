@@ -10,6 +10,7 @@
 //   ยอดของเอกสารรับคืน/ลดหนี้ติดลบตามยอดขาย (ส่วนลดที่คืนกลับมาด้วยใบลดหนี้ลดยอดส่วนลดลง)
 //   แถวรวม: GROUPING SETS ((rk), ()) — g_row = 1
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { buildBase, DIMS } = require('./soSalesAnalysisController');
 
@@ -57,7 +58,7 @@ const fetchDiscount = async (req, res) => {
         res.json({ row_dim: rowDim, by_salesperson: useSp, rows: r.rows });
     } catch (err) {
         console.error('sales_discount:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

@@ -1,4 +1,5 @@
 // controllers/cm/cmCashFlowStatementController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { addDays, ymd } = require('../../utils/dateUtil');
 const { cmFilteredAccounts } = require('../../utils/cmReportFilter');
@@ -128,7 +129,7 @@ const getStatement = async (req, res) => {
                 closing:      Math.round(sumRow('closing')      * 100) / 100,
             },
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

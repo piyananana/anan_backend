@@ -1,6 +1,7 @@
 // controllers/gl/glAccountController.js
 // อย่าลืม แก้ไข module.exports ในไฟล์นี้เพื่อให้สามารถเข้าถึงฟังก์ชันได้
 
+const { httpStatus } = require('../../utils/httpStatus');
 const xlsx = require('xlsx'); // Import xlsx
 
 // Get Allowed Doc Types (Dropdown) ---
@@ -17,7 +18,7 @@ const getDocTypesByUserId = async (req, res) => {
         const result = await req.dbPool.query(sql, [userId]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

@@ -1,4 +1,5 @@
 // controllers/ar/arAgingReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 const { arReportFilters } = require('../../utils/arReportFilter');
@@ -115,7 +116,7 @@ const getAgingReport = async (req, res) => {
         res.json(Array.from(customerMap.values()));
     } catch (err) {
         console.error('AR Aging Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

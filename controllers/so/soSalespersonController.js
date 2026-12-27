@@ -12,6 +12,7 @@
 //
 // GET /so/sales_salesperson/receipts — รายการรับชำระของพนักงานขายหนึ่งคน (salesperson_key; ว่าง = ไม่ระบุ) สูงสุด 2,000 แถว
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { ints, strs } = require('../../utils/imReportFilter');
 const { buildBase } = require('./soSalesAnalysisController');
@@ -145,7 +146,7 @@ const fetchSalesperson = async (req, res) => {
         res.json({ rows });
     } catch (err) {
         console.error('sales_salesperson:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -178,7 +179,7 @@ const fetchReceipts = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('sales_salesperson/receipts:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

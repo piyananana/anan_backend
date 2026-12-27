@@ -1,5 +1,6 @@
 // controllers/cm/cmBankStatementImportController.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ymd } = require('../../utils/dateUtil');
 const { ensureTables, prevStatement } = require('./cmBankStatementController');
 
@@ -30,7 +31,7 @@ const getProfile = async (req, res) => {
             SELECT settings, updated_by, updated_at FROM cm_bank_statement_import_profile WHERE bank_account_id = $1`,
             [req.params.bank_account_id])).rows[0];
         res.json(r || null);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -155,7 +156,7 @@ const checkImport = async (req, res) => {
         await ensureTables(client);
         const a = await analyze(client, req.body);
         res.json({ summary: a.summary, lines: a.lines });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -226,7 +227,7 @@ const importStatement = async (req, res) => {
         });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 

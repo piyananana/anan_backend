@@ -10,6 +10,7 @@
 //          period_qty / period_net · prev_net · stock_qty / stock_value = คงเหลือปัจจุบัน (im_stock_balance ตามคลัง/สาขาของคลัง)
 //   ตัวกรองลูกค้า/พนักงานขาย/สาขาเอกสาร มีผลกับการขาย — สินค้าที่ไม่มีขายภายใต้ตัวกรองนั้นนับเป็นไม่เคลื่อนไหว
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { imItemFilters, imWarehouseFilters } = require('../../utils/imReportFilter');
 const { buildBase } = require('./soSalesAnalysisController');
@@ -108,7 +109,7 @@ const fetchActivity = async (req, res) => {
         res.json({ date_from: q.date_from, date_to: q.date_to, by_salesperson: c1.useSp, customers: cust.rows, items: items.rows });
     } catch (err) {
         console.error('sales_activity:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

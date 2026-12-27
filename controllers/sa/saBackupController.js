@@ -1,4 +1,5 @@
 // C:\\flutter_project\\aaa_backend\\controllers\\sa\\saBackupController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const saBackupService = require('../../services/saBackupService');
 const { isBackupRunning } = saBackupService; // Import isBackupRunning
 
@@ -85,7 +86,7 @@ const restoreBackup = async (req, res) => {
         res.json(result); // { message, warnings }
     } catch (error) {
         console.error('Error restoring backup:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -120,7 +121,7 @@ const startInstantBackup = async (req, res) => {
         res.json({ message: 'Instant backup started' });
     } catch (error) {
         console.error('Error starting instant backup:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -150,7 +151,7 @@ const restoreFromInstantBackup = async (req, res) => {
         res.json(result); // { message, warnings }
     } catch (error) {
         console.error('Error restoring instant backup:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -173,7 +174,7 @@ const restoreFromUpload = async (req, res) => {
         res.json(result); // { message, warnings }
     } catch (error) {
         console.error('Error restoring from upload:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -182,7 +183,7 @@ const getOverview = async (req, res) => {
         res.json(await saBackupService.overview(req));
     } catch (error) {
         console.error('Error fetching backup overview:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -191,7 +192,7 @@ const setKeep = async (req, res) => {
         res.json(await saBackupService.setKeep(req, req.params.type, req.body.keep));
     } catch (error) {
         console.error('Error setting backup retention:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -281,7 +282,7 @@ module.exports = {
 //         res.json({ message: result });
 //     } catch (error) {
 //         console.error('Error restoring backup:', error);
-//         res.status(500).json({ message: error.message });
+//         res.status(httpStatus(error)).json({ message: error.message });
 //     }
 // };
 
@@ -305,7 +306,7 @@ module.exports = {
 //         res.json({ message: result });
 //     } catch (error) {
 //         console.error('Error deleting file:', error);
-//         res.status(500).json({ message: error.message });
+//         res.status(httpStatus(error)).json({ message: error.message });
 //     }
 // };
 

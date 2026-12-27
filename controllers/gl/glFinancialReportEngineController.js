@@ -1,4 +1,5 @@
 // File: controllers/gl/glFinancialReportEngineController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { loadAccounts, buildAccountIndex, rowSelections, resolveRowAccounts } = require('../../utils/finReportAccounts');
 const { parse: parseFormula, evaluate: evaluateFormula, FormulaError } = require('../../utils/finReportFormula');
 const { drillDown } = require('../../utils/finReportDrill');
@@ -15,7 +16,7 @@ const getReportMasterList = async (req, res) => {
         res.status(200).json(result.rows);
     } catch (err) {
         console.error("Fetch Report Master Error:", err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -726,7 +727,7 @@ const generateFinancialReport = async (req, res) => {
 
     } catch (err) {
         console.error("Report Engine Error:", err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -757,7 +758,7 @@ module.exports = {
 //         res.status(200).json(result.rows);
 //     } catch (err) {
 //         console.error("Fetch Report Master Error:", err);
-//         res.status(500).json({ error: err.message });
+//         res.status(httpStatus(err)).json({ error: err.message });
 //     } finally {
 //         client.release();
 //     }
@@ -981,7 +982,7 @@ module.exports = {
 
 //     } catch (err) {
 //         console.error("Report Engine Error:", err);
-//         res.status(500).json({ error: err.message });
+//         res.status(httpStatus(err)).json({ error: err.message });
 //     } finally {
 //         client.release();
 //     }

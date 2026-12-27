@@ -9,6 +9,7 @@
 // ยอดมาจาก gl_balance_accum (trigger ดูแล, จำนวนเงินเป็นสกุลหลัก) — งวดแรกของปี (period_number ต่ำสุด) = งวดยอดยกมา
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 
 const tableExists = async (client, name) =>
@@ -50,7 +51,7 @@ const fetchBalances = async (req, res) => {
         res.json({ fiscal_year: fy, fiscal_years: await fiscalYears(client), rows: r.rows });
     } catch (err) {
         console.error('gl_account balances:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -200,7 +201,7 @@ const fetchUsageAll = async (req, res) => {
         res.json({ rows: [...out.entries()].map(([account_id, items]) => ({ account_id, items })) });
     } catch (err) {
         console.error('gl_account usage_all:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -252,7 +253,7 @@ const fetchSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('gl_account summary:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -278,7 +279,7 @@ const moveNode = async (req, res) => {
         res.json({ ok: true });
     } catch (err) {
         console.error('gl_account move:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }

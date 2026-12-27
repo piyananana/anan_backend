@@ -1,4 +1,5 @@
 // controllers/ar/arAllowanceRunController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { generateDocNo } = require('./arTransactionController');
@@ -126,7 +127,7 @@ const fetchRows = async (req, res) => {
         );
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -158,7 +159,7 @@ const fetchRow = async (req, res) => {
             reverse_history: await getReverseHistory(req.dbPool, 'ar_allowance_run', id),
         });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -175,7 +176,7 @@ const previewRun = async (req, res) => {
         const adjustmentAmount = Math.round((totalAllowance - priorAllowance) * 100) / 100;
         res.json({ details, total_allowance: totalAllowance, prior_allowance: priorAllowance, adjustment_amount: adjustmentAmount });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -224,7 +225,7 @@ const createRun = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('createRun error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

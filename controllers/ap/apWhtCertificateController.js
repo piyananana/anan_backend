@@ -5,6 +5,7 @@
 //     ปิดเลขที่อัตโนมัติ = ออกทีละใบโดยพิมพ์เลขที่เอง; เลขที่ซ้ำไม่ได้ ข้ามเลขที่มีอยู่แล้ว
 //   ยกเลิก: ต้องระบุเหตุผล เลขเดิมไม่นำกลับมาใช้ ออกใหม่ได้เลขถัดไป
 //   พิมพ์: แบบฟอร์มพิมพ์กลาง แหล่งข้อมูล WHT_CERT (utils/printSourcesWht.js) — ยังไม่ออกเลข = ร่าง (ลายน้ำ)
+const { httpStatus } = require('../../utils/httpStatus');
 const fs = require('fs');
 const path = require('path');
 const running = require('./apWhtCertRunningController');
@@ -109,7 +110,7 @@ const listCertificates = async (req, res) => {
     });
   } catch (e) {
     console.error('listCertificates:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 
@@ -179,7 +180,7 @@ const issueCertificates = async (req, res) => {
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('issueCertificates:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   } finally {
     client.release();
   }
@@ -199,7 +200,7 @@ const cancelCertificate = async (req, res) => {
     res.json(r.rows[0]);
   } catch (e) {
     console.error('cancelCertificate:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 

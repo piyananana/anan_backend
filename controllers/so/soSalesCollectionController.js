@@ -15,6 +15,7 @@
 //   ตัวกรอง: ฝั่งลูกค้า/สาขา/สกุลเงิน/พนักงานขาย (custWhere) · แถวรวม GROUPING SETS ((rk), ()) — g_row = 1
 // GET /so/sales_collection/invoices — ใบแจ้งหนี้ของแถวที่กด (drill_dim/drill_key) ในช่วง พร้อมยอดรับ/คงเหลือ ณ วันสิ้นสุด สูงสุด 2,000 ใบ
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { INV_SHARE, custWhere } = require('./soSalespersonController');
 
 const ROW_DIMS = {
@@ -132,7 +133,7 @@ const fetchCollection = async (req, res) => {
         res.json({ row_dim: rowDim, by_salesperson: useSp, rows });
     } catch (err) {
         console.error('sales_collection:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -178,7 +179,7 @@ const fetchCollectionInvoices = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('sales_collection/invoices:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

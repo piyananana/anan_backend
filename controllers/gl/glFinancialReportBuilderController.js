@@ -1,4 +1,5 @@
 // controllers/gl/glFinancialReportBuilderController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { parse: parseFormula, collectColRefs, collectRowRefs, renumberRowRefs, renumberColRefs, FUNCTIONS } = require('../../utils/finReportFormula');
 const { SEL_TYPES, ACCOUNT_TYPES, loadAccounts, buildAccountIndex, rowSelections, resolveRowAccounts } = require('../../utils/finReportAccounts');
 
@@ -102,7 +103,7 @@ const getReports = async (req, res) => {
         }
         res.status(200).json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -142,7 +143,7 @@ const createReport = async (req, res) => {
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -167,7 +168,7 @@ const updateReport = async (req, res) => {
         );
         res.status(200).json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -199,7 +200,7 @@ const getRows = async (req, res) => {
         }));
         res.status(200).json(result);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -393,7 +394,7 @@ const getAccountMapping = async (req, res) => {
         }));
         res.status(200).json(result);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -428,7 +429,7 @@ const createRow = async (req, res) => {
         await client.query('ROLLBACK').catch(() => {});
         const dup = rowUniqueViolation(err);
         if (dup) return res.status(409).json(dup);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -469,7 +470,7 @@ const updateRow = async (req, res) => {
         await client.query('ROLLBACK').catch(() => {});
         const dup = rowUniqueViolation(err);
         if (dup) return res.status(409).json(dup);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -520,7 +521,7 @@ const reorderRows = async (req, res) => {
         res.status(200).json({ rows: ids.length, formulas_updated: formulasUpdated });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -542,7 +543,7 @@ const deleteRow = async (req, res) => {
         await client.query(`DELETE FROM gl_fin_report_row WHERE id=$1`, [id]);
         res.status(204).send();
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -571,7 +572,7 @@ const createColumn = async (req, res) => {
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -601,7 +602,7 @@ const updateColumn = async (req, res) => {
         );
         res.status(200).json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -614,7 +615,7 @@ const deleteColumn = async (req, res) => {
         await client.query(`DELETE FROM gl_fin_report_column WHERE id=$1`, [id]);
         res.status(204).send();
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -715,7 +716,7 @@ const getReportCols = async (req, res) => {
             `SELECT * FROM gl_fin_report_col WHERE report_id=$1 ORDER BY col_seq_no`, [report_id]);
         res.status(200).json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -737,7 +738,7 @@ const createReportCol = async (req, res) => {
     } catch (err) {
         const dup = uniqueViolation(err);
         if (dup) return res.status(409).json(dup);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -768,7 +769,7 @@ const updateReportCol = async (req, res) => {
     } catch (err) {
         const dup = uniqueViolation(err);
         if (dup) return res.status(409).json(dup);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -836,7 +837,7 @@ const reorderReportCols = async (req, res) => {
         res.status(200).json({ columns: ids.length, formulas_updated: formulasUpdated });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -856,7 +857,7 @@ const deleteReportCol = async (req, res) => {
         await client.query(`DELETE FROM gl_fin_report_col WHERE id=$1`, [id]);
         res.status(204).send();
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

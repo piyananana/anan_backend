@@ -14,6 +14,7 @@
 // พนักงานขาย: จัดแถวหรือกรองตามพนักงานขาย ใช้ v_sales_line_sp (แบ่งยอดตาม share_percent ของเอกสาร) — ยอดรวมทุกคน
 // เท่ายอดขายจริง แต่จำนวนเอกสาร/ลูกค้านับซ้ำได้ถ้าเอกสารมีหลายคน
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalesLineView } = require('../../utils/salesLine');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
 
@@ -149,7 +150,7 @@ const fetchReport = async (req, res) => {
         res.json({ row_dim: rowDim, col_dim: colDim, by_salesperson: useSp, rows: r.rows });
     } catch (err) {
         console.error('sales_analysis:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -178,7 +179,7 @@ const fetchLines = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('sales_analysis/lines:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -227,7 +228,7 @@ const fetchDaily = async (req, res) => {
         res.json({ by_salesperson: useSp, truncated, limit: DAILY_LIMIT, rows: truncated ? r.rows.slice(0, DAILY_LIMIT) : r.rows });
     } catch (err) {
         console.error('sales_daily:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

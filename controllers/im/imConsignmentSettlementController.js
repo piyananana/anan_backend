@@ -7,6 +7,7 @@
 //   - รายการที่ตัดสต็อกแบบอื่น (ตรวจนับขาด เบิกใช้ ฯลฯ) ขึ้นให้ตั้งหนี้ได้ (kind = OTHER) หน้าจอไม่ติ๊กให้
 //   - VAT: เลือกประเภท VAT + เลขที่/วันที่ใบกำกับของผู้ฝากขาย ลงภาษีซื้อ (vt_transaction)
 //   - คืนสินค้าให้ผู้ฝากขาย: เอกสาร IM ประเภท '16' อ้างใบรับฝากขาย ตัดเฉพาะชั้นของใบนั้น (Dr เจ้าหนี้ฝากขาย / Cr สินค้า)
+const { httpStatus } = require('../../utils/httpStatus');
 const { generateDocNo, insertAndPostAdjustment, insertImVtLine, STOCK_BALANCE_KEY } = require('./imTransactionController');
 const { getBaseCurrency } = require('../../utils/baseCurrency');
 const { resolveApAccountId } = require('../../utils/apAccount');
@@ -82,7 +83,7 @@ const fetchApDocTypes = async (req, res) => {
         res.json(r.rows);
     } catch (error) {
         console.error('Error fetching AP doc types for consignment settlement:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 
@@ -96,7 +97,7 @@ const fetchReturnDocTypes = async (req, res) => {
         res.json(r.rows);
     } catch (error) {
         console.error('Error fetching consignment return doc types:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 
@@ -135,7 +136,7 @@ const fetchVendors = async (req, res) => {
         res.json(out);
     } catch (error) {
         console.error('Error fetching consignment vendors:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -170,7 +171,7 @@ const fetchStock = async (req, res) => {
         res.json(r.rows);
     } catch (error) {
         console.error('Error fetching consignment stock:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -403,7 +404,7 @@ const previewSettlement = async (req, res) => {
         });
     } catch (error) {
         if (!error.status) console.error('Error previewing consignment settlement:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -468,7 +469,7 @@ const postSettlement = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error posting consignment settlement:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -557,7 +558,7 @@ const runAction = async (req, res, label, fn) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} consignment settlement:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 const blockError = (b) => ({ message: b.message + (b.ref && b.code !== 'AP_BLOCKED' ? ` (${b.ref})` : ''), code: b.code, ref: b.ref });
@@ -648,7 +649,7 @@ const fetchReturns = async (req, res) => {
         res.json(r.rows);
     } catch (error) {
         console.error('Error fetching consignment returns:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     }
 };
 
@@ -708,7 +709,7 @@ const createReturn = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error creating consignment return:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

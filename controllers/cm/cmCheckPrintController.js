@@ -3,6 +3,7 @@
 //   + ประวัติการพิมพ์ (cm_check_print_log) — พิมพ์ซ้ำต้องมีเหตุผล
 //   + in_checkbook: เลขเช็คอยู่ในช่วงของสมุดเช็คของบัญชีนั้นหรือไม่ (ไม่มีสมุดเช็คเลย = ไม่ตรวจ)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
 
 const ensureLog = async (db) => {
@@ -61,7 +62,7 @@ const getChecks = async (req, res) => {
             WHERE ${wheres.join(' AND ')}
             ORDER BY COALESCE(p.check_date, p.payment_date), p.check_no`, params);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -94,7 +95,7 @@ const logPrint = async (req, res) => {
         res.json({ count: rows.length, reprint: rows.filter((r) => r.printed).length });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -116,7 +117,7 @@ const getPrintLog = async (req, res) => {
              ${wheres.length ? 'WHERE ' + wheres.join(' AND ') : ''}
              ORDER BY l.printed_at DESC, l.id DESC LIMIT 500`, params);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -131,7 +132,7 @@ const getPrintConfig = async (req, res) => {
             ORDER BY is_default DESC, config_name`,
             [bank_account_id]);
         res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

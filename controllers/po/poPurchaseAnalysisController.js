@@ -12,6 +12,7 @@
 //
 // GET /po/purchase_analysis/lines — บรรทัดซื้อของแถวที่กด (drill_dim + drill_key, ตัวกรองชุดเดียวกัน) สูงสุด 2,000 บรรทัด
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensurePurchaseLineView } = require('../../utils/purchaseLine');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
 const { apReportFilters } = require('../../utils/apReportFilter');
@@ -160,7 +161,7 @@ const fetchReport = async (req, res) => {
         res.json({ row_dim: rowDim, col_dim: colDim, rows: r.rows });
     } catch (err) {
         console.error('purchase_analysis:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -193,7 +194,7 @@ const fetchLines = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('purchase_analysis/lines:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -232,7 +233,7 @@ const fetchDaily = async (req, res) => {
         res.json({ truncated, limit: DAILY_LIMIT, rows: truncated ? r.rows.slice(0, DAILY_LIMIT) : r.rows });
     } catch (err) {
         console.error('purchase_daily:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -291,7 +292,7 @@ const fetchPrice = async (req, res) => {
         res.json({ items: items.rows, pairs: pairs.rows, months: months.rows });
     } catch (err) {
         console.error('purchase_price:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -332,7 +333,7 @@ const fetchPriceMatch = async (req, res) => {
         res.json({ truncated, limit: 20000, rows: truncated ? r.rows.slice(0, 20000) : r.rows });
     } catch (err) {
         console.error('price_match:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

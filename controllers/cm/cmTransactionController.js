@@ -8,6 +8,7 @@
 // AR/AP ตอน Post เท่านั้น (ดู postCmReceiptsHelper ใน arTransactionController.js และ
 // postCmPaymentHelper ใน apTransactionController.js) จึงไม่ผ่าน createTransaction/postGlEntry เลย
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { assertGlBalanced } = require('../../utils/glBalance');
@@ -898,7 +899,7 @@ const createTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating cm_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1015,7 +1016,7 @@ const updateTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating cm_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1106,7 +1107,7 @@ const voidTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error voiding cm_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1159,7 +1160,7 @@ const reverseTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error reversing cm_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1201,7 +1202,7 @@ const deleteTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error deleting cm_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1230,7 +1231,7 @@ const approvalAction = (label, okMsg, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} cm_transaction:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -1313,7 +1314,7 @@ const postTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error posting cm_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }

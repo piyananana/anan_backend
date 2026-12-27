@@ -13,6 +13,7 @@
 // query: as_of, quote_date_from/to, quote_statuses (CSV), progress (CSV), salesperson_id, customer_code_from/to,
 //        customer_group_id, branch_ids, item_code_from/to, category_ids, warehouse_ids, include_so, lost_reason_ids (CSV)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalespersonTable } = require('../../utils/docSalesperson');
 
 const { today, ymd } = require('../../utils/dateUtil');
@@ -180,7 +181,7 @@ const fetchReport = async (req, res) => {
         res.status(200).json(rows);
     } catch (error) {
         console.error('Error fetching quote/SO status report:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

@@ -3,6 +3,7 @@
 // ส่วนหมายเหตุของบริษัท (ระเบียบภายใน ฯลฯ) เก็บในฐานข้อมูลของบริษัทนั้น ต่อหน้าจอ (target_path)
 // อ่านได้ทุกคนที่ล็อกอิน · เขียนได้เฉพาะผู้มีสิทธิ์ "แก้ไข" ในเมนูที่ชี้หน้าจอนั้น (developer ได้เสมอ)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { loadUser } = require('../../middlewares/permMiddleware');
 
@@ -38,7 +39,7 @@ const getNote = async (req, res) => {
             updated_at: row?.updated_at || null, can_edit: await canEdit(req, target) });
     } catch (err) {
         console.error('getNote error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -71,7 +72,7 @@ const saveNote = async (req, res) => {
         res.json({ ...row, can_edit: true });
     } catch (err) {
         console.error('saveNote error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

@@ -1,4 +1,5 @@
 // controllers/ar/arMovementReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 const { arReportFilters } = require('../../utils/arReportFilter');
@@ -259,7 +260,7 @@ const getMovementReport = async (req, res) => {
         res.json(customers);
     } catch (err) {
         console.error('AR Movement Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

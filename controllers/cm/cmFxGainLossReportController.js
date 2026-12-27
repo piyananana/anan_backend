@@ -1,5 +1,6 @@
 // controllers/cm/cmFxGainLossReportController.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { cmAccountFilters } = require('../../utils/cmReportFilter'); // ตัวกรองบัญชีมาตรฐาน (2026-12-02)
 
 const getReport = async (req, res) => {
@@ -61,7 +62,7 @@ const getReport = async (req, res) => {
             total_loss:     Math.round(totalLoss    * 100) / 100,
             net_gain_loss:  Math.round(netGainLoss  * 100) / 100,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

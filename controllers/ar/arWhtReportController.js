@@ -8,6 +8,7 @@
  *   date_from, date_to – ช่วงวันที่เอกสาร (YYYY-MM-DD) บังคับ
  *   search             – รหัส/ชื่อลูกค้า เลขผู้เสียภาษี หรือเลขที่หนังสือรับรอง (ไม่บังคับ)
  */
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureArWhtTable } = require('./arTransactionController');
 const { arReportFilters, andJoin, ints } = require('../../utils/arReportFilter');
 const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
@@ -93,7 +94,7 @@ const fetchWhtReport = async (req, res) => {
     res.status(200).json(result.rows);
   } catch (error) {
     console.error('Error fetching AR WHT report:', error);
-    res.status(500).json({ message: error.message || 'Internal server error' });
+    res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
   }
 };
 

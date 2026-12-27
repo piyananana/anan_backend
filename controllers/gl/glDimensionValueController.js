@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/gl/glDimensionValueController.js
 // จัดการ GL Dimension Value (master data สำหรับทุก dimension type)
 
@@ -24,7 +25,7 @@ const fetchRows = async (req, res) => {
         const result = await req.dbPool.query(sql, params);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -37,7 +38,7 @@ const fetchRow = async (req, res) => {
         if (result.rows.length === 0) return res.status(404).json({ error: 'Not found' });
         res.json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -61,7 +62,7 @@ const addRow = async (req, res) => {
         res.status(201).json(result.rows[0]);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ error: 'รหัสซ้ำในประเภทนี้' });
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -93,7 +94,7 @@ const updateRow = async (req, res) => {
         res.json(result.rows[0]);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ error: 'รหัสซ้ำในประเภทนี้' });
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -132,7 +133,7 @@ const deleteRow = async (req, res) => {
         if (result.rows.length === 0) return res.status(404).json({ error: 'ไม่พบข้อมูล' });
         res.json({ message: 'Deleted' });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

@@ -1,4 +1,5 @@
 // controllers/ar/arFxGainLossReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { arDocSalespersonSql, ensureArDocSalesperson } = require('../../utils/docSalesperson');
 const { arReportFilters } = require('../../utils/arReportFilter');
@@ -154,7 +155,7 @@ const getFxGainLossReport = async (req, res) => {
         res.json({ base_currency_code: baseCurrencyCode, rows: groups });
     } catch (err) {
         console.error('AR FX Gain/Loss Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

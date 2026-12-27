@@ -9,6 +9,7 @@
 // มัดจำคงเหลือ = ใบจ่ายมัดจำ (60) ที่ยังไม่ได้หัก (balance_amount_lc)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { BASE_CURRENCY_CODE_SQL } = require('../../utils/baseCurrency');
 
@@ -58,7 +59,7 @@ const fetchBalances = async (req, res) => {
         }));
     } catch (err) {
         console.error('ap_vendor balances error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -149,7 +150,7 @@ const fetchSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ap_vendor summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -186,7 +187,7 @@ const fetchGroupSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ap_vendor_group summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -213,7 +214,7 @@ const fetchYearEndSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('ap_year_end summary error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

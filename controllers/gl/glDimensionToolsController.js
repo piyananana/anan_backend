@@ -7,6 +7,7 @@
 // บรรทัดรายการบัญชีเก็บมิติที่ gl_entry_detail.dim{slot}_id
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { resolveFiscalYear } = require('./glAccountToolsController');
 
 const SLOTS = [1, 2, 3, 4, 5];
@@ -24,7 +25,7 @@ const fetchTypeUsage = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('gl_dimension_type usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -80,7 +81,7 @@ const fetchTypeSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('gl_dimension_type summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -113,7 +114,7 @@ const fetchValueUsage = async (req, res) => {
         res.json(r.rows);
     } catch (err) {
         console.error('gl_dimension_value usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -157,7 +158,7 @@ const fetchValueSummary = async (req, res) => {
         res.json({ fiscal_year: fy, lines_year: tot.lines_year, revenue: tot.revenue, expense: tot.expense, last_used: last, by_account: byAccount, children });
     } catch (err) {
         console.error('gl_dimension_value summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -182,7 +183,7 @@ const moveValue = async (req, res) => {
         res.json({ ok: true });
     } catch (err) {
         console.error('gl_dimension_value move:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

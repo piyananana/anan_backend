@@ -1,4 +1,5 @@
 // File: controllers/gl/glPeriodController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { ymd } = require('../../utils/dateUtil');
 // คิวผู้อนุมัติขอปิดงวดเก็บที่ตารางกลาง doc_approval (utils/docApproval.js, doc_kind 'GL_CLOSE', record_id =
 // gl_period_close_request.id — คิวผูกกับคำขอแต่ละครั้ง) — ตาราง gl_period_close_approval เดิมเลิกใช้แล้ว
@@ -340,7 +341,7 @@ const getCmStatusForDate = async (req, res) => {
         if (!result.rows.length) return res.json({ cm_status: null, message: 'ไม่พบงวดบัญชี' });
         res.json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

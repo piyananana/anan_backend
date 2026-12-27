@@ -8,6 +8,7 @@
 // GET /po/vendor_delivery?date_from&date_to (วันที่ PO) + ตัวกรองผู้ขายมาตรฐาน AP + warehouse_ids + ตัวกรองสินค้า
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { apReportFilters } = require('../../utils/apReportFilter');
@@ -77,7 +78,7 @@ const fetchReport = async (req, res) => {
         res.json({ as_of: today(), truncated, limit: LIMIT, rows });
     } catch (err) {
         console.error('vendor_delivery:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

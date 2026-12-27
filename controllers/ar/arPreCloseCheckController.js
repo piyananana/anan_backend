@@ -7,6 +7,7 @@
 //   กระทบยอด ณ วันสิ้นปี แยกตามบัญชีลูกหนี้ที่เอกสาร AR ใช้ (ar_account_id) — เดิมรวมทุกบัญชีคุมยอด (รวม AP/สินค้า)
 //     AR: ยอดเอกสารเพิ่มหนี้ − ตัดชำระ/ลดหนี้ที่ลงวันที่ถึงสิ้นปี − ใบลดหนี้ที่ยังไม่ตัด + ผลปรับมูลค่า FX ที่ยังไม่กลับรายการ ณ สิ้นปี
 //     GL: ยอดสุทธิของบัญชีเดียวกันในงวดของปีบัญชีนี้ (รวมงวดยกยอด) — แบบเดียวกับงบดุล
+const { httpStatus } = require('../../utils/httpStatus');
 const { ymd } = require('../../utils/dateUtil');
 
 const DR = ['10', '30', '35'];
@@ -140,7 +141,7 @@ const preCloseCheck = async (req, res) => {
         });
     } catch (err) {
         console.error('preCloseCheck error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

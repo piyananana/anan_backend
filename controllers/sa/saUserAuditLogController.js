@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/sa/saUserAuditLogController.js
 
 // Role-visibility hierarchy: key = caller's type, value = types they can see
@@ -103,7 +104,7 @@ const getList = async (req, res) => {
     try {
         await _ensureAuditTable(pool);
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(httpStatus(err)).json({ error: err.message });
     }
 
     const callerType   = await _getCallerType(pool, req);
@@ -191,7 +192,7 @@ const getList = async (req, res) => {
         });
     } catch (err) {
         console.error('auditLog.getList error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -210,7 +211,7 @@ const getUsers = async (req, res) => {
         `, [allowedTypes]);
         res.json(r.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -238,7 +239,7 @@ const getCounts = async (req, res) => {
 
         res.json({ total: totalR.rows[0].cnt, active: activeR.rows[0].cnt });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -259,7 +260,7 @@ const deleteLog = async (req, res) => {
 
         res.json({ deleted: r.rowCount, message: `ลบข้อมูล ${r.rowCount} รายการเรียบร้อย` });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -289,7 +290,7 @@ const getStats = async (req, res) => {
         res.json({ ...r, ...u });
     } catch (err) {
         console.error('auditLog.getStats error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 module.exports.getStats = getStats;

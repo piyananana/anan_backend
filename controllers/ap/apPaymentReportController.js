@@ -1,4 +1,5 @@
 // controllers/ap/apPaymentReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { apReportFilters, ints } = require('../../utils/apReportFilter');
 // รายงานการชำระเงินเจ้าหนี้ — ยอดสรุปตามประเภทการชำระเงิน
@@ -166,7 +167,7 @@ const getPaymentReport = async (req, res) => {
         res.json(vendors);
     } catch (err) {
         console.error('AP Payment Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

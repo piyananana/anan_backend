@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/ap/apYearEndSetupController.js
 // ตั้งค่าบัญชีสำหรับปิดสิ้นปี AP
 // (AP ไม่มีค่าเผื่อหนี้สงสัยจะสูญ — มีเฉพาะ FX account + GL doc type)
@@ -39,7 +40,7 @@ const fetchSetup = async (req, res) => {
         res.json(result.rows[0] || null);
     } catch (err) {
         console.error('ap fetchSetup error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -78,7 +79,7 @@ const upsertSetup = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         console.error('ap upsertSetup error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

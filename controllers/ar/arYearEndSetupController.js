@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/ar/arYearEndSetupController.js
 // ตั้งค่าบัญชีสำหรับปิดสิ้นปี AR + กฎ % สำรองหนี้สงสัยจะสูญ
 
@@ -28,7 +29,7 @@ const fetchSetup = async (req, res) => {
         res.json(result.rows[0] || null);
     } catch (err) {
         console.error('fetchSetup error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -73,7 +74,7 @@ const upsertSetup = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         console.error('upsertSetup error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -85,7 +86,7 @@ const fetchAllowanceRules = async (req, res) => {
         );
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -124,7 +125,7 @@ const saveAllowanceRules = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('saveAllowanceRules error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

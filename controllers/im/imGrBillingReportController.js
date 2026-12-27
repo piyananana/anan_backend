@@ -1,4 +1,5 @@
 // controllers/im/imGrBillingReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { imDocBranchFilter, ints } = require('../../utils/imReportFilter');
 // ตัวกรองเพิ่ม (2026-12-02): vendor_ids / warehouse_ids (หลายรายการ), branch_ids (สาขาของเอกสาร)
@@ -90,7 +91,7 @@ const getGrBillingReport = async (req, res) => {
         res.json(Array.from(vendorMap.values()));
     } catch (err) {
         console.error('IM GR Billing Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

@@ -6,6 +6,7 @@
 //   3) บันทึกผลการยื่น: วันที่ยื่น เลขอ้างอิง เลขที่/วันที่ใบเสร็จรับเงินของกรมสรรพากร ยอดชำระ เงินเพิ่ม เบี้ยปรับ
 //   4) ตรวจความตรงกัน: รายการที่ยื่นแล้วแต่เอกสารถูกแก้/ถอยเป็นร่างภายหลัง (ไม่มีแล้ว หรือยอดไม่ตรง) → แจ้งเตือน
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { queryWhtLines } = require('./apWhtReportController');
 const { ensureWhtCertSchema } = require('./apWhtCertificateController');
 
@@ -225,7 +226,7 @@ const listFilings = async (req, res) => {
     });
   } catch (e) {
     console.error('listFilings:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 
@@ -242,7 +243,7 @@ const getFiling = async (req, res) => {
     res.json({ filing: fixDates({ ...f, nid }), lines: lines.map(fixDates), records, warnings: validate({ ...f, nid }, records) });
   } catch (e) {
     console.error('getFiling:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 
@@ -299,7 +300,7 @@ const createFiling = async (req, res) => {
     await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') return res.status(409).json({ message: 'มีผู้อื่นสร้างแบบยื่นของเดือนนี้พร้อมกัน - กรุณาโหลดใหม่', message_en: 'Another user created a filing at the same time - reload' });
     console.error('createFiling:', e);
-    res.status(e.status || 500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   } finally {
     client.release();
   }
@@ -320,7 +321,7 @@ const downloadFile = async (req, res) => {
     res.json({ ...file, warnings: validate({ ...f, nid }, records) });
   } catch (e) {
     console.error('downloadFile:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 
@@ -354,7 +355,7 @@ const saveReceipt = async (req, res) => {
     res.json({ filing: fixDates(row), diff: r2(paid - (Number(row.total_tax) + surcharge + penalty)) });
   } catch (e) {
     console.error('saveReceipt:', e);
-    res.status(500).json({ message: e.message });
+    res.status(httpStatus(e)).json({ message: e.message });
   }
 };
 
@@ -384,7 +385,7 @@ const cancelFiling = async (req, res) => {
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     if (!e.status) console.error('cancelFiling:', e);
-    res.status(e.status || 500).json({ message: e.message, message_en: e.en });
+    res.status(httpStatus(e)).json({ message: e.message, message_en: e.en });
   } finally {
     client.release();
   }

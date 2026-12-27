@@ -5,6 +5,7 @@
 //   { report: {...}, cols: [...], rows: [{ ..., columns: [...], accounts: [...] }] }
 // id ของแต่ละฐานข้อมูลไม่ติดไปด้วย — สาขาเก็บเป็น branch_code, มิติเก็บเป็น dims: [{ type_code, value_code }]
 // (ตอนนำเข้าหา slot ของมิติจาก type_code ของฐานปลายทาง จึงไม่ขึ้นกับว่ามิติอยู่ช่องที่เท่าไร)
+const { httpStatus } = require('../../utils/httpStatus');
 const fs = require('fs');
 const path = require('path');
 
@@ -118,7 +119,7 @@ const exportReport = async (req, res) => {
         if (!data) return res.status(404).json({ error: 'Report not found' });
         res.status(200).json(data);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -140,7 +141,7 @@ const listTemplates = async (req, res) => {
             return { id, ...(t.template || {}), report_code: t.report.report_code, row_count: t.rows.length };
         }));
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -212,7 +213,7 @@ const importReport = async (req, res) => {
         if (err.code === '23514' || err.code === '22P02' || err.code === '23502') {
             return res.status(400).json({ error: err.message, code: 'INVALID_FILE' });
         }
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

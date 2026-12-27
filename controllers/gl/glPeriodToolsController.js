@@ -6,6 +6,7 @@
 //                                        เลื่อนวันที่ไปตามความยาวปี, ชื่องวดเดิม, สถานะตั้งต้นของตาราง
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { addDays } = require('../../utils/dateUtil');
 
 const MODULES = [
@@ -60,7 +61,7 @@ const fetchYearSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('gl_fiscal_year summary:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }
@@ -123,7 +124,7 @@ const createNextYear = async (req, res) => {
         await client.query('ROLLBACK');
         if (err.code === '23505') return res.status(400).json({ message: 'มีปีบัญชีรหัสนี้อยู่แล้ว' });
         console.error('gl_fiscal_year next:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     } finally {
         client.release();
     }

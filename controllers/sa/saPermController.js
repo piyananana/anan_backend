@@ -4,6 +4,7 @@
 //   GET /perm/denials    การปฏิเสธล่าสุด (?days=7&limit=300&reason=NO_PERM|UNMAPPED)
 //   PUT /perm/setting    { mode: 'log' | 'enforce' }
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const PERM_MAP = require('../../config/permMap.json');
 const { EXEMPT, SENSITIVE_GET, actionOf, UNUSED } = require('../../config/permRules');
 const { allRoutes, ensurePermSchema, getMode, clearDb } = require('../../middlewares/permMiddleware');
@@ -41,7 +42,7 @@ const getOverview = async (req, res) => {
         res.json({ mode, modules, routes });
     } catch (err) {
         console.error('perm overview error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -59,7 +60,7 @@ const getDenials = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('perm denials error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -76,7 +77,7 @@ const updateSetting = async (req, res) => {
         res.json({ mode });
     } catch (err) {
         console.error('perm setting error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

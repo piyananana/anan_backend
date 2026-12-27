@@ -2,6 +2,7 @@
 // ธุรกรรม (รวมยอดยกมาธนาคาร, เช็คลงวันที่ล่วงหน้า, ปิดปี CM) ล้างที่หน้าจอ "ล้างธุรกรรมทุกโมดูล"
 // (saSystemResetController) — ต้องไม่มีธุรกรรมค้างก่อนจึงจะล้างที่นี่ได้
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { transactionTotal, rejectIfTransactions } = require('../../utils/resetGuard');
 
 async function _checkDeveloper(req) {
@@ -145,7 +146,7 @@ const resetMasterData = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error resetting CM master data:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     } finally {
         client.release();
     }

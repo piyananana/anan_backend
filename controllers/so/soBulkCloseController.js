@@ -6,6 +6,7 @@
 //   POST /so_transaction/bulk_close { kind: 'SO' | 'QUOTE', ids, reason, lost_reason_id (QUOTE ที่ยังสั่งไม่ครบ ต้องมี) } — แต่ละใบใน savepoint ของตัวเอง คืนผลรายใบ
 //   GET  /so_transaction/close_log — ประวัติการปิดล่าสุดของใบสั่งขายและใบเสนอราคา
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { soDeliveredSql } = require('../../utils/imLineUom');
 const { ensureSoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { arReportFilters } = require('../../utils/arReportFilter');
@@ -99,7 +100,7 @@ const fetchClosableList = async (req, res) => {
         })));
     } catch (error) {
         console.error('Error fetching closable SO list:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -136,7 +137,7 @@ const fetchExpiredQuotes = async (req, res) => {
         res.status(200).json(r.rows.map(x => ({ ...x, open_value_lc: Math.round(x.open_value_lc * 100) / 100 })));
     } catch (error) {
         console.error('Error fetching expired quotes:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

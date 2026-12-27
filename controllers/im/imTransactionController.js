@@ -3,6 +3,7 @@
 // ที่มีอยู่แล้วแบบ read-only) และโพสต์ GL ตรง (target_module='NONE' ตาม im_gl_account_setup)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureImItemTable } = require('./imItemController');
 const { resolveFactor } = require('../../utils/uom');
 const { normalizeImLines, ensureImLineUomColumns, toBasePrice, lineEffFactor, toDocUnitLines, resolveOrderLineUom } = require('../../utils/imLineUom');
@@ -84,7 +85,7 @@ const imPurchaseDiscountLine = (apSetup, apDocCode, discLc, discFc, description,
         debit_fc: isCredit ? discFc : 0, credit_fc: isCredit ? 0 : discFc,
     };
 };
-const sendImError = (res, error) => res.status(error.status || 500).json({
+const sendImError = (res, error) => res.status(httpStatus(error)).json({
     message: error.message || 'Internal server error',
     ...(error.code === 'CREDIT_LIMIT' ? { code: error.code, credit: error.credit } : {}),
     ...(['OVER_PLAN', 'SHORT', 'BACKFLUSH_SHORT', 'LOT_REQUIRED', 'LOT_EXPIRY_REQUIRED', 'LOT_BLOCKED', 'LOT_EXPIRED',
@@ -3159,7 +3160,7 @@ const fetchRefDims = async (req, res) => {
         res.json(await refDims(req.dbPool, { refMoId: Number(mo_id) || null, refPoId: Number(po_id) || null, refSoId: Number(so_id) || null }));
     } catch (error) {
         console.error('Error fetching ref dims:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 
@@ -4013,7 +4014,7 @@ const postBillingForGrn = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error posting AP/GL billing for im_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -4101,7 +4102,7 @@ const postBillingForDln = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error posting AR/GL billing for im_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -4338,7 +4339,7 @@ const reverseToDraft = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error reversing im_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -4458,7 +4459,7 @@ const voidTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error voiding im_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -4487,7 +4488,7 @@ const deleteTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error deleting im_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -4608,7 +4609,7 @@ const fetchGlAccounts = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching IM GL accounts:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

@@ -1,4 +1,5 @@
 // controllers/ar/arTransactionReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
 const { arReportFilters, strs } = require('../../utils/arReportFilter');
@@ -122,7 +123,7 @@ const getTransactionReport = async (req, res) => {
         res.json(Array.from(custMap.values()));
     } catch (err) {
         console.error('AR Transaction Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

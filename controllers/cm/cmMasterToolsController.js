@@ -3,6 +3,7 @@
 //   GET /cm_bank_account/balances      ยอดคงเหลือ/รายการยังไม่กระทบยอด/เช็คคงเหลือ ของทุกบัญชี (การ์ดแผงซ้าย)
 //   GET /cm_bank_account/:id/summary   ตัวเลขสรุป + บัญชี GL ตามประเภทการชำระเงิน + รายการล่าสุด + สมุดเช็ค
 // ยอดคงเหลือคิดแบบเดียวกับ utils/cmBankBalance.js (ยอดยกมาล่าสุด + เงินเข้า − เงินออก + ผลปรับมูลค่า FX ที่ Post)
+const { httpStatus } = require('../../utils/httpStatus');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { today } = require('../../utils/dateUtil');
 
@@ -67,7 +68,7 @@ const fetchBankBalances = async (req, res) => {
         })));
     } catch (err) {
         console.error('Error fetching cm bank balances:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -181,7 +182,7 @@ const fetchBankSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching cm bank summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -199,7 +200,7 @@ const fetchMethodUsage = async (req, res) => {
         res.json(rows.map((r) => ({ id: Number(r.id), vendor_count: Number(r.n) })));
     } catch (err) {
         console.error('Error fetching payment method usage:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -266,7 +267,7 @@ const fetchMethodSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching payment method summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -317,7 +318,7 @@ const fetchCheckbookAccountSummary = async (req, res) => {
         });
     } catch (err) {
         console.error('Error fetching checkbook summary:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -349,7 +350,7 @@ const fetchCheckbookChecks = async (req, res) => {
         res.json(rows.map((r) => ({ ...r, amount_lc: num(r.amount_lc) })));
     } catch (err) {
         console.error('Error fetching checkbook checks:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -381,7 +382,7 @@ const previewBankFile = async (req, res) => {
         res.json({ lines, vendors_without_bank: noBank });
     } catch (err) {
         console.error('Error previewing bank file:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

@@ -11,6 +11,7 @@
 // สถานะ Draft → Submitted → Approved → Posted / Void / Deleted (utils/docApproval.js kind IM_RECOST)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -177,7 +178,7 @@ const propose = async (req, res) => {
             l.account_code = a.account_code || null; l.account_name_thai = a.account_name_thai || null; l.account_name_eng = a.account_name_eng || null;
         }
         res.json({ from_date: fromDate, totals: r.totals, groups: r.groups.map(({ lines: _l, ...g }) => g), lines, skipped: r.skipped || [] });
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // GET /im_recost/backdated — เอกสารลงย้อนวันที่ของสินค้า AVG (แนะนำวันที่เริ่มคำนวณ)
@@ -185,7 +186,7 @@ const fetchBackdated = async (req, res) => {
     try {
         await ensureRecostSchema(req.dbPool);
         res.json(await RC.backdatedDocs(req.dbPool, { fromDate: `${req.query.from_date || '1900-01-01'}`.slice(0, 10) }));
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── อ่าน ────────────────────────────────────────────────────────────────────
@@ -222,7 +223,7 @@ const fetchDocs = async (req, res) => {
         if (q.date_to) { p.push(`${q.date_to}`.slice(0, 10)); w.push(`h.doc_date <= $${p.length}::date`); }
         if (q.include_deleted !== '1') w.push(`h.status <> 'Deleted'`);
         res.json((await req.dbPool.query(`${HEADER_SQL} ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY h.doc_date DESC, h.id DESC LIMIT 5000`, p)).rows);
-    } catch (e) { console.error('recost docs:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('recost docs:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // การเคลื่อนไหวของสินค้า × คลังในใบหลังโพสต์ (ไม่นับเอกสาร IM ของใบนี้)
@@ -305,7 +306,7 @@ const fetchDoc = async (req, res) => {
         const d = await fullDoc(req.dbPool, req.params.id);
         if (!d) return res.status(404).json({ message: 'ไม่พบใบคำนวณต้นทุนใหม่' });
         res.json(d);
-    } catch (e) { console.error('recost doc:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('recost doc:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── บันทึกร่าง (คิดใหม่ทุกครั้ง เก็บบัญชีฝั่งตรงข้ามที่ผู้ใช้แก้ไว้) ─────────
@@ -341,7 +342,7 @@ const txn = async (req, res, work, status = 200) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error('recost:', e);
-        res.status(e.status || 500).json({ message: e.message, ...(e.code ? { code: e.code } : {}) });
+        res.status(httpStatus(e)).json({ message: e.message, ...(e.code ? { code: e.code } : {}) });
     } finally { client.release(); }
 };
 
@@ -480,7 +481,7 @@ const fetchMyPending = async (req, res) => {
              WHERE h.status = 'Submitted' AND ${DA.myTurnSql('h', '$1', '$2')}
              ORDER BY h.submitted_at DESC NULLS LAST, h.id DESC`, [KIND, userId]);
         res.json(r.rows);
-    } catch (e) { console.error('recost my_pending:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('recost my_pending:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── ตัวอย่าง / โพสต์ ────────────────────────────────────────────────────────
@@ -503,7 +504,7 @@ const previewJournal = async (req, res) => {
         }
         const { journals } = await buildJournals(req.dbPool, h, await loadLines(req.dbPool, h.id));
         res.json({ posted: false, journal: await CA.journalJson(req.dbPool, [...journals.values()].flat()) });
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // มูลค่าคงเหลือของสินค้า × คลังเปลี่ยน delta → ต้นทุนเฉลี่ยใหม่ของคลัง (log ทุกแถวสำหรับถอยตรงตัว)
@@ -640,7 +641,7 @@ const reasonAction = (kind, label, work) => async (req, res) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error(`recost ${kind}:`, e);
-        sendErr(res, e.status || 500, e.message);
+        sendErr(res, httpStatus(e), e.message);
     } finally { client.release(); }
 };
 

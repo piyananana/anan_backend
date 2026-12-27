@@ -1,4 +1,5 @@
 // controllers/gl/glDailyTransactionController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { parseBranchIds, resolvePeriodRange } = require('../../utils/glReportRange');
 
 const getDailyTransactions = async (req, res) => {
@@ -137,7 +138,7 @@ const getDailyTransactions = async (req, res) => {
     res.json(Array.from(headerMap.values()));
   } catch (err) {
     console.error('Daily transaction report error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(httpStatus(err)).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -156,7 +157,7 @@ const getDocTypes = async (req, res) => {
     res.json(result.rows);
   } catch (err) {
     console.error('getDocTypes error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(httpStatus(err)).json({ error: err.message });
   } finally {
     client.release();
   }

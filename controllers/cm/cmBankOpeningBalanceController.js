@@ -1,5 +1,6 @@
 // controllers/cm/cmBankOpeningBalanceController.js
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 
 const ensureTable = async (client) => {
@@ -104,7 +105,7 @@ const fetchRows = async (req, res) => {
             r.items_before_amount = b.amount;
         }
         res.json(rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -125,7 +126,7 @@ const fetchDetail = async (req, res) => {
             items_before: ob ? await itemsBefore(client, id, ob.as_of_date, { list: true }) : [],
             history,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -191,7 +192,7 @@ const upsertRow = async (req, res) => {
         res.json(r.rows[0]);
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -216,7 +217,7 @@ const deleteRow = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 

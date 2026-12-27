@@ -9,6 +9,7 @@
 //   - หลังโพสต์ปิดงวด ห้ามบันทึก/ถอย/ยกเลิกเอกสาร IM ในงวดนั้น (utils/imClosingLock.js)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { fetchSettingRow } = require('./imAccountingSettingController');
 const { getBaseCurrency } = require('../../utils/baseCurrency');
 const { resolveItemModes } = require('../../utils/imAccountingMode');
@@ -415,7 +416,7 @@ const fetchPeriods = async (req, res) => {
         res.status(200).json({ years, fiscal_year_id: fy.id, periods, any_periodic: anyPeriodic });
     } catch (error) {
         console.error('Error fetching im_period_closing periods:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -475,7 +476,7 @@ const calculatePreview = async (req, res) => {
         });
     } catch (error) {
         console.error('Error calculating im_period_closing preview:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -572,7 +573,7 @@ const confirmClose = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error confirming im_period_closing:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
@@ -615,7 +616,7 @@ const undoClose = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error('Error undoing im_period_closing:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

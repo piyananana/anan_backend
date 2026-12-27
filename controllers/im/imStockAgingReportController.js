@@ -8,6 +8,7 @@
 //     อายุจริงของสินค้าถัวเฉลี่ยต้องมีตารางติดตามแยก (งานแยกภายหลัง — user 2026-12-02)
 // ตัวกรองมาตรฐาน IM (utils/imReportFilter.js) — ช่วงอายุจัดคอลัมน์ฝั่งหน้าจอจาก age_days
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureImPriceColumns } = require('../../utils/vatCalc');
 const { reportUom } = require('../../utils/reportUom');
@@ -80,7 +81,7 @@ const getStockAgingReport = async (req, res) => {
         res.json(result.rows);
     } catch (err) {
         console.error('IM Stock Aging Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

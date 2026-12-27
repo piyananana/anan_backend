@@ -9,6 +9,7 @@
 //   - ผู้ขายจริงรายเอกสาร (bill_to_*) ทับผู้ขายเงินสดในใบตั้งหนี้/ใบจ่าย และรายงานภาษีซื้อ
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { deleteBankItems } = require('../../utils/cmBankItems');
 const { resolveReceiptDoc, ensureImGlAccountSetupTable } = require('./imGlAccountSetupController');
@@ -159,7 +160,7 @@ const removeLinkedPayment = async (client, paymentId, removeLinkedBill) => {
 // ───────── ขออนุมัติจ่าย (เมนูเอกสาร IM, คิวแยกตามประเภทเอกสาร, วงเงินอนุมัติจ่าย) ─────────
 const fail = (res, e) => {
     if (!e.status) console.error('im cash purchase approval:', e);
-    res.status(e.status || 500).json({ message: e.message || 'Internal server error' });
+    res.status(httpStatus(e)).json({ message: e.message || 'Internal server error' });
 };
 const lockDoc = async (client, id) => (await client.query(`
     SELECT t.id, t.status, t.doc_code, t.pay_status, t.pay_approval_mode, d.sys_doc_type

@@ -5,6 +5,7 @@
 // - การปิดปีไม่ปิดงวด CM (user 2026-12-02 ข้อ 13) — เป็นการยืนยันและเก็บยอดสิ้นปี
 // - เปิดปีอีกครั้งต้องมีเหตุผล — ประวัติที่ cm_year_end_log
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { runPreCloseChecks } = require('./cmPreCloseCheckController');
 
@@ -82,7 +83,7 @@ const fetchRows = async (req, res) => {
                    ORDER BY y.fiscal_year_id NULLS LAST LIMIT 1) ye ON TRUE
              ORDER BY fy.year_start_date DESC`)).rows;
         res.json(rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -107,7 +108,7 @@ const checkReadiness = async (req, res) => {
             balances: closed && Array.isArray(row.bank_balances) ? row.bank_balances : await snapshotOf(client, checks, fy.year_end_date),
             history,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -149,7 +150,7 @@ const closeYear = async (req, res) => {
         res.json({ success: true, fiscal_year_id: fy.id, account_count: balances.length });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -169,7 +170,7 @@ const reopenYear = async (req, res) => {
         res.json({ success: true });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 

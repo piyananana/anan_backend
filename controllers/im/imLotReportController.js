@@ -3,6 +3,7 @@
 //   GET /im_lot_trace_report  — ติดตามล็อตหรือซีเรียล: ทุกเอกสารที่เคลื่อนไหว (รับจากใคร ส่งให้ใคร โอน เบิก) + ยอดสะสม
 //                               + ผ่านใบสั่งผลิต 1 ระดับ: ล็อตนี้ถูกใช้ผลิตเป็นล็อตอะไร (ไปข้างหน้า) / ผลิตจากวัตถุดิบล็อตอะไร (ย้อนกลับ)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const LOT = require('../../utils/imLot');
 const SER = require('../../utils/imSerial');
 const { ymd } = require('../../utils/dateUtil');
@@ -54,7 +55,7 @@ const getExpiryReport = async (req, res) => {
         res.json(rows.map((r) => ({ ...r, qty: Number(r.qty), value: Number(r.value), days_left: r.days_left == null ? null : Number(r.days_left) })));
     } catch (err) {
         console.error('im_lot_expiry_report:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -162,7 +163,7 @@ const getTraceReport = async (req, res) => {
         res.json({ mode: 'LOT', results });
     } catch (err) {
         console.error('im_lot_trace_report:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

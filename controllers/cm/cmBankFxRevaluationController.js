@@ -5,6 +5,7 @@
 //   REVERSING = กลับรายการอัตโนมัติ: โพสต์รายการบัญชีกลับในวันที่ reversal_date (ต้นงวดถัดไป) — ยอด CM นับผลปรับ
 //               เฉพาะช่วง revaluation_date ≤ วันที่ < reversal_date (utils/cmBankBalance.js) และไม่เป็นจุดตั้งต้นหลังกลับรายการ
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today: todayYmd, ymd } = require('../../utils/dateUtil');
 const { BASE_CURRENCY_CODE_SQL, getBaseCurrency, getBaseCurrencyCode } = require('../../utils/baseCurrency');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -155,7 +156,7 @@ const getOutstandingCurrencies = async (req, res) => {
                    ORDER BY r.revaluation_date DESC, r.id DESC LIMIT 1) lr ON TRUE
              WHERE c.currency_code = ANY($1::text[]) ORDER BY c.currency_code`, [Array.from(codes), as_of_date])).rows;
         res.json(rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -250,7 +251,7 @@ const fetchRows = async (req, res) => {
         const result = await client.query(
             `${BASE_SELECT} ${where} ORDER BY r.revaluation_date DESC, r.id DESC`, params);
         res.json(result.rows);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -290,7 +291,7 @@ const fetchRow = async (req, res) => {
         Object.assign(row, await computeRevalBlocks(client, req.params.id));
         row.reverse_history = await getReverseHistory(client, 'cm_bank_fx_revaluation', req.params.id);
         res.json(row);
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -305,7 +306,7 @@ const previewLines = async (req, res) => {
         const r = await calcLines(client, revaluation_date, rates, exclude_id ? Number(exclude_id) : null);
         const journal = await withAccountNames(client, buildJournal(r.lines, fx_gain_account_id || null, fx_loss_account_id || null, revaluation_date));
         res.json({ ...r, journal });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 
@@ -366,7 +367,7 @@ const createRow = async (req, res) => {
         res.status(201).json(result.rows[0]);
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -407,7 +408,7 @@ const updateRow = async (req, res) => {
         res.json(result.rows[0]);
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -576,7 +577,7 @@ const postRow = async (req, res) => {
         res.json({ ...result.rows[0], message: `Post GL สำเร็จ (${glDocNo}${revDocNo ? `, กลับรายการ ${revDocNo}` : ''})` });
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 
@@ -600,7 +601,7 @@ const runAction = async (req, res, label, fn) => {
     } catch (e) {
         await client.query('ROLLBACK');
         console.error(`cm bank fx ${label} error:`, e);
-        res.status(500).json({ error: e.message });
+        res.status(httpStatus(e)).json({ error: e.message });
     } finally { client.release(); }
 };
 const blockErr = (b) => ({ message: b.message, code: b.code, ref: b.ref });

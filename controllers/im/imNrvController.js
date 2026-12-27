@@ -19,6 +19,7 @@
 // สถานะ Draft → Submitted → Approved → Posted / Void / Deleted (utils/docApproval.js kind IM_NRV)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { makeEnsureOnce } = require('../../utils/schemaOnce');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
@@ -191,7 +192,7 @@ const fetchProposal = async (req, res) => {
         await ensureNrvSchema(req.dbPool);
         const prev = await lastPosted(req.dbPool, wh, b.id ? Number(b.id) : null);
         res.json({ prev_doc: prev, lines: await proposeLines(req.dbPool, { warehouseId: wh, asOf, p: params(b), exceptId: b.id ? Number(b.id) : null }) });
-    } catch (e) { console.error('nrv propose:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('nrv propose:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── อ่าน ────────────────────────────────────────────────────────────────────
@@ -223,7 +224,7 @@ const fetchDocs = async (req, res) => {
         if (q.date_to) { p.push(`${q.date_to}`.slice(0, 10)); w.push(`h.doc_date <= $${p.length}::date`); }
         if (q.include_deleted !== '1') w.push(`h.status <> 'Deleted'`);
         res.json((await req.dbPool.query(`${HEADER_SQL} ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY h.doc_date DESC, h.id DESC LIMIT 5000`, p)).rows);
-    } catch (e) { console.error('nrv docs:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('nrv docs:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const isLatest = async (db, h) => {
@@ -284,7 +285,7 @@ const fetchDoc = async (req, res) => {
         const d = await fullDoc(req.dbPool, req.params.id);
         if (!d) return res.status(404).json({ message: 'ไม่พบใบทบทวนค่าเผื่อสินค้าลดมูลค่า' });
         res.json(d);
-    } catch (e) { console.error('nrv doc:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('nrv doc:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── บันทึกร่าง ──────────────────────────────────────────────────────────────
@@ -327,7 +328,7 @@ const txn = async (req, res, work, status = 200) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error('nrv:', e);
-        res.status(e.status || 500).json({ message: e.message });
+        res.status(httpStatus(e)).json({ message: e.message });
     } finally { client.release(); }
 };
 
@@ -457,7 +458,7 @@ const fetchMyPending = async (req, res) => {
              WHERE h.status = 'Submitted' AND ${DA.myTurnSql('h', '$1', '$2')}
              ORDER BY h.submitted_at DESC NULLS LAST, h.id DESC`, [KIND, userId]);
         res.json(r.rows);
-    } catch (e) { console.error('nrv my_pending:', e); res.status(500).json({ message: e.message }); }
+    } catch (e) { console.error('nrv my_pending:', e); res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 // ── ตัวอย่าง / โพสต์ ────────────────────────────────────────────────────────
@@ -476,7 +477,7 @@ const previewJournal = async (req, res) => {
         const { plans, prev } = await planDoc(req.dbPool, h);
         const { lines, total } = await buildJournal(req.dbPool, h, plans);
         res.json({ posted: false, total_change: total, prev_doc: prev, journal: await CA.journalJson(req.dbPool, lines) });
-    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 const postDoc = (req, res) => txn(req, res, async (client) => {
@@ -528,7 +529,7 @@ const reasonAction = (kind, label, work) => async (req, res) => {
     } catch (e) {
         await client.query('ROLLBACK').catch(() => {});
         if (!e.status) console.error(`nrv ${kind}:`, e);
-        sendErr(res, e.status || 500, e.message);
+        sendErr(res, httpStatus(e), e.message);
     } finally { client.release(); }
 };
 
@@ -583,7 +584,7 @@ const fetchBalance = async (req, res) => {
         const p = await lastPosted(req.dbPool, wh);
         const total = p ? Number((await req.dbPool.query(`SELECT COALESCE(SUM(allowance), 0) AS t FROM im_nrv_line WHERE header_id = $1`, [p.id])).rows[0].t) : 0;
         res.json({ doc: p, total_allowance: r2(total) });
-    } catch (e) { res.status(500).json({ message: e.message }); }
+    } catch (e) { res.status(httpStatus(e)).json({ message: e.message }); }
 };
 
 module.exports = {

@@ -1,6 +1,7 @@
 // controllers/ap/apCreditLimitReportController.js
 // รายงานวงเงินคงเหลือผู้ขาย (เหมือน AR แต่ใช้ credit_limit จาก ap_vendor)
 // แบบใหม่ 2026-12-02: ตัวกรองผู้ขายมาตรฐาน (ระดับผู้ขาย: ไม่มีสาขา, สกุลเงินของผู้ขาย) + รวมเพิ่มหนี้ใบแจ้งหนี้ (55)
+const { httpStatus } = require('../../utils/httpStatus');
 const { apReportFilters } = require('../../utils/apReportFilter');
 
 const getCreditLimitReport = async (req, res) => {
@@ -112,7 +113,7 @@ const getCreditLimitReport = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('AP Credit Limit Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

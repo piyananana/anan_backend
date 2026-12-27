@@ -5,6 +5,7 @@
 //   GET /po/commitments    ภาระผูกพันจาก PO ค้างรับ ณ วันนี้: มูลค่าค้างรับ + วันที่คาดว่าต้องจ่าย
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensurePoPriceColumns, netUnitPriceSql } = require('../../utils/vatCalc');
 const { apReportFilters } = require('../../utils/apReportFilter');
@@ -66,7 +67,7 @@ const fetchCycleTime = async (req, res) => {
         send(res, r.rows);
     } catch (err) {
         console.error('cycle_time:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -103,7 +104,7 @@ const fetchPaymentTerms = async (req, res) => {
         send(res, r.rows);
     } catch (err) {
         console.error('payment_terms:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 
@@ -156,7 +157,7 @@ const fetchCommitments = async (req, res) => {
         send(res, rows);
     } catch (err) {
         console.error('commitments:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

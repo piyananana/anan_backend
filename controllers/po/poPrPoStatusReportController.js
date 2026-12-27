@@ -11,6 +11,7 @@
 //        category_ids, warehouse_ids, include_po, po_date_from/to
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { today, ymd } = require('../../utils/dateUtil');
 const { ensureDocApprovalSchema } = require('../../utils/docApproval');
 const { imItemFilters, ints, strs } = require('../../utils/imReportFilter');
@@ -153,7 +154,7 @@ const fetchReport = async (req, res) => {
         res.status(200).json(rows);
     } catch (error) {
         console.error('Error fetching PR/PO status report:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 

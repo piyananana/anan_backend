@@ -6,6 +6,7 @@
 // GET /po/receiving_inspection?date_from&date_to + ตัวกรองผู้ขายมาตรฐาน AP + warehouse_ids + ตัวกรองสินค้า
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const { apReportFilters } = require('../../utils/apReportFilter');
 const { imItemFilters, ints } = require('../../utils/imReportFilter');
 const { ensurePoInspectionSchema, INSPECT_TYPES } = require('../../utils/poInspection');
@@ -70,7 +71,7 @@ const fetchReport = async (req, res) => {
         res.json({ truncated, limit: LIMIT, rows });
     } catch (err) {
         console.error('receiving_inspection:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

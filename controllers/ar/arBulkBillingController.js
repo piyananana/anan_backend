@@ -10,6 +10,7 @@ const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 // ─── copy from arTransactionController: generateDocNo ─────────────────────────
 // เลขที่เอกสาร: ตัวสร้างกลาง ข้ามเลขที่ใช้แล้ว (utils/docNumber.js, user 2026-11-29)
+const { httpStatus } = require('../../utils/httpStatus');
 const generateDocNo = (client, docId, date, branchId = null) => require('../../utils/docNumber').generateDocNo(client, docId, date, branchId);
 
 // ─── Main controller ──────────────────────────────────────────────────────────
@@ -167,7 +168,7 @@ const createBulkBilling = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('Bulk billing error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -208,7 +209,7 @@ const getBcDocTypes = async (req, res) => {
         res.json(result.rows);
     } catch (err) {
         console.error('BC doc types error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

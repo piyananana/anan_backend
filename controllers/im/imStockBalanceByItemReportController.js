@@ -3,6 +3,7 @@
 // คำนวณจาก utils/imReportFilter.js IM_STOCK_MOVES (ไม่อ่าน im_stock_balance ซึ่งเก็บแค่ยอดปัจจุบัน) — รวมยอดยกมาที่นำเข้า
 // (แก้ 2026-12-02) + ตัวกรองมาตรฐาน IM; ตัวกรองยอด balance = CSV ของ pos / neg / zero (ค่าเริ่มต้น pos,neg)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureImPriceColumns } = require('../../utils/vatCalc');
 const { reportUom } = require('../../utils/reportUom');
@@ -55,7 +56,7 @@ const getStockBalanceByItemReport = async (req, res) => {
         res.json(result.rows);
     } catch (err) {
         console.error('IM Stock Balance By Item Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

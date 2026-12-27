@@ -1,4 +1,5 @@
 // controllers/ar/arBillingStatusReportController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { arReportFilters } = require('../../utils/arReportFilter');
 const { ensureArDocSalesperson } = require('../../utils/docSalesperson');
@@ -136,7 +137,7 @@ const getBillingStatusReport = async (req, res) => {
         res.json(result);
     } catch (err) {
         console.error('AR Billing Status Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

@@ -3,6 +3,7 @@
 //   layout: 'A' (แบ่งซ้าย-ขวา) | 'B' (การ์ดกลางจอ), ชื่อระบบ/คำโปรย ไทย-อังกฤษ, โลโก้ระบบ, รูปพื้นหลัง (แบบ B; ไม่มี = ไล่สีเขียว-ทอง)
 // เก็บเป็นไฟล์บนเซิร์ฟเวอร์: ค่าตั้ง uploads/system/login_branding.json, รูป public/system/
 // GET เปิดสาธารณะ (หน้าล็อกอินยังไม่มี token), PUT เฉพาะผู้พัฒนาระบบ (requireDeveloper ที่ route)
+const { httpStatus } = require('../../utils/httpStatus');
 const fs = require('fs');
 const path = require('path');
 
@@ -141,7 +142,7 @@ const saveBranding = async (req, res) => {
         res.json(toResponse(next));
     } catch (err) {
         console.error('saveBranding error:', err);
-        res.status(500).json({ message: err.message });
+        res.status(httpStatus(err)).json({ message: err.message });
     }
 };
 

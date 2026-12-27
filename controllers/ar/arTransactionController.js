@@ -1,4 +1,5 @@
 // controllers/ar/arTransactionController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today: todayYmd } = require('../../utils/dateUtil');
 const { nettingLockOf, nettingLockMessage } = require('../../utils/arApNetting');
 const { syncPartyBankItems, voidBankItems, deleteBankItems, bankItemsClearedSql, ensureBankItemColumns } = require('../../utils/cmBankItems');
@@ -25,7 +26,7 @@ const checkArCreditForPost = async (client, header, id, row) => {
         excludeArId: id || 0, row,
     });
 };
-const sendArError = (res, err) => res.status(err.status || 500).json({
+const sendArError = (res, err) => res.status(httpStatus(err)).json({
     error: err.message, ...(err.code ? { code: err.code, credit: err.credit } : {}),
 });
 
@@ -1800,7 +1801,7 @@ const voidTransaction = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('Error voiding ar_transaction:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -1858,7 +1859,7 @@ const reverseTransaction = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('Error reversing ar_transaction:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -1901,7 +1902,7 @@ const deleteTransaction = async (req, res) => {
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('Error deleting ar_transaction:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }
@@ -1984,7 +1985,7 @@ const fetchRows = async (req, res) => {
         const result = await req.dbPool.query(sql, params);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2075,7 +2076,7 @@ const fetchRow = async (req, res) => {
             cash_sale: cashSale,
         });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2149,7 +2150,7 @@ const fetchOpenInvoices = async (req, res) => {
         `, [customer_id]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2176,7 +2177,7 @@ const fetchOpenAdvances = async (req, res) => {
         `, [customer_id]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2201,7 +2202,7 @@ const fetchOpenAdvancesForRefund = async (req, res) => {
         `, [customer_id]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2225,7 +2226,7 @@ const fetchOpenCreditNotes = async (req, res) => {
         `, [customer_id]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2253,7 +2254,7 @@ const fetchInvoiceBillingSummary = async (req, res) => {
         `, [customer_id]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2308,7 +2309,7 @@ const fetchBillCollectionByDocNo = async (req, res) => {
         `, [bcId]);
         res.json({ header: hRes.rows[0], details: [], applies: appliesRes.rows, payments: [] });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

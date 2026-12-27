@@ -1,4 +1,5 @@
 // controllers/cm/cmReceiptController.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { checkCmPeriodOpen } = require('./cmPeriodCheckHelper');
@@ -144,7 +145,7 @@ const clearReceipt = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -173,7 +174,7 @@ const unclearReceipt = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(err.status || 500).json({ error: err.message, code: err.code || null });
+        res.status(httpStatus(err)).json({ error: err.message, code: err.code || null });
     } finally { client.release(); }
 };
 
@@ -211,7 +212,7 @@ const bounceReceipt = async (req, res) => {
         res.json(await fetchById(client, id));
     } catch (err) {
         await client.query('ROLLBACK');
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally { client.release(); }
 };
 

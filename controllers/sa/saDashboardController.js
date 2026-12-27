@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/sa/saDashboardController.js
 
 // GET /api/sa/dashboard/stats
@@ -46,7 +47,7 @@ const getStats = async (req, res) => {
         });
     } catch (err) {
         console.error('Dashboard stats error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -85,7 +86,7 @@ const getDbSize = async (req, res) => {
         });
     } catch (err) {
         console.error('Dashboard db_size error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -146,7 +147,7 @@ const getHomeKpi = async (req, res) => {
         });
     } catch (err) {
         console.error('getHomeKpi error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 

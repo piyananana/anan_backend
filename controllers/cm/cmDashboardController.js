@@ -5,6 +5,7 @@
 //     — เดิมวงเงินเป็น 0 เสมอ (ไม่มีช่อง) ทำให้คงเหลือติดลบ
 //   เช็คครบกำหนดใน 7 วัน (เช็คล่วงหน้า + เช็ครับ/จ่ายรอเคลียร์), แจ้งเตือนสองภาษาพร้อมเมนูที่ต้องเปิด
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { bankBalanceLc } = require('../../utils/cmBankBalance');
 const { getBaseCurrency } = require('../../utils/baseCurrency');
 const { ensureBankItemColumns } = require('../../utils/cmBankItems');
@@ -163,7 +164,7 @@ const getDashboard = async (req, res) => {
             alerts,
             recent_transactions: recent,
         });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { res.status(httpStatus(err)).json({ error: err.message }); }
     finally { client.release(); }
 };
 

@@ -2,6 +2,7 @@
 // เก็บข้อมูลหลัก/การตั้งค่าทั้งหมดไว้ (ผังบัญชี, ลูกค้า, ผู้ขาย, สินค้า, BOM, บัญชีธนาคาร, ผู้ใช้, เมนู, งวดบัญชี ฯลฯ)
 // ข้อมูลหลักของแต่ละโมดูลล้างที่หน้าจอล้างข้อมูลรายโมดูล ซึ่งต้องล้างธุรกรรมที่หน้าจอนี้ก่อน
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const fs   = require('fs');
 const path = require('path');
 
@@ -39,7 +40,7 @@ const getCounts = async (req, res) => {
         res.json({ confirm_text: CONFIRM_TEXT, groups, doc_numbers: docNumbers, checkbooks });
     } catch (error) {
         console.error('Error getting system reset counts:', error);
-        res.status(500).json({ message: error.message });
+        res.status(httpStatus(error)).json({ message: error.message });
     }
 };
 

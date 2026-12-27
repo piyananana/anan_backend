@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 const { assertGlBalanced } = require('../../utils/glBalance');
 const { assertApplies } = require('../../utils/applyGuard');
@@ -1547,7 +1548,7 @@ const fetchRemittanceAdviceByDocNo = async (req, res) => {
         `, [raId]);
         res.json({ ...hRes.rows[0], details: [], applies: appliesRes.rows, payments: [] });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -1771,7 +1772,7 @@ const createTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating ap_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error', code: error.code });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error', code: error.code });
     } finally {
         client.release();
     }
@@ -1923,7 +1924,7 @@ const updateTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating ap_transaction:', error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error', code: error.code });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error', code: error.code });
     } finally {
         client.release();
     }
@@ -1955,7 +1956,7 @@ const approvalAction = (label, okMsg, work) => async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         if (!error.status) console.error(`Error ${label} ap_transaction:`, error);
-        res.status(error.status || 500).json({ message: error.message || 'Internal server error', ...(error.code ? { code: error.code } : {}) });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error', ...(error.code ? { code: error.code } : {}) });
     } finally {
         client.release();
     }
@@ -2077,7 +2078,7 @@ const postTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error posting ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -2205,7 +2206,7 @@ const voidTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error voiding ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -2268,7 +2269,7 @@ const reverseTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error reversing ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }
@@ -2315,7 +2316,7 @@ const deleteTransaction = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error deleting ap_transaction:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally {
         client.release();
     }

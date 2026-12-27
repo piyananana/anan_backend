@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 const { ensureSalespersonTable } = require('../../utils/docSalesperson');
 const { arReportFilters } = require('../../utils/arReportFilter');
 // controllers/ar/arCreditLimitReportController.js
@@ -147,7 +148,7 @@ const getCreditLimitReport = async (req, res) => {
         res.json(rows);
     } catch (err) {
         console.error('AR Credit Limit Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

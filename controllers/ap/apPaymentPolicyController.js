@@ -1,4 +1,5 @@
 // controllers/ap/apPaymentPolicyController.js — นโยบายการจ่าย (ApPaymentPolicyScreen) — ตรรกะอยู่ที่ utils/apPaymentPolicy.js
+const { httpStatus } = require('../../utils/httpStatus');
 const { PRESETS, loadPaymentPolicy, savePaymentPolicy } = require('../../utils/apPaymentPolicy');
 
 // GET /api/ap/ap_payment_policy — นโยบายปัจจุบัน + ชุดค่าเริ่มต้นของแต่ละระดับ + รายชื่อผู้ปล่อยจ่าย
@@ -7,7 +8,7 @@ const fetchPolicy = async (req, res) => {
     res.json({ ...(await loadPaymentPolicy(req.dbPool)), presets: PRESETS });
   } catch (err) {
     console.error('ap fetchPolicy error:', err);
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -19,7 +20,7 @@ const savePolicy = async (req, res) => {
     res.json({ ...saved, presets: PRESETS, message: 'บันทึกนโยบายการจ่ายสำเร็จ' });
   } catch (err) {
     if (!err.status) console.error('ap savePolicy error:', err);
-    res.status(err.status || 500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -33,7 +34,7 @@ const fetchUsers = async (req, res) => {
     res.json(rows);
   } catch (err) {
     console.error('ap fetchUsers error:', err);
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 

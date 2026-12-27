@@ -1,3 +1,4 @@
+const { httpStatus } = require('../../utils/httpStatus');
 // controllers/gl/glAdjustingTemplateController.js
 
 const fetchRows = async (req, res) => {
@@ -17,7 +18,7 @@ const fetchRows = async (req, res) => {
     `);
     res.status(200).json(result.rows);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 
@@ -33,7 +34,7 @@ const addRow = async (req, res) => {
         default_amount || 0, is_active !== false, sort_order || 0]);
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(httpStatus(err)).json({ message: err.message });
   }
 };
 

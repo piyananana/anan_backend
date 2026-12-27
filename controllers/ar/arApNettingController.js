@@ -8,6 +8,7 @@
 //   เฉพาะเอกสารสกุลเงินหลัก (หักกลบเอกสารต่างประเทศต้องคิดกำไร/ขาดทุนอัตราแลกเปลี่ยน — ยังไม่รองรับ)
 'use strict';
 
+const { httpStatus } = require('../../utils/httpStatus');
 const DA = require('../../utils/docApproval');
 const { KIND, OPEN, ensureNettingSchema } = require('../../utils/arApNetting');
 const { unlinkedPairSuggestions } = require('../../utils/partyLink');
@@ -28,7 +29,7 @@ const AP_TYPES = `('10','50')`; // ใบตั้งหนี้ / ใบเพ
 
 const errOut = (res, err, label) => {
     if (!err.status) console.error(`Error ${label} ar_ap_netting:`, err);
-    res.status(err.status || 500).json({ error: err.message, message: err.message || 'Internal server error' });
+    res.status(httpStatus(err)).json({ error: err.message, message: err.message || 'Internal server error' });
 };
 const dateStr = (d) => (d instanceof Date ? ymd(d) : d);
 

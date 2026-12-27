@@ -5,6 +5,7 @@
 // การจับกลุ่ม รับ/จ่าย/เบิก/โอน/ปรับ ยึดจาก sys_doc_type (ดู project memory pattern_im_stock_movement_report)
 // ยอดยกมา = SUM ก่อน date_from — สินค้าที่มียอดยกมาแต่ไม่มีรายการในช่วงก็แสดง (การ์ดว่าง)
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const { today } = require('../../utils/dateUtil');
 const { ensureImPriceColumns } = require('../../utils/vatCalc');
 const { reportUom } = require('../../utils/reportUom');
@@ -81,7 +82,7 @@ const getStockMovementReport = async (req, res) => {
         res.json(result.rows.map(row => ({ ...row, bucket: row.sys_doc_type ? bucketOf(row.sys_doc_type) : null })));
     } catch (err) {
         console.error('IM Stock Movement Report error:', err);
-        res.status(500).json({ error: err.message });
+        res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
     }

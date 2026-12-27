@@ -3,6 +3,7 @@
 // public/attachments/<database>/<module_code>/<entity_id>/ แยกตามชื่อฐานข้อมูล เพราะ backend เดียวใช้ร่วมกันหลาย
 // tenant (anandev/anansqa) แต่ระบบไฟล์ไม่ได้แยก pool ตาม DB เหมือนข้อมูลใน DB เอง จึงต้องกันชนกันเองตรงนี้
 'use strict';
+const { httpStatus } = require('../../utils/httpStatus');
 const fs = require('fs');
 const path = require('path');
 
@@ -62,7 +63,7 @@ const uploadAttachment = async (req, res) => {
         res.status(201).json(row);
     } catch (error) {
         console.error('Error uploading attachment:', error);
-        res.status(500).json({ message: error.message || 'Internal server error' });
+        res.status(httpStatus(error)).json({ message: error.message || 'Internal server error' });
     } finally { client.release(); }
 };
 
