@@ -587,6 +587,7 @@ const finalizeRun = async (req, res) => {
                 const vDed = deductions.filter(d => Number(d.vendor_id) === Number(vendorId));
                 const whtDed = vDed.filter(d => d.kind === 'WHT');
                 const advDed = vDed.filter(d => d.kind === 'ADVANCE');
+                const cnDed = vDed.filter(d => d.kind === 'CN');
                 // ยอดเงินออกจริง = ยอดจ่ายใบตั้งหนี้ - หัก ณ ที่จ่าย - หักมัดจำ (ใบจ่ายชำระเก็บยอดสุทธิที่ total_amount)
                 const totalLc = r2(grossLc - vDed.reduce((s, d) => s + Number(d.amount_lc || 0), 0));
                 const docDate = run.payment_date || run.run_date;
@@ -598,6 +599,14 @@ const finalizeRun = async (req, res) => {
                         throw new Error(`ใบมัดจำ ${d.advance_doc_no || d.advance_id} คงเหลือไม่พอหัก ${Number(d.amount_lc).toLocaleString('en-US', { minimumFractionDigits: 2 })} — ถอยใบขออนุมัติจ่ายเป็นร่างแล้วแก้รายการหัก`);
                     }
                     advRates.set(d.advance_id, a.rate || 1);
+                }
+                // ใบลดหนี้ต้องยังเหลือพอ ณ ตอนส่งชำระ (อาจถูกหักที่หน้าธุรกรรมเจ้าหนี้ไปหลังอนุมัติ)
+                for (const d of cnDed) {
+                    const c = (await req.dbPool.query(`SELECT doc_no, status, balance_amount_lc::float AS bal, exchange_rate::float AS rate FROM ap_transaction WHERE id=$1`, [d.advance_id])).rows[0];
+                    if (!c || c.status !== 'Posted' || c.bal < Number(d.amount_lc) - 0.005) {
+                        throw new Error(`ใบลดหนี้ ${d.advance_doc_no || d.advance_id} คงเหลือไม่พอหัก ${Number(d.amount_lc).toLocaleString('en-US', { minimumFractionDigits: 2 })} — ถอยใบขออนุมัติจ่ายเป็นร่างแล้วแก้รายการหัก`);
+                    }
+                    advRates.set(d.advance_id, c.rate || 1);
                 }
 
                 const header = {
@@ -630,6 +639,13 @@ const finalizeRun = async (req, res) => {
                         applied_amount_lc: Number(d.amount_lc),
                         applied_amount_fc: r2(Number(d.amount_lc) / (advRates.get(d.advance_id) || 1)),
                         apply_type: 'advance',
+                    })),
+                    // หักใบลดหนี้ — ยอดสกุลเงินของใบลดหนี้ = ยอดบาท / อัตราของใบลดหนี้
+                    ...cnDed.map(d => ({
+                        applied_to_id: d.advance_id,
+                        applied_amount_lc: Number(d.amount_lc),
+                        applied_amount_fc: r2(Number(d.amount_lc) / (advRates.get(d.advance_id) || 1)),
+                        apply_type: 'cn',
                     })),
                 ];
                 const whts = whtDed.map(d => ({
@@ -740,7 +756,8 @@ const fetchDeductionOptions = async (req, res) => {
     if (!vendorId) return res.status(400).json({ message: 'ต้องระบุ vendor_id' });
     try {
         const runId = parseInt(req.query.run_id, 10) || null;
-        res.status(200).json({ wht_types: await RD.whtTypes(req.dbPool), advances: await RD.openAdvances(req.dbPool, vendorId, runId) });
+        res.status(200).json({ wht_types: await RD.whtTypes(req.dbPool), advances: await RD.openAdvances(req.dbPool, vendorId, runId),
+                                credit_notes: await RD.openCreditNotes(req.dbPool, vendorId, runId) });
     } catch (error) {
         console.error('Error fetching deduction options:', error);
         res.status(500).json({ message: error.message || 'Internal server error' });

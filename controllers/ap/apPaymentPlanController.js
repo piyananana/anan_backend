@@ -208,7 +208,31 @@ const buildProposal = async (db, scheduleId, payDate) => {
     SELECT id, run_number, status FROM ap_payment_run
      WHERE schedule_id = $1 AND payment_date = $2::date AND status NOT IN ('Void', 'Deleted') ORDER BY id LIMIT 1`, [s.id, payDate])).rows[0] || null;
   const total = r2(items.reduce((t, r) => t + r.balance_amount_lc, 0));
-  return { schedule: s, pay_date: payDate, cutoff, items, excluded, total, bank, existing };
+  // ใบลดหนี้ที่ยังหักได้ของผู้ขายในข้อเสนอ (ไม่รวมที่ใบขออนุมัติจ่ายอื่นกันไว้) — สร้างใบแล้วหักให้อัตโนมัติ (เลือกปิดได้)
+  const vendorIds = [...new Set(items.map((r) => r.vendor_id))];
+  const creditNotes = [];
+  for (const vid of vendorIds) {
+    for (const c of await RD.openCreditNotes(db, vid, null)) creditNotes.push({ ...c, vendor_id: vid });
+  }
+  return { schedule: s, pay_date: payDate, cutoff, items, excluded, total, bank, existing, credit_notes: creditNotes };
+};
+
+// หักใบลดหนี้ต่อผู้ขาย: ใบเก่าก่อน รวมไม่เกินยอดจ่ายใบตั้งหนี้ของผู้ขาย (หน้าข้อเสนอคำนวณแบบเดียวกัน)
+const creditNoteDeductions = (items, creditNotes) => {
+  const out = [];
+  const gross = new Map();
+  for (const r of items) gross.set(r.vendor_id, r2((gross.get(r.vendor_id) || 0) + r.balance_amount_lc));
+  for (const [vid, g] of gross) {
+    let room = g;
+    for (const c of (creditNotes || []).filter((x) => x.vendor_id === vid)) {
+      if (room <= 0.005) break;
+      const amt = r2(Math.min(room, c.available_lc));
+      if (amt <= 0) continue;
+      out.push({ vendor_id: vid, kind: 'CN', advance_id: c.id, advance_doc_no: c.doc_no, amount_lc: amt });
+      room = r2(room - amt);
+    }
+  }
+  return out;
 };
 
 // GET /ap_payment_plan/proposal?schedule_id=&pay_date=
@@ -221,6 +245,7 @@ const fetchProposal = async (req, res) => {
 // POST /ap_payment_plan/proposal { schedule_id, pay_date, txn_ids? } — สร้างใบขออนุมัติจ่ายฉบับร่างจากข้อเสนอ
 // สร้างผ่าน createRun ตัวเดียวกับหน้าใบขออนุมัติจ่าย (กันจ่ายซ้ำ + เลขที่) แล้วผูก schedule_id
 // ภาษีหัก ณ ที่จ่าย/มัดจำ ยังต้องใส่ในใบก่อนส่งอนุมัติ (ผู้ใช้กำหนดต่อผู้ขายในหน้าใบขออนุมัติจ่าย)
+// use_credit_notes (ค่าเริ่มต้น true): หักใบลดหนี้ที่ยังหักได้ของผู้ขายให้เลย ใบเก่าก่อน ไม่เกินยอดจ่ายของผู้ขาย
 const createFromProposal = async (req, res) => {
   const db = req.dbPool;
   try {
@@ -242,7 +267,7 @@ const createFromProposal = async (req, res) => {
         invoice_amount_lc: r.total_amount_lc, payment_amount_lc: r.balance_amount_lc,
         currency_code: r.currency_code, exchange_rate: r.exchange_rate,
       })),
-      deductions: [],
+      deductions: req.body?.use_credit_notes === false ? [] : creditNoteDeductions(items, p.credit_notes),
     };
     let out = null; let code = 200;
     const fakeRes = { status(c) { code = c; return this; }, json(b) { out = b; return this; } };
@@ -252,7 +277,9 @@ const createFromProposal = async (req, res) => {
     const vendors = new Set(items.map((r) => r.vendor_id)).size;
     res.status(201).json({
       id: out.id, run_number: out.run_number,
-      message: `สร้างใบขออนุมัติจ่าย ${out.run_number} (ร่าง) ${vendors} ผู้ขาย ${items.length} ใบ — ใส่ภาษีหัก ณ ที่จ่าย/มัดจำ แล้วส่งอนุมัติที่หน้าข้อมูลขออนุมัติจ่าย`,
+      message: `สร้างใบขออนุมัติจ่าย ${out.run_number} (ร่าง) ${vendors} ผู้ขาย ${items.length} ใบ`
+        + (body.deductions.length ? ` หักใบลดหนี้ ${body.deductions.length} ใบ` : '')
+        + ' — ใส่ภาษีหัก ณ ที่จ่าย/มัดจำ แล้วส่งอนุมัติที่หน้าข้อมูลขออนุมัติจ่าย',
     });
   } catch (err) { fail(res, err, 'create from proposal'); }
 };
@@ -261,6 +288,7 @@ const createFromProposal = async (req, res) => {
 // GET /ap_payment_plan/cash_plan?weeks=8&account_ids=1,2&include_ar=1
 //   ยอดยกมา = ยอดตามบัญชีของบัญชีธนาคารที่เลือก ณ วันนี้ (หักเช็ค/โอนที่ยังรอเคลียร์แล้ว)
 //   เงินออก: ใบขออนุมัติจ่ายที่ยังไม่จ่าย (ตามวันจ่าย ยอดสุทธิ) + ใบตั้งหนี้คงค้างที่ยังไม่อยู่ในใบใด (ตามวันครบกำหนด)
+//            − ใบลดหนี้เจ้าหนี้ที่ยังไม่ถูกหัก/กันไว้ (kind 'CN' ยอดติดลบ ตามวันที่เอกสาร — จะถูกหักในการจ่ายครั้งถัดไป)
 //   เงินเข้า: ใบแจ้งหนี้ลูกหนี้คงค้าง (AR '10','30','35') ตามวันครบกำหนด
 //   ใบที่ระงับจ่ายแสดงแยก ไม่นับในยอดคงเหลือ / คอลัมน์ "เกินกำหนด" = ครบกำหนดก่อนวันนี้ (สมมติว่าจ่าย/รับทันที)
 const fetchCashPlan = async (req, res) => {
@@ -321,6 +349,20 @@ const fetchCashPlan = async (req, res) => {
       items.push({ bucket: bucketOf(t.d), kind: t.held ? 'HOLD' : 'AP', date: t.d, ref: t.doc_no, id: t.id,
         party_code: t.vendor_code, party_name: t.vendor_name_th, party_name_en: t.vendor_name_en, amount: t.amount });
     }
+    // 2b) ใบลดหนี้เจ้าหนี้ที่ยังหักได้ (ส่วนที่ใบขออนุมัติจ่ายกันไว้นับในยอดสุทธิของใบนั้นแล้ว) — ผู้ขายระงับจ่ายไม่นับ
+    await RD.ensureDeductionTable(db);
+    const cns = (await db.query(`
+      SELECT t.id, t.doc_no, to_char(COALESCE(t.due_date, t.doc_date), 'YYYY-MM-DD') AS d,
+             ROUND(t.balance_amount_lc - ${RD.reservedAdvanceSql('t', 'NULL::int', 'CN')}, 2)::float AS amount,
+             v.vendor_code, v.vendor_name_th, v.vendor_name_en, v.payment_hold AS held
+        FROM ap_transaction t JOIN sa_module_document dd ON dd.id = t.doc_id JOIN ap_vendor v ON v.id = t.vendor_id
+       WHERE t.status = 'Posted' AND t.balance_amount_lc > 0.005 AND dd.sys_doc_type = '30'
+         AND COALESCE(t.due_date, t.doc_date) <= $1::date`, [end])).rows;
+    for (const t of cns) {
+      if (t.held || t.amount <= 0.005) continue;
+      items.push({ bucket: bucketOf(t.d), kind: 'CN', date: t.d, ref: t.doc_no, id: t.id,
+        party_code: t.vendor_code, party_name: t.vendor_name_th, party_name_en: t.vendor_name_en, amount: -t.amount });
+    }
     // 3) ลูกหนี้คงค้าง
     if (includeAr) {
       const ar = (await db.query(`
@@ -339,9 +381,9 @@ const fetchCashPlan = async (req, res) => {
     let bal = opening;
     for (const b of buckets) {
       const sum = (k) => r2(items.filter((x) => x.bucket === b.key && x.kind === k).reduce((t, x) => t + x.amount, 0));
-      b.ar_in = sum('AR'); b.run_out = sum('RUN'); b.ap_out = sum('AP'); b.held = sum('HOLD');
+      b.ar_in = sum('AR'); b.run_out = sum('RUN'); b.ap_out = sum('AP'); b.cn = sum('CN'); b.held = sum('HOLD'); // cn ติดลบ
       b.opening = r2(bal);
-      bal = r2(bal + b.ar_in - b.run_out - b.ap_out);
+      bal = r2(bal + b.ar_in - b.run_out - b.ap_out - b.cn);
       b.closing = bal;
     }
     res.json({

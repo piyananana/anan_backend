@@ -170,6 +170,7 @@ router.put('/ap_payment_run/:id',              apPaymentRunController.updateRun)
 // ── AP Transaction ─────────────────────────────────────────────────────────
 router.get('/ap_transaction/open_invoices',          apTransactionController.fetchOpenInvoices);
 router.get('/ap_transaction/open_advances',          apTransactionController.fetchOpenAdvances);
+router.get('/ap_transaction/open_credit_notes',      apTransactionController.fetchOpenCreditNotes);
 router.get('/ap_transaction/open_remittance_advices', apTransactionController.fetchOpenRemittanceAdvices);
 router.get('/ap_transaction/ra_invoices',            apTransactionController.fetchRaInvoices);
 router.get('/ap_transaction/remittance_advice_by_doc_no', apTransactionController.fetchRemittanceAdviceByDocNo);

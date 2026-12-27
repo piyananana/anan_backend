@@ -233,7 +233,7 @@ const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const computePaymentDeferredVat = async (client, applies) => {
     const lines = [];
     for (const { invoiceId, ratio } of applies) {
-        if (!invoiceId || !(ratio > 0)) continue;
+        if (!invoiceId || !ratio) continue; // ใบลดหนี้ที่หักในใบจ่ายชำระ ratio ติดลบ = กลับรายการ VAT รอตัดของใบลดหนี้
         const dRes = await client.query(`
             SELECT d.id, d.vat_rate, d.subtotal_lc, d.vat_amount_lc, d.subtotal_fc, d.vat_amount_fc,
                    t.currency_id, t.exchange_rate
@@ -283,15 +283,17 @@ const insertDeferredVtRecordsForPayment = async (client, sourceHeaderId, payment
 };
 
 // ratio ต่อใบแจ้งหนี้ของเอกสารจ่ายชำระ (apply_type 'invoice') — ยอดสกุลเงินที่จ่าย / ยอดรวมสกุลเงินของใบแจ้งหนี้
+// ใบลดหนี้ที่หัก (apply_type 'cn') ratio ติดลบ: ใบลดหนี้ลง Cr ภาษีซื้อรอตัดไว้ ตอนหักกลับเป็น Dr ภาษีซื้อรอตัด / Cr ภาษีซื้อ
 const paymentInvoiceRatios = async (client, applies) => {
     const out = [];
-    for (const a of (applies || []).filter(x => (x.apply_type || 'invoice') === 'invoice')) {
+    for (const a of (applies || []).filter(x => ['invoice', 'cn'].includes(x.apply_type || 'invoice'))) {
+        const sign = (a.apply_type || 'invoice') === 'cn' ? -1 : 1;
         const appliedFc = Number(a.applied_amount_fc) || 0;
         if (!a.applied_to_id || appliedFc === 0) continue;
         const r = (await client.query(`SELECT total_amount_fc FROM ap_transaction WHERE id = $1`, [a.applied_to_id])).rows[0];
         const totalFc = Number(r?.total_amount_fc) || 0;
         if (totalFc === 0) continue;
-        out.push({ invoiceId: a.applied_to_id, ratio: appliedFc / totalFc });
+        out.push({ invoiceId: a.applied_to_id, ratio: sign * appliedFc / totalFc });
     }
     return out;
 };
@@ -696,14 +698,18 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         const allApplies    = header._applies || [];
         const invoiceApplies = allApplies.filter(a => (a.apply_type || 'invoice') === 'invoice');
         const advanceDeductions = allApplies.filter(a => a.apply_type === 'advance');
+        // หักใบลดหนี้ ('30' ของผู้ขายรายเดียวกัน) — ล้างยอดใบลดหนี้ที่อัตราของใบลดหนี้ เหมือนใบตั้งหนี้ติดลบ (มิเรอร์ AR receipt 'cn')
+        const cnDeductions = allApplies.filter(a => a.apply_type === 'cn');
+        if (cnDeductions.length && !invoiceApplies.some(a => a.applied_to_id)) throw new Error('หักใบลดหนี้ได้เมื่อใบจ่ายชำระมีใบตั้งหนี้ที่จ่ายด้วย');
         const totalInvoiceApplied  = invoiceApplies.reduce((s, a) => s + (Number(a.applied_amount_lc) || 0), 0);
+        const totalCnApplied       = cnDeductions.reduce((s, a) => s + (Number(a.applied_amount_lc) || 0), 0);
         const totalAdvanceDeducted = advanceDeductions.reduce((s, a) => s + (Number(a.applied_amount_lc) || 0), 0);
         const totalAdvanceDeductedFc = advanceDeductions.reduce((s, a) => s + (Number(a.applied_amount_fc) || 0), 0);
         const totalInvoiceAppliedFc = invoiceApplies.reduce((s, a) => s + (Number(a.applied_amount_fc) || 0), 0);
 
         // Compute AP debit = sum(FC × invoice_rate) to correctly clear AP balances
         const invoiceRateMap = {};
-        for (const a of invoiceApplies) {
+        for (const a of [...invoiceApplies, ...cnDeductions]) {
             if (a.applied_to_id && !invoiceRateMap[a.applied_to_id]) {
                 const rr = await client.query(
                     'SELECT exchange_rate FROM ap_transaction WHERE id=$1', [a.applied_to_id]);
@@ -711,6 +717,8 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             }
         }
         const totalInvoiceAtInvRate = invoiceApplies.reduce((s, a) =>
+            s + (Number(a.applied_amount_fc) || 0) * (invoiceRateMap[a.applied_to_id] || 1), 0);
+        const totalCnAtCnRate = cnDeductions.reduce((s, a) =>
             s + (Number(a.applied_amount_fc) || 0) * (invoiceRateMap[a.applied_to_id] || 1), 0);
 
         // WHT
@@ -734,25 +742,28 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
                 byAccount.set(acc, { lc: cur.lc + lc, fc: cur.fc + fc });
             };
             if (totalInvoiceAtInvRate > 0) {
-                for (const a of invoiceApplies) {
-                    const fc = Number(a.applied_amount_fc) || 0;
-                    if (!fc) continue;
-                    const acc = (a.applied_to_id && await postedApAccountId(client, a.applied_to_id)) || apAccountId;
-                    if (!acc) throw new Error('ไม่พบบัญชีเจ้าหนี้ของใบตั้งหนี้ที่จ่ายชำระ กรุณาตั้งค่าที่เจ้าหนี้ กลุ่มเจ้าหนี้ หรือการตั้งค่ารหัสบัญชีของประเภทเอกสาร');
-                    addTo(acc, fc * (invoiceRateMap[a.applied_to_id] || 1), fc);
+                for (const [list, sign] of [[invoiceApplies, 1], [cnDeductions, -1]]) {
+                    for (const a of list) {
+                        const fc = Number(a.applied_amount_fc) || 0;
+                        if (!fc) continue;
+                        const acc = (a.applied_to_id && await postedApAccountId(client, a.applied_to_id)) || apAccountId;
+                        if (!acc) throw new Error('ไม่พบบัญชีเจ้าหนี้ของใบตั้งหนี้ที่จ่ายชำระ กรุณาตั้งค่าที่เจ้าหนี้ กลุ่มเจ้าหนี้ หรือการตั้งค่ารหัสบัญชีของประเภทเอกสาร');
+                        addTo(acc, sign * fc * (invoiceRateMap[a.applied_to_id] || 1), sign * fc);
+                    }
                 }
             } else {
                 addTo(apAccountId, apDebitLc, apDebitFc);
             }
+            // ใบลดหนี้มากกว่าใบตั้งหนี้ในบัญชีเจ้าหนี้เดียวกัน → เครดิตบัญชีนั้น
             for (const [acc, amt] of byAccount) {
-                if (Math.abs(amt.lc) < 0.005) continue;
+                if (Math.abs(amt.lc) < 0.005 && Math.abs(amt.fc) < 0.005) continue;
                 glDetails.push({
                     account_id: acc,
-                    description: `ชำระเจ้าหนี้ ${docNo}`,
-                    debit_lc: amt.lc,
-                    credit_lc: 0,
-                    debit_fc: amt.fc,
-                    credit_fc: 0,
+                    description: amt.lc < 0 ? `หักใบลดหนี้ ${docNo}` : `ชำระเจ้าหนี้ ${docNo}`,
+                    debit_lc: amt.lc > 0 ? amt.lc : 0,
+                    credit_lc: amt.lc < 0 ? -amt.lc : 0,
+                    debit_fc: amt.fc > 0 ? amt.fc : 0,
+                    credit_fc: amt.fc < 0 ? -amt.fc : 0,
                 });
             }
         }
@@ -843,8 +854,8 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             }
         }
 
-        // FX Gain/Loss
-        const fxNet = totalInvoiceApplied - totalInvoiceAtInvRate;
+        // FX Gain/Loss — ใบลดหนี้คิดเหมือนใบตั้งหนี้ติดลบ
+        const fxNet = (totalInvoiceApplied - totalInvoiceAtInvRate) - (totalCnApplied - totalCnAtCnRate);
         if (Math.abs(fxNet) >= 0.005) {
             if (fxNet > 0 && fxGainAccountId) {
                 // payment rate < invoice rate → gain for us (we pay less in LC)
@@ -868,17 +879,20 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
     // จ่ายชำระ: รับรู้ VAT รอตัดบัญชีของใบแจ้งหนี้ตามสัดส่วนที่จ่าย — Dr ภาษีซื้อ / Cr ภาษีซื้อรอตัด (มิเรอร์ AR receipt)
     if (isPayment) {
         const deferred = await computePaymentDeferredVat(client, await paymentInvoiceRatios(client, header._applies));
-        if (deferred.vatLc > 0) {
+        if (Math.abs(deferred.vatLc) >= 0.005) {
             if (!vatAccountId || !vatPendingAccountId) {
                 throw new Error('มี VAT รอตัดบัญชีที่ต้องรับรู้ — กรุณาตั้งค่าบัญชีภาษีซื้อและบัญชีภาษีซื้อรอตัดบัญชีในการตั้งค่าบัญชี AP ของเอกสารจ่ายชำระ');
             }
+            // ติดลบ = VAT รอตัดของใบลดหนี้ที่หักมากกว่าของใบตั้งหนี้ → กลับด้าน
+            const pos = deferred.vatLc > 0;
+            const lc = Math.abs(deferred.vatLc), fc = Math.abs(deferred.vatFc);
             glDetails.push({
                 account_id: vatAccountId, description: `รับรู้ VAT รอตัดบัญชี ${docNo}`,
-                debit_lc: deferred.vatLc, credit_lc: 0, debit_fc: deferred.vatFc, credit_fc: 0,
+                debit_lc: pos ? lc : 0, credit_lc: pos ? 0 : lc, debit_fc: pos ? fc : 0, credit_fc: pos ? 0 : fc,
             });
             glDetails.push({
                 account_id: vatPendingAccountId, description: `VAT รอตัดบัญชี ${docNo}`,
-                debit_lc: 0, credit_lc: deferred.vatLc, debit_fc: 0, credit_fc: deferred.vatFc,
+                debit_lc: pos ? 0 : lc, credit_lc: pos ? lc : 0, debit_fc: pos ? 0 : fc, credit_fc: pos ? fc : 0,
             });
         }
     }
@@ -935,13 +949,31 @@ const adjustInvoiceBalances = async (client, transactionId, sign) => {
           FROM (SELECT a.applied_to_id, SUM(a.applied_amount_fc * inv.exchange_rate) AS amt
                   FROM ap_transaction_apply a
                   JOIN ap_transaction inv ON inv.id = a.applied_to_id
-                 WHERE a.transaction_id = $1 AND a.apply_type IN ('invoice', 'advance', 'advance_refund', 'inv_advance')
+                 WHERE a.transaction_id = $1 AND a.apply_type IN ('invoice', 'advance', 'advance_refund', 'inv_advance', 'cn')
                  GROUP BY a.applied_to_id) x
          WHERE t.id = x.applied_to_id`, [transactionId, sign]);
     await client.query(`
         UPDATE ap_transaction t SET balance_amount_lc = t.total_amount_lc - COALESCE(t.paid_amount_lc, 0) - ${SELF_ADVANCE_SQL('t')}
          WHERE t.id = $1 AND EXISTS (SELECT 1 FROM ap_transaction_apply sa WHERE sa.transaction_id = t.id AND sa.apply_type = 'inv_advance')`,
         [transactionId]);
+};
+
+// --- ใบลดหนี้ที่หักในใบจ่ายชำระ (apply_type 'cn'): ต้องเป็นใบลดหนี้ ('30') ที่ Post แล้วของผู้ขายรายเดียวกัน
+// และยอดคงเหลือไม่ติดลบหลังหัก — เรียกหลัง adjustInvoiceBalances(+1) ทั้งตอนสร้างและแก้ไข
+const assertCnApplies = async (client, transactionId) => {
+    const rows = (await client.query(`
+        SELECT c.doc_no, c.status, c.vendor_id, p.vendor_id AS pay_vendor_id, cd.sys_doc_type, pd.sys_doc_type AS pay_type,
+               c.balance_amount_lc::float AS bal
+          FROM ap_transaction_apply a
+          JOIN ap_transaction c ON c.id = a.applied_to_id JOIN sa_module_document cd ON cd.id = c.doc_id
+          JOIN ap_transaction p ON p.id = a.transaction_id JOIN sa_module_document pd ON pd.id = p.doc_id
+         WHERE a.transaction_id = $1 AND a.apply_type = 'cn'`, [transactionId])).rows;
+    for (const r of rows) {
+        if (r.pay_type !== '80') throw new Error('หักใบลดหนี้ได้เฉพาะในใบจ่ายชำระ');
+        if (r.sys_doc_type !== '30' || r.status !== 'Posted') throw new Error(`${r.doc_no} ไม่ใช่ใบลดหนี้ที่ Post แล้ว`);
+        if (Number(r.vendor_id) !== Number(r.pay_vendor_id)) throw new Error(`ใบลดหนี้ ${r.doc_no} ไม่ใช่ของผู้ขายรายนี้`);
+        if (r.bal < -0.005) throw new Error(`ใบลดหนี้ ${r.doc_no} ยอดคงเหลือไม่พอหัก`);
+    }
 };
 
 // --- ถอยเป็นร่าง: ตรวจว่าถอยได้หรือไม่ ---
@@ -1347,6 +1379,46 @@ const fetchOpenAdvances = async (req, res) => {
     }
 };
 
+// --- GET ใบลดหนี้ ('30') ที่ยังหักได้ (สำหรับหักในใบจ่ายชำระ apply_type 'cn') ---
+// transaction_id = ใบจ่ายชำระที่กำลังเปิด: บวกยอดที่ใบนั้นหักไว้กลับ ให้แก้ไขต่อได้
+// reserved_lc = ยอดที่ใบขออนุมัติจ่ายที่ยังไม่จ่ายกันไว้ (utils/apRunDeduction.js) — แสดงเตือน ไม่บล็อก
+const fetchOpenCreditNotes = async (req, res) => {
+    const { vendor_id } = req.query;
+    const txnId = Number(req.query.transaction_id) || 0;
+    if (!vendor_id) return res.status(400).json({ message: 'vendor_id required' });
+    try {
+        await require('../../utils/apRunDeduction').ensureDeductionTable(req.dbPool);
+        const result = await req.dbPool.query(`
+            SELECT t.id, t.doc_no, t.doc_date, t.ref_no, t.tax_invoice_no,
+                   t.total_amount_lc, ROUND(t.balance_amount_lc + COALESCE(own.amt, 0), 2) AS balance_amount_lc,
+                   t.total_amount_fc, t.currency_code, t.exchange_rate, t.description,
+                   d.doc_code, d.sys_doc_type,
+                   COALESCE((SELECT SUM(dd.vat_amount_lc) FROM ap_transaction_detail dd
+                             WHERE dd.header_id = t.id AND dd.is_deferred_vat = TRUE AND COALESCE(dd.vat_type, 'NOVAT') <> 'NOVAT'), 0) AS deferred_vat_amount_lc,
+                   COALESCE((SELECT SUM(dd.vat_amount_fc) FROM ap_transaction_detail dd
+                             WHERE dd.header_id = t.id AND dd.is_deferred_vat = TRUE AND COALESCE(dd.vat_type, 'NOVAT') <> 'NOVAT'), 0) AS deferred_vat_amount_fc,
+                   COALESCE((SELECT SUM(x.amount_lc) FROM ap_payment_run_deduction x JOIN ap_payment_run r ON r.id = x.run_id
+                              WHERE x.kind = 'CN' AND x.advance_id = t.id AND r.status IN ('Draft','Submitted','Approved')), 0) AS reserved_lc,
+                   ${postedApAccountSql('t')} AS ap_account_id
+            FROM ap_transaction t
+            JOIN sa_module_document d ON d.id = t.doc_id
+            LEFT JOIN LATERAL (SELECT SUM(a.applied_amount_fc) * t.exchange_rate AS amt FROM ap_transaction_apply a
+                                JOIN ap_transaction x ON x.id = a.transaction_id
+                               WHERE a.applied_to_id = t.id AND a.transaction_id = $2 AND a.apply_type = 'cn'
+                                 AND x.status NOT IN ('Void', 'Deleted')) own ON TRUE
+            WHERE t.vendor_id = $1
+              AND t.status = 'Posted'
+              AND t.balance_amount_lc + COALESCE(own.amt, 0) > 0.005
+              AND d.sys_doc_type = '30'
+            ORDER BY t.doc_date, t.id`, [vendor_id, txnId]
+        );
+        res.status(200).json(result.rows);
+    } catch (error) {
+        console.error('Error fetching open AP credit notes:', error);
+        res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
 // --- GET open RAs (for Payment reference) ---
 const fetchOpenRemittanceAdvices = async (req, res) => {
     const { vendor_id } = req.query;
@@ -1568,6 +1640,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
 
     // Update invoice balances
     await adjustInvoiceBalances(client, newHeaderId, +1);
+    await assertCnApplies(client, newHeaderId);
 
     // Insert payment rows
     await ensurePaymentTable(client);
@@ -1784,6 +1857,7 @@ const updateTransaction = async (req, res) => {
                 w.wht_rate || 0, w.base_amount_lc || 0, w.wht_amount_lc || 0, w.description || null]);
         }
         await adjustInvoiceBalances(client, id, +1);
+        await assertCnApplies(client, id);
         const totalWhtLc = (whts || []).reduce((s, w) => s + (Number(w.wht_amount_lc) || 0), 0);
         await client.query(`UPDATE ap_transaction SET wht_amount_lc=$1 WHERE id=$2`, [totalWhtLc, id]);
 
@@ -2219,7 +2293,7 @@ const deleteTransaction = async (req, res) => {
 module.exports = {
     computePaymentDeferredVat, insertDeferredVtRecordsForPayment,
     fetchRows, fetchRow, fetchMyPending,
-    fetchOpenInvoices, fetchOpenAdvances,
+    fetchOpenInvoices, fetchOpenAdvances, fetchOpenCreditNotes,
     fetchOpenRemittanceAdvices, fetchRaInvoices,
     fetchRemittanceAdviceByDocNo,
     createTransaction, updateTransaction, voidTransaction, deleteTransaction, reverseTransaction,

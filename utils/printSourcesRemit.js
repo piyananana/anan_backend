@@ -97,6 +97,7 @@ module.exports = (h) => {
       f('advance_amount', 'หักเงินมัดจำ', 'Deposit deducted', 'total', 'money'),
       f('advance_label', 'ป้าย "หัก เงินมัดจำ" (ว่างเมื่อไม่มี)', 'Label "Less deposit" (blank when none)', 'total'),
       f('advance_label_en', 'ป้าย "Less deposit" อังกฤษ (ว่างเมื่อไม่มี)', 'Label "Less deposit" EN (blank when none)', 'total'),
+      f('cn_amount', 'หักใบลดหนี้ (แสดงเป็นบรรทัดติดลบแล้ว)', 'Credit notes deducted (already shown as negative lines)', 'total', 'money'),
       f('total_amount', 'ยอดชำระทั้งสิ้น', 'Total payment', 'total', 'money'),
       f('amount_text', 'ยอดชำระ (ตัวอักษร)', 'Amount in words (Thai)', 'total'),
       f('amount_text_en', 'ยอดชำระ (ตัวอักษร อังกฤษ)', 'Amount in words (EN)', 'total'),
@@ -214,6 +215,13 @@ module.exports = (h) => {
       // หักเงินมัดจำในใบจ่ายชำระ (apply_type 'advance') — แสดงเป็นยอดหัก ไม่ใช่บรรทัดใบแจ้งหนี้
       const advs = apIds.length ? (await db.query(`SELECT transaction_id, SUM(applied_amount_lc)::float AS a FROM ap_transaction_apply
            WHERE transaction_id = ANY($1::int[]) AND apply_type = 'advance' GROUP BY transaction_id`, [apIds])).rows : [];
+      // หักใบลดหนี้ในใบจ่ายชำระ (apply_type 'cn') — แสดงเป็นบรรทัดติดลบต่อท้ายใบแจ้งหนี้ ให้ผู้ขายเห็นว่าหักใบไหน
+      const cns = apIds.length ? (await db.query(`
+        SELECT a.transaction_id, x.doc_no, ${ymdSql('x.doc_date')} AS inv_date, to_jsonb(x)->>'tax_invoice_no' AS tax_invoice_no,
+               x.total_amount_lc::float AS inv_amt, a.applied_amount_lc::float AS pay_amt
+          FROM ap_transaction_apply a JOIN ap_transaction x ON x.id = a.applied_to_id
+         WHERE a.transaction_id = ANY($1::int[]) AND a.apply_type = 'cn'
+         ORDER BY a.transaction_id, x.doc_date, x.doc_no, a.id`, [apIds])).rows : [];
       const whts = apIds.length ? (await db.query(`SELECT header_id, SUM(wht_amount_lc)::float AS w FROM ap_transaction_wht
            WHERE header_id = ANY($1::int[]) GROUP BY header_id`, [apIds]).catch(() => ({ rows: [] }))).rows : [];
       // 3) เอกสารต้นทางเอง (AR / CM / AP ที่ไม่มีการตัดชำระ)
@@ -250,6 +258,9 @@ module.exports = (h) => {
           lines = [{ invoice_no: s(sd.doc_no) || s(x.ap_doc_no), invoice_date: sd.inv_date || x.pay_ymd || '', due_date: sd.due || '', tax_invoice_no: '',
             invoice_amount: round2(num(sd.inv_amt) || num(x.amt)), this_payment: round2(num(x.amt)) }];
         }
+        const cl = x.ap_transaction_id ? cns.filter(l => l.transaction_id === x.ap_transaction_id) : [];
+        lines = [...lines, ...cl.map(l => ({ invoice_no: s(l.doc_no), invoice_date: l.inv_date || '', due_date: '', tax_invoice_no: s(l.tax_invoice_no),
+          invoice_amount: -round2(num(l.inv_amt)), this_payment: -round2(num(l.pay_amt)) }))];
         lines = lines.map((l, i) => ({ line_no: i + 1, ...l }));
         // ชุดจ่าย: ยอดของผู้ขายทั้งชุด (cm_payment แยกแถวต่อใบตั้งหนี้)
         const amt = x.bulk_id && bl.length ? round2(lines.reduce((t, l) => t + num(l.this_payment), 0)) : round2(num(x.amt));
@@ -290,6 +301,7 @@ module.exports = (h) => {
             currency_code: s(x.currency_code) || base, base_currency_code: base, amount_fc: round2(num(x.amt_fc) || amt),
             total_invoice_amount: round2(lines.reduce((t, l) => t + num(l.invoice_amount), 0)),
             total_this_payment: totalPay, wht_amount: wht, advance_amount: adv,
+            cn_amount: round2(cl.reduce((t, l) => t + num(l.pay_amt), 0)),
             advance_label: adv ? 'หัก เงินมัดจำ (Deposit)' : '', advance_label_en: adv ? 'Less deposit' : '',
             total_amount: amt, amount_text: bahtText(amt), amount_text_en: englishAmountText(amt, base),
             line_count: lines.length,
