@@ -3404,6 +3404,9 @@ const insertAndPostAdjustment = async (client, {
             branch_id: branchId, created_by: createdBy, updated_by: createdBy,
             gl_doc_no: glDocNo || null, ref_mo_id: refMoId || null, price_includes_vat: priceIncludesVat === true,
             ref_im_transaction_id: refImTransactionId || null,
+            // ใบสั่งซื้อ / ใบสั่งขายที่อ้างอิง — ใบตั้งหนี้ AP / ใบแจ้งหนี้ AR อัตโนมัติใช้อ้าง PO/SO และเครดิตเทอมของ PO
+            // (ทางแก้ไขแล้วโพสต์ใช้แถวจากฐานข้อมูลซึ่งมีอยู่แล้ว — ทางสร้างแล้วโพสต์ทันทีต้องส่งเอง, H2 2026-12-27)
+            ref_po_id: refPoId || null, ref_so_id: refSoId || null,
             lot_ctx: lotCtx,
         };
         await postDetailLines(client, newHeaderId, headerForPost, finalDocNo);
