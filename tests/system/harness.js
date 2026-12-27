@@ -83,7 +83,8 @@ async function openDb() {
 
 // แอป express แบบเดียวกับ index.js แต่ใช้ pool ปลอม + ผู้ใช้ที่กำหนด (ไม่ผ่าน JWT)
 const { _stampBody: stampBody } = require(path.join(ROOT, 'middlewares', 'authMiddleware'));
-function buildApp(fake, user = { id: 1, userName: 'sys01', userType: 'developer' }) {
+const permRegistered = new Set(); // permMiddleware.register ครั้งเดียวต่อ process (router เป็น singleton)
+function buildApp(fake, user = { id: 1, userName: 'sys01', userType: 'developer' }, { perm = false } = {}) {
   const app = express();
   app.use(express.json({ limit: '20mb' }));
   app.use((req, res, next) => {
@@ -97,7 +98,10 @@ function buildApp(fake, user = { id: 1, userName: 'sys01', userType: 'developer'
   });
   const mods = ['cd', 'gl', 'ar', 'vt', 'ap', 'cm', 'im', 'po', 'so', 'mo', 'sa'];
   const routers = [];
-  for (const m of mods) { const r = require(path.join(ROOT, 'routes', m)); routers.push({ mount: `/api/${m}`, router: r }); app.use(`/api/${m}`, r); }
+  // perm: ใส่ permMiddleware แบบ index.js (จำลองโหมด enforce — ดู run_flows SYSTEST_PERM)
+  const P = perm ? require(path.join(ROOT, 'middlewares', 'permMiddleware')) : null;
+  if (P) app.use(P.permMiddleware);
+  for (const m of mods) { const r = require(path.join(ROOT, 'routes', m)); routers.push({ mount: `/api/${m}`, router: r }); if (P && !permRegistered.has(m)) { permRegistered.add(m); P.register(`/api/${m}`, r); } app.use(`/api/${m}`, r); }
   app.use((err, req, res, next) => res.status(err.status || 500).json({ message: err.message }));
   return { app, routers };
 }

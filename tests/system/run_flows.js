@@ -6,6 +6,8 @@
 //   options: { critical:false } = ไม่หยุดขั้นถัดไปเมื่อไม่ผ่าน, { independent:true } = รันแม้ขั้นก่อนหน้าไม่ผ่าน
 //   t.ok(res, 'ชื่อ') → ตรวจ status 2xx แล้วคืน body
 // node tests/system/run_flows.js [ชื่อไฟล์ flow ...]
+// SYSTEST_PERM=enforce → รันด้วยผู้ใช้ประเภท administrator ที่มีสิทธิ์ครบทุกเมนู + permMiddleware โหมด enforce
+//   รายการที่ถูกปฏิเสธ (sa_perm_denial_log ใน transaction) = เส้นที่ตารางจับคู่ยังไม่ครอบคลุม (H3 2026-12-27)
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +18,20 @@ class Fail extends Error {}
 async function runFlow(file) {
   const def = require(file);
   const db = await H.openDb();
-  const { app } = H.buildApp(db.fake);
+  const permSim = process.env.SYSTEST_PERM === 'enforce';
+  let user;
+  if (permSim) {
+    const P = require(path.join(H.ROOT, 'middlewares', 'permMiddleware'));
+    await P.ensurePermSchema(db.fake);
+    const u = (await db.raw(`INSERT INTO sa_user (user_name, password_hash, user_type, status, first_name, last_name)
+      VALUES ('systest_full', 'x', $1, 'active', 'sys', 'full') RETURNING id`, [process.env.SYSTEST_PERM_TYPE || 'administrator'])).rows[0];
+    await db.raw(`INSERT INTO sa_user_menu (user_id, menu_id, can_view, can_create, can_edit, can_delete, can_approve)
+      SELECT $1, id, TRUE, TRUE, TRUE, TRUE, TRUE FROM sa_menu WHERE is_active AND is_system IS NOT TRUE`, [u.id]);
+    await db.raw(`INSERT INTO sa_perm_setting (id, mode) VALUES (1, 'enforce') ON CONFLICT (id) DO UPDATE SET mode = 'enforce'`);
+    P.clearDb(H.DB);
+    user = { id: u.id, userName: 'systest_full', userType: process.env.SYSTEST_PERM_TYPE || 'administrator' };
+  }
+  const { app } = H.buildApp(db.fake, user, { perm: permSim });
   const { server, base } = await H.listen(app);
   const api = H.client(base);
   const steps = [];
@@ -46,9 +61,15 @@ async function runFlow(file) {
   };
   const t0 = Date.now();
   try { await def.run(t); } catch (e) { steps.push({ name: 'flow', result: 'fail', detail: 'EXCEPTION: ' + String(e.stack || e).slice(0, 800) }); }
+  let denials = [];
+  if (permSim) {
+    await new Promise(res => setTimeout(res, 200)); // logDenial ไม่ await
+    denials = (await db.raw(`SELECT method, route_key, action, reason, screens, count(*)::int n FROM sa_perm_denial_log
+      WHERE username = 'systest_full' GROUP BY 1,2,3,4,5 ORDER BY 2`)).rows;
+  }
   server.close();
   await db.close();
-  return { file: path.basename(file), name: def.name, module: def.module, desc: def.desc || '', ms: Date.now() - t0, steps,
+  return { denials, file: path.basename(file), name: def.name, module: def.module, desc: def.desc || '', ms: Date.now() - t0, steps,
     result: steps.some(s => s.result === 'fail') ? 'fail' : 'pass' };
 }
 
@@ -63,6 +84,7 @@ if (require.main === module) {
       out.push(r);
       console.log(`${r.result.toUpperCase()} ${f} (${r.ms} ms)`);
       for (const s of r.steps) console.log(`   ${s.result.padEnd(4)} ${s.name}${s.detail ? ' — ' + s.detail : ''}`);
+      for (const d of r.denials || []) console.log(`   DENY ${d.reason} ${d.route_key} [${d.action}] screens=${d.screens || '-'} x${d.n}`);
     }
     fs.mkdirSync(path.join(__dirname, 'results'), { recursive: true });
     const name = pick.length ? `flows_${pick.join('_').replace(/[^\w]/g, '')}.json` : 'flows.json';
