@@ -2371,12 +2371,27 @@ const postDetailLines = async (client, headerId, header, docNo) => {
             const near = await LOT.checkLotIssue(client, { sysDocType, item, lotNo: d.lot_no, docDate: header.doc_date });
             if (near) nearLots.push(near);
         }
+        // รับคืนจากลูกค้า ('35'): ต้นทุนรับคืน = ต้นทุนที่ตัดออกตอนส่งสินค้า (บรรทัดต้นฉบับที่ Posted แล้ว) ไม่ใช้ค่าที่ส่งมา
+        // กันผู้เรียก API เปลี่ยนมูลค่าสต็อก (M4 2026-12-28) — ของแถมยังคงต้นทุน 0 ตามเดิม
+        let enteredUnitCost = d.unit_cost;
+        if (sysDocType === '35' && d.ref_im_transaction_detail_id && !d.is_free) {
+            const src = (await client.query(`
+                SELECT rd.unit_cost FROM im_transaction_detail rd JOIN im_transaction rt ON rt.id = rd.header_id
+                WHERE rd.id = $1 AND rt.status = 'Posted'`, [d.ref_im_transaction_detail_id])).rows[0];
+            if (src && src.unit_cost != null) {
+                enteredUnitCost = Math.abs(Number(src.unit_cost));
+                if (Number(d.unit_cost) !== enteredUnitCost) {
+                    await client.query(`UPDATE im_transaction_detail SET unit_cost = $1 WHERE id = $2`, [enteredUnitCost, d.id]);
+                    d.unit_cost = enteredUnitCost;
+                }
+            }
+        }
         // บรรทัดไม่นับสต็อก: จำนวน = ที่กรอก (counted_qty, system_qty = 0) ไม่ตัดสต็อก ต้นทุน 0
         const { actualUnitCost, balanceQtyBefore, balanceAvgCostBefore, varianceQty } = d.is_non_stock
             ? { actualUnitCost: 0, balanceQtyBefore: null, balanceAvgCostBefore: null, varianceQty: Number(d.counted_qty) || 0 }
             : await applyStockMovement(client, {
                 item, warehouseId: header.warehouse_id, locationId: d.location_id, lotNo: d.lot_no, serialNo: d.serial_no,
-                countedQty, enteredUnitCost: d.unit_cost, docDate: header.doc_date, docCode: header.doc_code,
+                countedQty, enteredUnitCost, docDate: header.doc_date, docCode: header.doc_code,
                 headerId, docNo, detailId: d.id, updatedBy, isFree: d.is_free,
                 outbound: sysDocType !== '80' && Number(d.counted_qty) < Number(d.system_qty) - 0.00005,
                 consignReceiptId: sysDocType === '16' ? header.ref_im_transaction_id : null,

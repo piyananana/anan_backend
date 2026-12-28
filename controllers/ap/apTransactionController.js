@@ -525,6 +525,10 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         }
 
         // fallback expense when no details
+        // ไม่มีบรรทัดแต่หัวเอกสารมี VAT — ยอดเต็มจะเข้าค่าใช้จ่ายโดยไม่ลงภาษีซื้อและไม่เข้ารายงานภาษี จึงไม่ให้ Post (M4 2026-12-28)
+        if (glDetails.length === 1 && Math.abs(Number(header.vat_amount_lc) || 0) > 0.005) {
+            throw new Error('เอกสารที่มีภาษีมูลค่าเพิ่มต้องระบุรายการ เพื่อลงบัญชีภาษีซื้อและรายงานภาษีให้ถูกต้อง');
+        }
         if (glDetails.length === 1 && defaultExpenseAccountId && totalAmount > 0) {
             glDetails.push({
                 account_id: defaultExpenseAccountId,
@@ -1976,9 +1980,17 @@ const submitTransaction = approvalAction('submitting', 'ส่งอนุมั
     }
     // ใบจ่ายชำระ (80) ใช้วงเงินอนุมัติจ่ายของผู้อนุมัติ เทียบกับยอดจ่ายสุทธิสกุลเงินหลัก; RA(70) ไม่มีวงเงิน
     // นโยบายการจ่ายไม่ให้อนุมัติเอง -> ตัดผู้จัดทำออกจากคิว (ยอดไม่เกินเกณฑ์ก็ยังส่งขออนุมัติเองได้)
+    // ยอดจ่ายสุทธิ = ผลรวมบรรทัดวิธีชำระ (เงินออกจริง หลังหัก ณ ที่จ่าย/มัดจำ) — ฐานเดียวกับรอบจ่าย (M4 2026-12-28)
+    // total_amount_lc ของใบจ่ายจากหน้าจอเป็นยอดก่อนหัก WHT จึงใช้เป็นค่าสำรองเมื่อไม่มีบรรทัดวิธีชำระเท่านั้น
+    let paymentAmount = null;
+    if (tx.sys_doc_type === '80') {
+        const paid = (await client.query(
+            `SELECT COUNT(*)::int AS n, COALESCE(SUM(amount_lc), 0)::float AS t FROM ap_transaction_payment WHERE header_id = $1`, [tx.id])).rows[0];
+        paymentAmount = paid.n > 0 ? paid.t : (Number(tx.total_amount_lc) || 0) - (Number(tx.wht_amount_lc) || 0);
+    }
     const q = await DA.buildQueue(client, {
         kind: KIND, recordId: tx.id, menuId, docCode: tx.doc_code || tx.d_doc_code, alwaysDocType: true,
-        paymentAmount: tx.sys_doc_type === '80' ? Number(tx.total_amount_lc) || 0 : null,
+        paymentAmount,
         filter: selfApproveFilter(await loadPaymentPolicy(client), tx.created_by),
     });
     await client.query(`

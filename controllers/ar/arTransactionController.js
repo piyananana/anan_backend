@@ -529,6 +529,10 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
 
         // กรณีไม่มี detail rows (เช่น '35', '55' ระบุใบแจ้งหนี้) → ใช้ default revenue account จาก setup
         // glDetails ตอนนี้มีแค่ AR entry (1 บรรทัด) หมายความว่าไม่มีรายได้/VAT จาก detail
+        // ไม่มีบรรทัดแต่หัวเอกสารมี VAT — ยอดเต็มจะเข้ารายได้โดยไม่ลง/ลดภาษีขายและไม่เข้ารายงานภาษี จึงไม่ให้ Post (M4 2026-12-28)
+        if (glDetails.length === 1 && Math.abs(Number(header.vat_amount_lc) || 0) > 0.005) {
+            throw new Error('เอกสารที่มีภาษีมูลค่าเพิ่มต้องระบุรายการ เพื่อลงบัญชีภาษีขายและรายงานภาษีให้ถูกต้อง');
+        }
         if (glDetails.length === 1 && defaultRevenueAccountId && totalDebit > 0) {
             glDetails.push({
                 account_id: defaultRevenueAccountId,
