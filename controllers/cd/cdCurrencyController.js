@@ -182,7 +182,7 @@ const deleteRow = async (req, res) => {
 // GET export to Excel
 const exportDataExcel = async (req, res) => {
     try {
-        const result = await req.dbPool.query('SELECT * FROM cd_currency ORDER BY province ASC, zipcode ASC, district ASC, sub_district ASC');
+        const result = await req.dbPool.query('SELECT * FROM cd_currency ORDER BY currency_code');
 
         const exportRow = result.rows;
 
@@ -190,7 +190,7 @@ const exportDataExcel = async (req, res) => {
             return {
                 // id: row.id,
                 currency_code: row.currency_code,
-                currency_name_th: row.currency_nme_th,
+                currency_name_th: row.currency_name_th,
                 currency_name_en: row.currency_name_en,
                 base_rate: row.base_rate,
                 base_currency_flag: row.base_currency_flag,
