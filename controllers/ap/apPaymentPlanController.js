@@ -151,6 +151,7 @@ const EXCLUDE_MSG = {
 
 /** ใบตั้งหนี้ที่เข้าเกณฑ์ของรอบ ณ วันจ่าย — คืน { schedule, cutoff, items, excluded, bank, existing } */
 const buildProposal = async (db, scheduleId, payDate) => {
+  if (!Number.isInteger(scheduleId) || scheduleId <= 0) throw httpErr(400, 'กรุณาเลือกรอบการจ่าย'); // L1: เดิม NaN เข้า SQL ได้ 500
   await SC.ensureScheduleSchema(db);
   await PC.ensureControlSchema(db);
   const s = (await db.query(`${SCHEDULE_SELECT} WHERE s.id = $1`, [scheduleId])).rows[0];

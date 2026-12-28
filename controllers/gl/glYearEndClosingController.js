@@ -105,6 +105,10 @@ const listClosings = async (req, res) => {
 const getOrInitClosing = async (req, res) => {
   const { fiscalYearId } = req.params;
   try {
+    // L1: เดิมปีที่ไม่มีอยู่ไป INSERT ชน FK ได้ 500
+    if (!/^d+$/.test(String(fiscalYearId))) return res.status(400).json({ message: 'รหัสปีบัญชีไม่ถูกต้อง' });
+    const fy = await req.dbPool.query(`SELECT 1 FROM gl_fiscal_year WHERE id = $1`, [fiscalYearId]);
+    if (!fy.rows.length) return res.status(404).json({ message: 'ไม่พบปีบัญชี' });
     let result = await req.dbPool.query(
       `SELECT * FROM gl_year_end_closing WHERE fiscal_year_id = $1 ORDER BY id DESC LIMIT 1`,
       [fiscalYearId]

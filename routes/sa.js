@@ -185,7 +185,7 @@ router.delete('/sa_module_document/:id', saModuleDocumentController.deleteRow);
 router.get('/sa_module_document/export', saModuleDocumentController.exportDataExcel);
 
 // For saPasswordPolicyController
-router.get('/sa_policy', saPasswordPolicyController.getPolicy);
+router.get('/sa_policy', saPasswordPolicyController.getPasswordPolicy); // L1: getPolicy เป็นฟังก์ชันภายใน (คืนค่า ไม่ตอบ res) ทำให้คำขอค้าง
 router.get('/sa_password_policy', saPasswordPolicyController.getPasswordPolicy);
 router.put('/sa_password_policy/:policy', saPasswordPolicyController.updatePolicy);
 
