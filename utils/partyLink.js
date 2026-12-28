@@ -28,18 +28,20 @@ const suggestVendors = async (db, { taxId, nameTh }) => {
 };
 
 // ลูกค้าที่ยังไม่ผูกผู้ขาย แต่มีผู้ขายที่น่าจะเป็นรายเดียวกัน (ใช้หน้าจับคู่ทีละหลายราย)
+// คำนวณคีย์ครั้งเดียวต่อแถว แล้วจับคู่ด้วย equi-join 2 ทาง (hash join) รวมด้วย UNION
+// เดิม JOIN ... ON นิพจน์ regex OR นิพจน์ regex → เทียบทุกคู่ลูกค้า×ผู้ขาย ~6 วินาที (L1 2026-12-28) → ~20 ms ผลเหมือนเดิม
 const unlinkedPairSuggestions = async (db) => {
     const r = await db.query(`
+        WITH c AS (SELECT id, customer_code, customer_name_th, tax_id, ${taxKeySql('tax_id')} AS tk, ${nameKeySql('customer_name_th')} AS nk
+                     FROM ar_customer WHERE vendor_id IS NULL AND COALESCE(is_active, TRUE)),
+             v AS (SELECT id, vendor_code, vendor_name_th, tax_id, ${taxKeySql('tax_id')} AS tk, ${nameKeySql('vendor_name_th')} AS nk
+                     FROM ap_vendor WHERE COALESCE(is_active, TRUE)),
+             m AS (SELECT c.id AS cid, v.id AS vid FROM c JOIN v ON v.tk = c.tk
+                   UNION SELECT c.id, v.id FROM c JOIN v ON v.nk = c.nk)
         SELECT c.id AS customer_id, c.customer_code, c.customer_name_th, c.tax_id AS customer_tax_id,
                v.id AS vendor_id, v.vendor_code, v.vendor_name_th, v.tax_id AS vendor_tax_id,
-               CASE WHEN ${taxKeySql('v.tax_id')} = ${taxKeySql('c.tax_id')}
-                     AND ${nameKeySql('v.vendor_name_th')} = ${nameKeySql('c.customer_name_th')} THEN 'TAX_NAME'
-                    WHEN ${taxKeySql('v.tax_id')} = ${taxKeySql('c.tax_id')} THEN 'TAX' ELSE 'NAME' END AS match_by
-          FROM ar_customer c
-          JOIN ap_vendor v
-            ON ${taxKeySql('v.tax_id')} = ${taxKeySql('c.tax_id')}
-            OR ${nameKeySql('v.vendor_name_th')} = ${nameKeySql('c.customer_name_th')}
-         WHERE c.vendor_id IS NULL AND COALESCE(c.is_active, TRUE) AND COALESCE(v.is_active, TRUE)
+               CASE WHEN v.tk = c.tk AND v.nk = c.nk THEN 'TAX_NAME' WHEN v.tk = c.tk THEN 'TAX' ELSE 'NAME' END AS match_by
+          FROM m JOIN c ON c.id = m.cid JOIN v ON v.id = m.vid
          ORDER BY c.customer_code, v.vendor_code`);
     return r.rows;
 };

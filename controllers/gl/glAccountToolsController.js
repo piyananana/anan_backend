@@ -112,15 +112,19 @@ const fieldLabel = (col) => {
     const k = col.replace(/_account_id$/, '').replace(/_id$/, '');
     return FIELD_LABELS[k] || [col, col];
 };
+// คอลัมน์ที่มี foreign key ไป gl_account — อ่านจาก pg_catalog (L1 2026-12-28: information_schema ใช้ ~2 วินาที, pg_catalog ~5 ms)
+const glAccountFkColumns = async (client) => (await client.query(`
+    SELECT DISTINCT cl.relname AS table_name, a.attname AS column_name
+      FROM pg_constraint con
+      JOIN pg_class cl ON cl.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = cl.relnamespace
+      JOIN LATERAL unnest(con.conkey) k(attnum) ON TRUE
+      JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+     WHERE con.contype = 'f' AND con.confrelid = 'gl_account'::regclass AND n.nspname = current_schema()`)).rows.map(r => [r.table_name, r.column_name]);
 const USAGE_LIMIT = 20; // แถวต่อหน้าจอตั้งค่า (สินค้าอาจมีหลายร้อย)
 
 const accountUsage = async (client, accountId) => {
-    const fk = (await client.query(`
-        SELECT DISTINCT kcu.table_name, kcu.column_name
-          FROM information_schema.referential_constraints rc
-          JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name AND kcu.constraint_schema = rc.constraint_schema
-          JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.unique_constraint_name AND ccu.constraint_schema = rc.unique_constraint_schema
-         WHERE ccu.table_name = 'gl_account'`)).rows.map(r => [r.table_name, r.column_name]);
+    const fk = await glAccountFkColumns(client);
     const cols = (await client.query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`)).rows;
     const have = new Set(cols.map(x => `${x.table_name}.${x.column_name}`));
     const byTable = {};
@@ -165,12 +169,7 @@ const accountUsage = async (client, accountId) => {
 const fetchUsageAll = async (req, res) => {
     const client = await req.dbPool.connect();
     try {
-        const fk = (await client.query(`
-            SELECT DISTINCT kcu.table_name, kcu.column_name
-              FROM information_schema.referential_constraints rc
-              JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name AND kcu.constraint_schema = rc.constraint_schema
-              JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.unique_constraint_name AND ccu.constraint_schema = rc.unique_constraint_schema
-             WHERE ccu.table_name = 'gl_account'`)).rows.map(r => [r.table_name, r.column_name]);
+        const fk = await glAccountFkColumns(client);
         const cols = (await client.query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`)).rows;
         const have = new Set(cols.map(x => `${x.table_name}.${x.column_name}`));
         const seen = new Set();
