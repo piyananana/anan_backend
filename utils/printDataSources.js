@@ -1540,6 +1540,12 @@ const { REMITTANCE_ADVICE } = require('./printSourcesRemit')({
   f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, bahtText, englishAmountText, loadBranches, companyTaxFields, userDisplayName, loadBaseCurrency,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER, REMITTANCE_ADVICE };
+// ใบสั่งผลิต MO 10 — utils/printSourcesMo.js (2026-12-28)
+const { MO_WORK_ORDER } = require('./printSourcesMo')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, s,
+  loadBranches, companyTaxFields, userDisplayName, docCond, limitSql, withCurrency, loadApprovers, approverFields,
+});
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER, REMITTANCE_ADVICE, MO_WORK_ORDER };
 
 module.exports = { SOURCES, loadCompany };

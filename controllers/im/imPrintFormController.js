@@ -206,8 +206,9 @@ const fetchForDoc = async (req, res) => {
         // PR = ใบขอซื้อ (pr_transaction, key "PR:id") ประเภทเอกสารอยู่ในโมดูลจัดซื้อ (51) ฟอร์มเป็นของโมดูล PO
         // QT = ใบเสนอราคา (quote_transaction, key "QT:id") ประเภทเอกสารอยู่ในโมดูลขาย (41) ฟอร์มเป็นของโมดูล SO
         // SO = ใบสั่งขาย (so_transaction, key "SO:id") โมดูลขาย (41)
-        const table = { AR: 'ar_transaction', PO: 'po_transaction', PR: 'pr_transaction', QT: 'quote_transaction', SO: 'so_transaction' }[module] || 'im_transaction';
-        const sysModule = { AR: '11', PO: '51', PR: '51', QT: '41', SO: '41' }[module] || '31';
+        // MO = ใบสั่งผลิต (mo_header, key "MO:id") โมดูลผลิต (61) — 2026-12-28
+        const table = { AR: 'ar_transaction', PO: 'po_transaction', PR: 'pr_transaction', QT: 'quote_transaction', SO: 'so_transaction', MO: 'mo_header' }[module] || 'im_transaction';
+        const sysModule = { AR: '11', PO: '51', PR: '51', QT: '41', SO: '41', MO: '61' }[module] || '31';
         const srcModule = { PR: 'PO', QT: 'SO' }[module] || module;
         const doc = (await req.dbPool.query(`
             SELECT t.id, t.doc_id, t.doc_no, t.status, d.sys_doc_type FROM ${table} t JOIN sa_module_document d ON d.id = t.doc_id
