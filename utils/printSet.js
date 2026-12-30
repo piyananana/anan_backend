@@ -23,6 +23,12 @@ const ORIGINS = {
     SO: { table: 'so_transaction', sys: '41', menus: ['SoTransactionScreen'], name: ['ใบสั่งขาย', 'SO'] },
     MO: { table: 'mo_header', sys: '61', menus: ['MoHeaderScreen'], name: ['ใบสั่งผลิต', 'MO'] },
     NET: { table: 'ar_ap_netting', sys: null, menus: ['ArApNettingScreen', 'ApArNettingScreen'], name: ['หักกลบลบหนี้', 'Netting'] },
+    // เอกสารต้นทุน IM: ไม่มีฟอร์มของตัวเอง พิมพ์ใบสำคัญ GL ที่เกิดจากการโพสต์ (D5)
+    CADJ: { table: 'im_cost_adj', sys: '31', menus: ['ImCostAdjScreen'], name: ['ปรับมูลค่าสินค้า', 'Cost adjustment'], im: 'head' },
+    LDC: { table: 'im_landed_cost', sys: '31', menus: ['ImLandedCostScreen'], name: ['ค่าใช้จ่ายนำเข้า', 'Landed cost'], im: 'head' },
+    NRV: { table: 'im_nrv', sys: '31', menus: ['ImNrvScreen'], name: ['ทบทวนมูลค่าสุทธิที่จะได้รับ', 'NRV review'] },
+    STC: { table: 'im_std_cost', sys: '31', menus: ['ImStdCostScreen'], name: ['ปรับต้นทุนมาตรฐาน', 'Standard cost revision'], im: 'im_std_cost_wh' },
+    RCO: { table: 'im_recost', sys: '31', menus: ['ImRecostScreen'], name: ['คำนวณต้นทุนใหม่', 'Recost'], im: 'im_recost_wh' },
 };
 // โมดูลของแหล่งข้อมูลสำหรับหาแหล่งของเอกสาร (PR/QT ใช้ประเภทเอกสารของโมดูลจัดซื้อ/ขาย แต่ฟอร์มเป็นของ PO/SO)
 const SRC_MODULE = { PR: 'PO', QT: 'SO' };
@@ -56,6 +62,9 @@ const selfSource = (head) => {
     const m = SRC_MODULE[head.module] || head.module;
     if (head.module === 'NET') return SOURCES.NETTING_CONFIRM;
     if (head.module === 'GL') return SOURCES.GL_VOUCHER;
+    // AP/CM: ใบสำคัญจ่าย (จ่ายมัดจำ/จ่ายชำระ/รายจ่าย/เงินสดย่อย) — แหล่งเดียวกับใบสำคัญจ่ายซื้อเงินสด IM '14' (D5)
+    if (['AP', 'CM'].includes(head.module) && SOURCES.PAYMENT_VOUCHER.docTypes.some(t => t.module === m
+        && t.sys_module === head.sys_module && t.sys_doc_types.includes(head.sys_doc_type))) return SOURCES.PAYMENT_VOUCHER;
     return Object.values(SOURCES).find(s => !NOT_SELF.has(s.key)
         && s.docTypes.some(t => t.module === m && t.sys_module === head.sys_module && t.sys_doc_types.includes(head.sys_doc_type))) || null;
 };
@@ -216,8 +225,11 @@ const buildItems = async (db, head) => {
             if (!im) continue;
             docItem(im, selfSource(im), 'origin', false);
             if (im.sys_doc_type === '14' && num(im.j.linked_ap_payment_id) === head.id) {
+                // ใบจ่ายของซื้อเงินสด: ใบสำคัญจ่ายของ IM (มีรายการสินค้า) แทนใบสำคัญจ่ายของใบจ่ายชำระเอง
+                const dup = items.findIndex(i => i.src.key === 'PAYMENT_VOUCHER' && i.key === `AP:${head.id}`);
+                if (dup >= 0) { items.splice(dup, 1); seen.delete(`PAYMENT_VOUCHER|AP:${head.id}`); }
                 add({
-                    key: `IM:${im.id}`, src: SOURCES.PAYMENT_VOUCHER, group: 'linked', owner: head, listDocIds: [im.doc_id], checked: true,
+                    key: `IM:${im.id}`, src: SOURCES.PAYMENT_VOUCHER, group: dup >= 0 ? 'self' : 'linked', owner: head, listDocIds: [im.doc_id], checked: true,
                     docModule: 'IM', recordId: im.id, title: [SOURCES.PAYMENT_VOUCHER.name_th, SOURCES.PAYMENT_VOUCHER.name_en],
                 });
             }
@@ -248,9 +260,74 @@ const buildItems = async (db, head) => {
         if (num(j.ref_quote_id)) await linkRows(`SELECT id, doc_no, status FROM quote_transaction WHERE id = $1`, [num(j.ref_quote_id)], 'QT');
     } else if (head.module === 'MO') {
         await linkRows(`SELECT id, doc_no, status FROM im_transaction WHERE ref_mo_id = $1 ORDER BY id`, [head.id], 'IM');
+    } else if (ORIGINS[head.module].im) {
+        // เอกสารต้นทุน: รายการ IM ที่เกิดจากการโพสต์ (ต่อเอกสาร หรือ ต่อคลัง) → ใบสำคัญ GL ของแต่ละรายการ = ฟอร์มหลัก
+        const im = ORIGINS[head.module].im;
+        const imIds = im === 'head' ? [num(j.im_transaction_id)].filter(Boolean)
+            : (await db.query(`SELECT im_transaction_id AS id FROM ${im} WHERE header_id = $1 AND im_transaction_id IS NOT NULL ORDER BY id`, [head.id])).rows.map(r => r.id);
+        for (const id of imIds) {
+            const t = await loadHead(db, 'IM', id);
+            if (!t) continue;
+            await glItem(head, 'self', true, num(t.j.gl_entry_id));
+            links.push({ module: 'IM', record_id: t.id, doc_no: t.doc_no, status: t.status, menus: ORIGINS.IM.menus });
+        }
     }
     if (['AP', 'CM'].includes(head.module) && items.every(i => i.key !== `GL:${num(j.gl_entry_id)}`)) await glItem(head, 'linked', false);
     return { items, infos, links };
+};
+
+// ── รายการที่อาจอยู่ในชุดพิมพ์ของประเภทเอกสาร (หน้าตั้งค่าชุดพิมพ์ — ตั้งได้โดยไม่ต้องมีเอกสาร) ──────────
+// ประเภทเอกสารของแต่ละต้นทาง: [sys_module, sys_doc_types | null = ทุกประเภท, ยกเว้น]
+const ORIGIN_DOC_TYPES = {
+    IM: ['31', null, ['75', '76', '77', '78', '79', '85']], AR: ['11', null], AP: ['21', null], CM: ['81', null], GL: ['01', null],
+    PO: ['51', ['10']], PR: ['51', ['05']], QT: ['41', ['05']], SO: ['41', ['10']], MO: ['61', ['10']],
+    CADJ: ['31', ['75']], LDC: ['31', ['76']], NRV: ['31', ['77']], STC: ['31', ['78']], RCO: ['31', ['79']],
+};
+// เอกสาร IM ที่สร้างเอกสาร AR/AP แต่ละประเภทอัตโนมัติ (ต้นทาง D10)
+const IM_ORIGIN = {
+    AR: { 10: ['30', '31', '32', '33'], 30: ['45'], 35: ['45'], 50: ['35', '40'], 55: ['35', '40'], 80: ['33'] },
+    AP: { 10: ['10', '11', '12', '13', '14'], 30: ['20', '25'], 35: ['25'], 50: ['15', '20'], 55: ['15', '20'], 80: ['14'] },
+};
+// ตามลำดับเดียวกับ buildItems: key = "<group>:<source>" (ค่าเดียวกับที่ตั้งค่าติ๊กใช้), checked = ค่าระบบ
+const candidates = (module, sysModule, sysDocType) => {
+    const out = [];
+    const seen = new Set();
+    const add = (group, src, checked) => {
+        if (!src) return;
+        const key = `${group}:${src.key}`;
+        if (seen.has(key) || (src.key === 'GL_VOUCHER' && out.some(o => o.source === 'GL_VOUCHER'))) return;
+        seen.add(key);
+        out.push({ key, group, source: src.key, name_th: src.name_th, name_en: src.name_en, checked });
+    };
+    const S = SOURCES;
+    const sel = (m, sm, t) => selfSource({ module: m, sys_module: sm, sys_doc_type: t });
+    const self = ['GL', 'NET'].includes(module) ? null : sel(module, sysModule, sysDocType);
+    const noForm = ['PO', 'PR', 'QT', 'SO', 'MO'].includes(module);
+    if (module === 'GL') add('self', S.GL_VOUCHER, true);
+    else if (module === 'NET') add('self', S.NETTING_CONFIRM, true);
+    else if (module === 'AR' && sysDocType === '65') add('self', S.REMITTANCE_ADVICE, true);
+    else if (self) add('self', self, true);
+    else if (!noForm) add('self', S.GL_VOUCHER, true);
+    if (module === 'IM') {
+        add('linked', S.GL_VOUCHER, false);
+        if (sysDocType === '14') { add('linked', S.PAYMENT_VOUCHER, true); add('linked', S.WHT_CERT, true); add('linked', S.REMITTANCE_ADVICE, true); }
+        if (sysDocType === '33') add('linked', sel('AR', '11', '80'), false);
+    } else if (module === 'AR') {
+        for (const t of IM_ORIGIN.AR[sysDocType] || []) add('origin', sel('IM', '31', t), false);
+        if (sysDocType === '80') add('linked', S.NETTING_CONFIRM, true);
+        add('linked', S.GL_VOUCHER, false);
+    } else if (module === 'AP') {
+        for (const t of IM_ORIGIN.AP[sysDocType] || []) add('origin', sel('IM', '31', t), false);
+        if (['60', '80'].includes(sysDocType)) { add('linked', S.WHT_CERT, true); add('linked', S.REMITTANCE_ADVICE, true); add('linked', S.NETTING_CONFIRM, true); }
+        add('linked', S.GL_VOUCHER, false);
+    } else if (module === 'CM') {
+        if (sysDocType === '20') add('linked', S.WHT_CERT, true);
+        if (['20', '25', '30', '40', '50'].includes(sysDocType)) add('linked', S.REMITTANCE_ADVICE, true);
+        add('linked', S.GL_VOUCHER, false);
+    } else if (module === 'NET') {
+        add('linked', S.GL_VOUCHER, false);
+    }
+    return out;
 };
 
 // ── สิทธิ์ ───────────────────────────────────────────────────────────────────
@@ -267,4 +344,4 @@ const canPrintMenus = (u, menus) => u.developer || menus.some(m => u.menus.has(m
 const nettingDocIds = async (db) => (await db.query(`
     SELECT id FROM sa_module_document WHERE is_active AND is_doc_type AND ((sys_module = '11' AND sys_doc_type = '80') OR (sys_module = '21' AND sys_doc_type = '80'))`)).rows.map(r => r.id);
 
-module.exports = { ORIGINS, VOID_STATUSES, PENDING_STATUSES, loadHead, buildItems, userInfo, canPrintMenus, nettingDocIds };
+module.exports = { ORIGINS, ORIGIN_DOC_TYPES, candidates, srcModuleOf, VOID_STATUSES, PENDING_STATUSES, loadHead, buildItems, userInfo, canPrintMenus, nettingDocIds };

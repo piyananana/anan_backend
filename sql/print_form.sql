@@ -76,3 +76,16 @@ CREATE INDEX IF NOT EXISTS idx_im_print_form_doc_default_form ON im_print_form_d
 ALTER TABLE im_print_form ADD COLUMN IF NOT EXISTS module VARCHAR(4) NOT NULL DEFAULT 'IM';
 UPDATE im_print_form SET module = 'AR' WHERE data_source = 'BILLING_NOTE' AND module <> 'AR';  -- แหล่งข้อมูลของ AR อย่างเดียว
 CREATE INDEX IF NOT EXISTS idx_im_print_form_module ON im_print_form (module);
+
+-- ตั้งค่าชุดพิมพ์ต่อประเภทเอกสารต้นทาง (ชุดพิมพ์ 2026-12-30): doc_id 0 = เอกสารที่ไม่มีประเภทเอกสาร (หักกลบ)
+--   auto_open = เปิดกล่องพิมพ์อัตโนมัติหลังโพสต์ (D6 ค่าเริ่มต้นปิด)
+--   ticks = ค่าติ๊กเริ่มต้นของรายการ { "<group>:<data_source>": true/false } ไม่มีคีย์ = ตามระบบ
+CREATE TABLE IF NOT EXISTS im_print_set_setting (
+    module           VARCHAR(10)  NOT NULL,
+    doc_id           INTEGER      NOT NULL DEFAULT 0,
+    auto_open        BOOLEAN      NOT NULL DEFAULT FALSE,
+    ticks            JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    updated_by       VARCHAR(100),
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (module, doc_id)
+);

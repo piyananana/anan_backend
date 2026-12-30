@@ -1546,6 +1546,24 @@ const { MO_WORK_ORDER } = require('./printSourcesMo')({
   loadBranches, companyTaxFields, userDisplayName, docCond, limitSql, withCurrency, loadApprovers, approverFields,
 });
 
-const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER, REMITTANCE_ADVICE, MO_WORK_ORDER };
+// ใบสำคัญจ่าย AP/CM + ใบสำคัญรับ — utils/printSourcesVoucher.js (ชุดพิมพ์ D5 2026-12-30)
+const { RECEIPT_VOUCHER, PV_TYPES, listPv, loadPv, PV_EXTRA_FIELDS } = require('./printSourcesVoucher')({
+  f, COMPANY_FIELDS, PRINT_FIELDS, ymdSql, num, round2, s, thaiAddress, englishAmountText, amountWords, loadBranches, companyTaxFields,
+  taxBranchTh, userDisplayName, loadCurrencies, loadBaseCurrency, currencyFields, docCond, limitSql, withCurrency, loadApprovers,
+  approverFields, paymentFields, PAY_BANK_COLS, PAY_BANK_JOIN,
+});
+{
+  const imList = PAYMENT_VOUCHER.listDocs;
+  const imLoad = PAYMENT_VOUCHER.loadDocs;
+  PAYMENT_VOUCHER.docTypes = [...PAYMENT_VOUCHER.docTypes, ...PV_TYPES];
+  PAYMENT_VOUCHER.fields = [...PAYMENT_VOUCHER.fields, ...PV_EXTRA_FIELDS];
+  PAYMENT_VOUCHER.listDocs = async (db, opts) => {
+    const im = (!opts.keys || opts.keys.some(k => k.startsWith('IM:'))) ? await imList(db, opts) : [];
+    return [...im, ...(await listPv(db, opts))];
+  };
+  PAYMENT_VOUCHER.loadDocs = async (db, keys) => new Map([...(await imLoad(db, keys)), ...(await loadPv(db, keys))]);
+}
+
+const SOURCES = { SALES_INVOICE, PAYMENT_VOUCHER, RECEIPT_VOUCHER, BILLING_NOTE, AR_RECEIPT, AR_DEPOSIT, WHT_CERT, GL_VOUCHER, NETTING_CONFIRM, ...IM_SOURCES, PURCHASE_ORDER, PURCHASE_REQUISITION, SALES_QUOTATION, SALES_ORDER, REMITTANCE_ADVICE, MO_WORK_ORDER };
 
 module.exports = { SOURCES, loadCompany };

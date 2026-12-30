@@ -383,6 +383,9 @@ router.get('/print_form_source',                 imPrintFormController.fetchSour
 router.get('/print_form_source/for_doc',          imPrintFormController.fetchForDoc);
 router.get('/print_form_source/print_set',        imPrintFormController.fetchPrintSet);
 router.post('/print_form_source/print_set/data',  imPrintFormController.fetchPrintSetData);
+router.get('/print_form_source/print_set/auto',  imPrintFormController.fetchPrintSetAuto);
+router.get('/print_form_source/print_set/settings',  imPrintFormController.fetchPrintSetSettings);
+router.put('/print_form_source/print_set/settings',  imPrintFormController.savePrintSetSetting);
 router.get('/print_form_source/:key/doc_types',  imPrintFormController.fetchDocTypes);
 router.get('/print_form_source/:key/docs',       imPrintFormController.fetchDocs);
 router.post('/print_form_source/:key/data',      imPrintFormController.fetchPrintData);

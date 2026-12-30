@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SOURCES, loadCompany } = require('../../utils/printDataSources');
-const { ORIGINS, VOID_STATUSES, PENDING_STATUSES, loadHead, buildItems, userInfo, canPrintMenus, nettingDocIds } = require('../../utils/printSet');
+const { ORIGINS, ORIGIN_DOC_TYPES, candidates, srcModuleOf, VOID_STATUSES, PENDING_STATUSES, loadHead, buildItems, userInfo, canPrintMenus, nettingDocIds } = require('../../utils/printSet');
 
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, '..', '..', 'sql', 'print_form.sql'), 'utf8');
 const ensured = new Set();
@@ -337,8 +337,20 @@ const fetchPrintData = async (req, res) => {
 const watermarkFor = (status) => (VOID_STATUSES.includes(status) ? 'ยกเลิก' : PENDING_STATUSES.includes(status) ? 'รออนุมัติ' : 'ร่าง');
 
 // ประเมินรายการชุดพิมพ์: สิทธิ์ (D1), สถานะ พิมพ์จริง/ดูตัวอย่าง (D3), ฟอร์มที่ผูก (D2), ครั้งที่พิมพ์
+// ตั้งค่าชุดพิมพ์ของประเภทเอกสารต้นทาง (ไม่มีแถว = ค่าระบบ)
+const setSetting = async (db, head) => (await db.query(
+    `SELECT auto_open, ticks FROM im_print_set_setting WHERE module = $1 AND doc_id = $2`, [head.module, head.doc_id || 0])).rows[0]
+    || { auto_open: false, ticks: {} };
+const isAdminUser = async (db, userId) => ['administrator', 'developer'].includes(String((await db.query(
+    `SELECT user_type FROM sa_user WHERE id = $1`, [userId])).rows[0]?.user_type || '').toLowerCase());
+
 const evaluateSet = async (db, userId, head) => {
     const { items, infos, links } = await buildItems(db, head);
+    const setting = await setSetting(db, head);
+    for (const it of items) {
+        const t = setting.ticks?.[`${it.group}:${it.src.key}`];
+        if (typeof t === 'boolean') it.checked = t;
+    }
     const u = await userInfo(db, userId);
     const netDocs = await nettingDocIds(db);
     const formCache = new Map();
@@ -482,6 +494,93 @@ const fetchPrintSetData = async (req, res) => {
         await client.query('ROLLBACK').catch(() => {});
         sendErr(res, error, 'Error fetching print set data:');
     } finally { client.release(); }
+};
+
+// GET /print_form_source/print_set/auto?module=IM&record_id=1 → { auto_open } — หน้าจอเรียกหลังโพสต์ (D6)
+const fetchPrintSetAuto = async (req, res) => {
+    try {
+        await ensureSchema(req.dbPool);
+        const module = String(req.query.module || '').toUpperCase();
+        if (!ORIGINS[module]) throw httpErr(400, `โมดูลไม่ถูกต้อง: ${module || '-'}`);
+        const head = await loadHead(req.dbPool, module, Number(req.query.record_id) || 0);
+        if (!head) throw httpErr(404, 'ไม่พบเอกสาร');
+        res.status(200).json({ auto_open: (await setSetting(req.dbPool, head)).auto_open === true });
+    } catch (error) { sendErr(res, error, 'Error fetching print set auto:'); }
+};
+
+// GET /print_form_source/print_set/settings — หน้าตั้งค่าชุดพิมพ์: ทุกประเภทเอกสารของทุกต้นทาง + รายการที่อาจอยู่ในชุด + ค่าที่ตั้งไว้
+const fetchPrintSetSettings = async (req, res) => {
+    try {
+        await ensureSchema(req.dbPool);
+        const db = req.dbPool;
+        const saved = new Map((await db.query(`SELECT module, doc_id, auto_open, ticks, updated_by, updated_at FROM im_print_set_setting`)).rows
+            .map(r => [`${r.module}|${r.doc_id}`, r]));
+        const docs = (await db.query(`
+            SELECT id, sys_module, sys_doc_type, doc_code, doc_name_thai, doc_name_eng, is_active
+              FROM sa_module_document WHERE is_doc_type ORDER BY sys_module, sys_doc_type, doc_code`)).rows;
+        const forms = new Map((await db.query(`SELECT id, form_code, form_name_th, form_name_en FROM im_print_form`)).rows.map(r => [r.id, r]));
+        const rows = [];
+        const push = async (module, d) => {
+            const items = candidates(module, d.sys_module, d.sys_doc_type);
+            const s0 = saved.get(`${module}|${d.id}`);
+            for (const it of items) {
+                if (it.group !== 'self') continue;
+                const src = SOURCES[it.source];
+                const fid = await defaultFormFor(db, it.source, d.id, srcModuleOf(src, d.sys_module, d.sys_doc_type));
+                const fm = forms.get(fid);
+                if (fm) Object.assign(it, { form_code: fm.form_code, form_name_th: fm.form_name_th, form_name_en: fm.form_name_en });
+            }
+            rows.push({
+                module, module_name_th: ORIGINS[module].name[0], module_name_en: ORIGINS[module].name[1],
+                doc_id: d.id, sys_doc_type: d.sys_doc_type, doc_code: d.doc_code, doc_name_th: d.doc_name_thai, doc_name_en: d.doc_name_eng || d.doc_name_thai,
+                is_active: d.is_active !== false, items,
+                auto_open: s0?.auto_open === true, ticks: s0?.ticks || {}, updated_by: s0?.updated_by || null, updated_at: s0?.updated_at || null,
+            });
+        };
+        for (const [module, [sm, types, except = []]] of Object.entries(ORIGIN_DOC_TYPES)) {
+            for (const d of docs) {
+                if (d.sys_module !== sm || (types && !types.includes(d.sys_doc_type)) || except.includes(d.sys_doc_type)) continue;
+                await push(module, d);
+            }
+        }
+        // หักกลบลบหนี้ไม่มีประเภทเอกสาร = แถวเดียว doc_id 0
+        await push('NET', { id: 0, sys_module: '', sys_doc_type: '', doc_code: 'NET', doc_name_thai: 'หักกลบลบหนี้', doc_name_eng: 'AR/AP netting', is_active: true });
+        res.status(200).json({ rows, can_edit: await isAdminUser(db, Number(req.headers.userid)) });
+    } catch (error) { sendErr(res, error, 'Error fetching print set settings:'); }
+};
+
+// PUT /print_form_source/print_set/settings { module, doc_id, auto_open, ticks: { "<group>:<source>": bool } | null }
+// ผู้ดูแลระบบตั้งค่าชุดพิมพ์ของประเภทเอกสาร — ticks null/ว่าง + auto_open false = กลับไปใช้ค่าระบบ (ลบแถว)
+const savePrintSetSetting = async (req, res) => {
+    try {
+        const userId = Number(req.headers.userid);
+        if (!userId) throw httpErr(401, 'ต้องระบุ UserId');
+        await ensureSchema(req.dbPool);
+        if (!(await isAdminUser(req.dbPool, userId))) throw httpErr(403, 'เฉพาะผู้ดูแลระบบตั้งค่าชุดพิมพ์ได้');
+        const module = String(req.body.module || '').toUpperCase();
+        if (!ORIGINS[module]) throw httpErr(400, `โมดูลไม่ถูกต้อง: ${module || '-'}`);
+        const docId = Number(req.body.doc_id) || 0;
+        if (module === 'NET' ? docId !== 0 : !(await req.dbPool.query(`SELECT 1 FROM sa_module_document WHERE id = $1 AND is_doc_type`, [docId])).rowCount) {
+            throw httpErr(400, 'ไม่พบประเภทเอกสาร');
+        }
+        const auto = req.body.auto_open === true;
+        const ticks = {};
+        if (req.body.ticks && typeof req.body.ticks === 'object') {
+            for (const [k, v] of Object.entries(req.body.ticks)) {
+                if (/^(self|linked|origin):[A-Z_]{2,40}$/.test(k) && typeof v === 'boolean') ticks[k] = v;
+            }
+        }
+        if (!auto && !Object.keys(ticks).length) {
+            await req.dbPool.query(`DELETE FROM im_print_set_setting WHERE module = $1 AND doc_id = $2`, [module, docId]);
+        } else {
+            await req.dbPool.query(`
+                INSERT INTO im_print_set_setting (module, doc_id, auto_open, ticks, updated_by, updated_at) VALUES ($1, $2, $3, $4, $5, NOW())
+                ON CONFLICT (module, doc_id) DO UPDATE SET auto_open = EXCLUDED.auto_open, ticks = EXCLUDED.ticks,
+                       updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+                [module, docId, auto, JSON.stringify(ticks), req.headers.username || null]);
+        }
+        res.status(200).json({ auto_open: auto, ticks });
+    } catch (error) { sendErr(res, error, 'Error saving print set setting:'); }
 };
 
 // GET /print_form_log?module=IM&record_id=1 — ประวัติการพิมพ์ของเอกสาร
@@ -709,6 +808,6 @@ const deleteForm = async (req, res) => {
 };
 
 module.exports = {
-    fetchSources, fetchDocTypes, fetchDocs, fetchForDoc, fetchPrintData, fetchPrintLog, fetchPrintSet, fetchPrintSetData,
+    fetchSources, fetchDocTypes, fetchDocs, fetchForDoc, fetchPrintData, fetchPrintLog, fetchPrintSet, fetchPrintSetData, fetchPrintSetAuto, fetchPrintSetSettings, savePrintSetSetting,
     fetchForms, fetchFormById, createForm, updateForm, duplicateForm, deleteForm,
 };
