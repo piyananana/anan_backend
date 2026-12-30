@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SOURCES, loadCompany } = require('../../utils/printDataSources');
+const { ORIGINS, VOID_STATUSES, PENDING_STATUSES, loadHead, buildItems, userInfo, canPrintMenus, nettingDocIds } = require('../../utils/printSet');
 
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, '..', '..', 'sql', 'print_form.sql'), 'utf8');
 const ensured = new Set();
@@ -84,15 +85,18 @@ const fetchDocTypes = async (req, res) => {
 };
 
 // จำนวนครั้งที่พิมพ์แล้ว + พิมพ์ล่าสุดต่อเอกสาร: Map(key → { cnt, last })
-const printCounts = async (db, keys) => {
+// นับแยกตามแหล่งข้อมูล (srcKey): เอกสารเดียวกันพิมพ์ได้หลายฟอร์ม เช่น IM 14 = ใบรับสินค้า + ใบสำคัญจ่าย (user 2026-12-30)
+const printCounts = async (db, keys, srcKey) => {
     const pairs = keys.map(k => k.split(':')).filter(p => p.length === 2 && Number(p[1]));
     if (!pairs.length) return new Map();
     const r = await db.query(`
-        SELECT doc_module || ':' || record_id AS key, MAX(print_no) AS cnt, MAX(printed_at) AS last
+        SELECT DISTINCT ON (doc_module, record_id) doc_module || ':' || record_id AS key,
+               print_no AS cnt, printed_at AS last, printed_by AS last_by
           FROM im_print_log
          WHERE (doc_module, record_id) IN (SELECT * FROM unnest($1::text[], $2::int[]))
-         GROUP BY doc_module, record_id`, [pairs.map(p => p[0]), pairs.map(p => Number(p[1]))]);
-    return new Map(r.rows.map(x => [x.key, { cnt: Number(x.cnt), last: x.last }]));
+           AND ($3::text IS NULL OR data_source = $3)
+         ORDER BY doc_module, record_id, print_no DESC, id DESC`, [pairs.map(p => p[0]), pairs.map(p => Number(p[1])), srcKey || null]);
+    return new Map(r.rows.map(x => [x.key, { cnt: Number(x.cnt), last: x.last, by: x.last_by }]));
 };
 
 const DOC_LIMIT = 2000;
@@ -136,7 +140,7 @@ const fetchDocs = async (req, res) => {
         const fitRows = await fitDocsToForm(req.dbPool, src, rows, Number(req.query.form_id) || null);
         const truncated = fitRows.length > DOC_LIMIT;
         const list = fitRows.slice(0, DOC_LIMIT);
-        const counts = await printCounts(req.dbPool, list.map(r => r.key));
+        const counts = await printCounts(req.dbPool, list.map(r => r.key), src.key);
         res.status(200).json({
             truncated, limit: DOC_LIMIT,
             docs: list.map(r => ({ ...r, is_draft: !!r.is_draft, print_count: counts.get(r.key)?.cnt || 0, last_printed_at: counts.get(r.key)?.last || null })),
@@ -188,7 +192,7 @@ const forNettingDoc = async (db, userId, id) => {
     const forms = (await db.query(`SELECT ${FORM_COLS} FROM im_print_form f WHERE f.data_source = $1 AND f.is_active ORDER BY f.form_code`, [src.key])).rows;
     return {
         ...base, allowed: true, printable: !!row, is_draft: false,
-        print_count: (await printCounts(db, [key])).get(key)?.cnt || 0,
+        print_count: (await printCounts(db, [key], src.key)).get(key)?.cnt || 0,
         forms, default_form_id: await defaultFormFor(db, src.key, null, 'AR'),
     };
 };
@@ -230,7 +234,7 @@ const fetchForDoc = async (req, res) => {
         const kind = src.formKind ? (await src.docKinds(req.dbPool, [key])).get(key) : null;
         res.status(200).json({
             ...base, allowed: true, printable: !!row, is_draft: !!row?.is_draft,
-            print_count: (await printCounts(req.dbPool, [key])).get(key)?.cnt || 0,
+            print_count: (await printCounts(req.dbPool, [key], src.key)).get(key)?.cnt || 0,
             forms, default_form_id: await defaultFormFor(req.dbPool, src.key, doc.doc_id, srcModule,
                 src.preferFormCode ? await src.preferFormCode(req.dbPool, id) : '', src.formKind ? forms.map(f => f.id) : null),
             // มีฟอร์มของแหล่งข้อมูล แต่ไม่มีฟอร์มที่ใช้กับเอกสารประเภทนี้ได้
@@ -258,10 +262,15 @@ const fetchPrintData = async (req, res) => {
         const allowed = (await permittedDocTypes(client, src, userId)).map(d => d.id);
         const okRows = new Map(allowed.length
             ? (await src.listDocs(client, { docIds: allowed, keys, includeDraft: !!src.allowDraft })).map(r => [r.key, r]) : []);
-        const printable = keys.filter(k => docs.has(k) && okRows.has(k));
-        if (!printable.length) throw httpErr(400, 'ไม่มีเอกสารที่พิมพ์ได้ (ต้องโพสต์แล้วและมีสิทธิ์ประเภทเอกสาร)');
-
         const log = req.body.log === true;
+        // ร่าง/รออนุมัติ: ดูตัวอย่างได้อย่างเดียว พิมพ์จริงได้หลังอนุมัติ/โพสต์ (D3 2026-12-30)
+        const printable = keys.filter(k => docs.has(k) && okRows.has(k) && !(log && okRows.get(k).is_draft));
+        if (!printable.length) {
+            throw httpErr(400, log && keys.some(k => okRows.get(k)?.is_draft)
+                ? 'เอกสารร่าง/รออนุมัติดูตัวอย่างได้อย่างเดียว พิมพ์จริงได้หลังอนุมัติหรือโพสต์'
+                : 'ไม่มีเอกสารที่พิมพ์ได้ (ต้องโพสต์แล้วและมีสิทธิ์ประเภทเอกสาร)');
+        }
+
         const reason = String(req.body.reason || '').trim();
         const formId = Number(req.body.form_id) || null;
         let formName = null;
@@ -277,7 +286,7 @@ const fetchPrintData = async (req, res) => {
 
         await client.query('BEGIN');
         if (log) await client.query(`LOCK TABLE im_print_log IN SHARE ROW EXCLUSIVE MODE`);
-        const counts = await printCounts(client, printable);
+        const counts = await printCounts(client, printable, src.key);
         // พิมพ์ซ้ำต้องใส่เหตุผล (เอกสารร่างไม่นับครั้ง จึงไม่ต้องใส่)
         const reprints = printable.filter(k => !okRows.get(k).is_draft && (counts.get(k)?.cnt || 0) > 0);
         if (log && reprints.length && !reason) {
@@ -306,7 +315,7 @@ const fetchPrintData = async (req, res) => {
                 key,
                 header: {
                     ...d.header, print_no: printNo, is_draft: isDraft,
-                    draft_label: isDraft ? 'ร่าง' : '',
+                    draft_label: isDraft ? watermarkFor(okRows.get(key).status) : '',
                     reprint_label: printNo > 1 ? `พิมพ์ซ้ำครั้งที่ ${printNo - 1}` : '',
                     reprint_label_en: printNo > 1 ? `Reprint #${printNo - 1}` : '',
                 },
@@ -321,6 +330,158 @@ const fetchPrintData = async (req, res) => {
     } finally {
         client.release();
     }
+};
+
+// ── ชุดพิมพ์จากหน้าธุรกรรม (user 2026-12-30, utils/printSet.js) ──────────────────────
+// ลายน้ำของเอกสารที่พิมพ์จริงไม่ได้ (ดูตัวอย่างเท่านั้น)
+const watermarkFor = (status) => (VOID_STATUSES.includes(status) ? 'ยกเลิก' : PENDING_STATUSES.includes(status) ? 'รออนุมัติ' : 'ร่าง');
+
+// ประเมินรายการชุดพิมพ์: สิทธิ์ (D1), สถานะ พิมพ์จริง/ดูตัวอย่าง (D3), ฟอร์มที่ผูก (D2), ครั้งที่พิมพ์
+const evaluateSet = async (db, userId, head) => {
+    const { items, infos, links } = await buildItems(db, head);
+    const u = await userInfo(db, userId);
+    const netDocs = await nettingDocIds(db);
+    const formCache = new Map();
+    const out = [];
+    for (const it of items) {
+        const src = it.src;
+        const owner = it.owner;
+        const menus = ORIGINS[owner.module].menus;
+        let reason = null;
+        if (!canPrintMenus(u, menus)) reason = 'NO_PRINT_RIGHT';
+        else if (!u.developer && (owner.module === 'NET' ? !netDocs.some(d => u.docs.has(d)) : owner.doc_id && !u.docs.has(owner.doc_id))) reason = 'NO_DOC_TYPE';
+        const docIds = it.listDocIds || netDocs;
+        let row = (await src.listDocs(db, { docIds, keys: [it.key], includeDraft: false }).catch(() => []))[0];
+        let mode = row && !row.is_draft ? 'print' : null;
+        if (!mode) {
+            row = (await src.listDocs(db, { docIds, keys: [it.key], includeDraft: true }).catch(() => []))[0] || row;
+            if (row) mode = 'preview';
+            else if ((await src.loadDocs(db, [it.key]).catch(() => new Map())).has(it.key)) mode = 'preview';
+        }
+        if (!mode) {
+            if (it.probe) continue; // เอกสารพ่วงที่ไม่มีจริง (เช่น ไม่มีภาษีหัก ณ ที่จ่าย)
+            mode = 'none';
+        }
+        const status = row?.status || owner.status;
+        if (!formCache.has(src.key)) {
+            formCache.set(src.key, (await db.query(`SELECT ${FORM_COLS} FROM im_print_form f WHERE f.data_source = $1 AND f.is_active ORDER BY f.form_code`, [src.key])).rows);
+        }
+        const forms = await fitFormsToDoc(db, src, it.key, formCache.get(src.key));
+        const formId = forms.length ? await defaultFormFor(db, src.key, it.listDocIds?.[0] || null, it.docModule,
+            src.preferFormCode ? await src.preferFormCode(db, it.recordId) : '', src.formKind ? forms.map(f => f.id) : null) : null;
+        const form = forms.find(f => f.id === formId) || null;
+        const cnt = (await printCounts(db, [it.key], src.key)).get(it.key);
+        out.push({
+            it, json: {
+                key: it.key, source: src.key, group: it.group, checked: it.checked,
+                title_th: it.title[0], title_en: it.title[1],
+                doc_no: (src.key === 'GL_VOUCHER' ? it.glDocNo : null) || row?.doc_no || owner.doc_no, owner_doc_no: owner.doc_no,
+                owner_module: owner.module, status,
+                mode, allowed: !reason, reason,
+                watermark: mode === 'preview' ? watermarkFor(status) : '',
+                form: form ? { id: form.id, code: form.form_code, name_th: form.form_name_th, name_en: form.form_name_en || form.form_name_th } : null,
+                form_note: form ? null : 'NO_FORM',
+                print_count: cnt?.cnt || 0, last_printed_at: cnt?.last || null, last_printed_by: cnt?.by || null,
+            },
+        });
+    }
+    return { out, infos, links };
+};
+
+// GET /print_form_source/print_set?module=IM&record_id=1
+// → { origin, items: [...], infos: [เช็ค], links: [เอกสารต่อเนื่อง] }
+const fetchPrintSet = async (req, res) => {
+    try {
+        const userId = Number(req.headers.userid);
+        if (!userId) throw httpErr(401, 'ต้องระบุ UserId');
+        await ensureSchema(req.dbPool);
+        const module = String(req.query.module || '').toUpperCase();
+        if (!ORIGINS[module]) throw httpErr(400, `โมดูลไม่ถูกต้อง: ${module || '-'}`);
+        const head = await loadHead(req.dbPool, module, Number(req.query.record_id) || 0);
+        if (!head) throw httpErr(404, 'ไม่พบเอกสาร');
+        const { out, infos, links } = await evaluateSet(req.dbPool, userId, head);
+        res.status(200).json({
+            origin: { module, record_id: head.id, doc_no: head.doc_no, status: head.status, doc_name_th: head.doc_name[0], doc_name_en: head.doc_name[1] },
+            items: out.map(x => x.json), infos, links,
+        });
+    } catch (error) { sendErr(res, error, 'Error fetching print set:'); }
+};
+
+// POST /print_form_source/print_set/data { module, record_id, items: [{ source, key, copies }], log, reason }
+// ทุกรายการใน transaction เดียว: ประเมินชุดใหม่ที่ server (สิทธิ์/สถานะ/ฟอร์มล่าสุด) → พิมพ์ซ้ำต้องมีเหตุผล (D7) →
+// บันทึก log ทุกรายการ → ข้อมูลพิมพ์ ถ้ารายการใดโหลดไม่ได้ ยกเลิกทั้งชุด
+const fetchPrintSetData = async (req, res) => {
+    const client = await req.dbPool.connect();
+    try {
+        const userId = Number(req.headers.userid);
+        if (!userId) throw httpErr(401, 'ต้องระบุ UserId');
+        await ensureSchema(req.dbPool);
+        const module = String(req.body.module || '').toUpperCase();
+        if (!ORIGINS[module]) throw httpErr(400, `โมดูลไม่ถูกต้อง: ${module || '-'}`);
+        const head = await loadHead(client, module, Number(req.body.record_id) || 0);
+        if (!head) throw httpErr(404, 'ไม่พบเอกสาร');
+        const want = Array.isArray(req.body.items) ? req.body.items : [];
+        if (!want.length) throw httpErr(400, 'ไม่ได้เลือกรายการที่จะพิมพ์');
+        const log = req.body.log === true;
+        const reason = String(req.body.reason || '').trim();
+        const { out } = await evaluateSet(client, userId, head);
+        const picked = [];
+        for (const w of want) {
+            const x = out.find(o => o.json.source === String(w.source) && o.json.key === String(w.key));
+            if (!x) throw httpErr(400, `รายการ ${w.source} ${w.key} ไม่อยู่ในชุดพิมพ์ของเอกสารนี้แล้ว — เปิดกล่องพิมพ์ใหม่`);
+            const j = x.json;
+            if (!j.allowed) throw httpErr(403, `ไม่มีสิทธิ์พิมพ์ "${j.title_th}" ${j.doc_no}`);
+            if (!j.form) throw httpErr(400, `"${j.title_th}" ยังไม่ได้ผูกแบบฟอร์ม — แจ้งผู้ดูแลระบบ`);
+            if (j.mode === 'none') throw httpErr(400, `"${j.title_th}" ${j.doc_no} สถานะ ${j.status} พิมพ์ไม่ได้`);
+            if (log && j.mode !== 'print') throw httpErr(400, `"${j.title_th}" ${j.doc_no} เป็น${j.watermark} ดูตัวอย่างได้อย่างเดียว`);
+            picked.push({ ...x, copies: w.copies ? String(w.copies).slice(0, 200) : null });
+        }
+        await client.query('BEGIN');
+        if (log) await client.query(`LOCK TABLE im_print_log IN SHARE ROW EXCLUSIVE MODE`);
+        const counts = new Map();
+        for (const p of picked) counts.set(`${p.json.source}|${p.json.key}`, (await printCounts(client, [p.json.key], p.json.source)).get(p.json.key)?.cnt || 0);
+        const reprints = picked.filter(p => p.json.mode === 'print' && counts.get(`${p.json.source}|${p.json.key}`) > 0);
+        if (log && reprints.length && !reason) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+                code: 'REPRINT_REASON', message: 'มีเอกสารที่เคยพิมพ์แล้ว กรุณาระบุเหตุผลการพิมพ์ซ้ำ',
+                doc_nos: reprints.map(p => `${p.json.title_th} ${p.json.doc_no}`),
+            });
+        }
+        const result = [];
+        for (const p of picked) {
+            const j = p.json;
+            const d = (await p.it.src.loadDocs(client, [j.key])).get(j.key);
+            if (!d) throw httpErr(400, `โหลดข้อมูล "${j.title_th}" ${j.doc_no} ไม่ได้ — ยกเลิกการพิมพ์ทั้งชุด`);
+            const isDraft = j.mode !== 'print';
+            const printNo = isDraft ? 0 : counts.get(`${j.source}|${j.key}`) + 1;
+            if (log) {
+                const [m, id] = j.key.split(':');
+                await client.query(`
+                    INSERT INTO im_print_log (data_source, doc_module, record_id, doc_no, form_id, form_name, print_no, copies, printed_by, reason)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                    [j.source, m, Number(id), d.header.doc_no || j.doc_no, j.form.id, j.form.name_th, printNo, p.copies,
+                     req.headers.username || null, printNo > 1 ? reason.slice(0, 500) : null]);
+            }
+            result.push({
+                source: j.source, key: j.key, form_id: j.form.id,
+                doc: {
+                    key: j.key,
+                    header: {
+                        ...d.header, print_no: printNo, is_draft: isDraft, draft_label: isDraft ? j.watermark : '',
+                        reprint_label: printNo > 1 ? `พิมพ์ซ้ำครั้งที่ ${printNo - 1}` : '',
+                        reprint_label_en: printNo > 1 ? `Reprint #${printNo - 1}` : '',
+                    },
+                    lines: d.lines,
+                },
+            });
+        }
+        await client.query('COMMIT');
+        res.status(200).json({ company: await loadCompany(client), items: result });
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        sendErr(res, error, 'Error fetching print set data:');
+    } finally { client.release(); }
 };
 
 // GET /print_form_log?module=IM&record_id=1 — ประวัติการพิมพ์ของเอกสาร
@@ -548,6 +709,6 @@ const deleteForm = async (req, res) => {
 };
 
 module.exports = {
-    fetchSources, fetchDocTypes, fetchDocs, fetchForDoc, fetchPrintData, fetchPrintLog,
+    fetchSources, fetchDocTypes, fetchDocs, fetchForDoc, fetchPrintData, fetchPrintLog, fetchPrintSet, fetchPrintSetData,
     fetchForms, fetchFormById, createForm, updateForm, duplicateForm, deleteForm,
 };
