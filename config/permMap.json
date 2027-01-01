@@ -1528,6 +1528,10 @@
   "ArTransactionScreen",
   "CmTransactionScreen"
  ],
+ "PUT /api/ar/ar_transaction/:id/wht_cert": [
+  "ArTransactionScreen",
+  "CmTransactionScreen"
+ ],
  "PUT /api/ar/ar_year_end_setup": [
   "ArYearEndSetupScreen"
  ],

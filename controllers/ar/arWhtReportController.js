@@ -62,6 +62,7 @@ const fetchWhtReport = async (req, res) => {
           w.base_amount_lc,
           w.wht_amount_lc,
           w.certificate_no,
+          to_jsonb(w)->>'certificate_date' AS certificate_date,
           w.description
         FROM ar_transaction_wht w
         JOIN ar_transaction t ON t.id = w.header_id

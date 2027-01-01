@@ -1,4 +1,5 @@
 // controllers/ar/arGlAccountSetupController.js
+const { ensureArDocSchema } = require('../../utils/arSchema');
 
 // Helper: join setup + sa_module_document + gl_account names
 const SETUP_SELECT = `
@@ -26,6 +27,8 @@ const SETUP_SELECT = `
         s.fx_gain_account_id,              gain_a.account_code  AS fx_gain_account_code,              gain_a.account_name_thai  AS fx_gain_account_name,
         s.fx_loss_account_id,              loss_a.account_code  AS fx_loss_account_code,              loss_a.account_name_thai  AS fx_loss_account_name,
         s.vat_pending_output_account_id,   pend_a.account_code  AS vat_pending_output_account_code,   pend_a.account_name_thai  AS vat_pending_output_account_name,
+        s.receipt_fee_account_id,          fee_a.account_code   AS receipt_fee_account_code,          fee_a.account_name_thai   AS receipt_fee_account_name,
+        COALESCE(s.receipt_fee_limit, 0)::float8 AS receipt_fee_limit,
         s.gl_doc_id,              gl_d.doc_code AS gl_doc_code,                   gl_d.doc_name_thai AS gl_doc_name,
         s.created_at, s.updated_at, s.created_by, s.updated_by
     FROM sa_module_document d
@@ -47,6 +50,7 @@ const SETUP_SELECT = `
     LEFT JOIN gl_account gain_a            ON gain_a.id = s.fx_gain_account_id
     LEFT JOIN gl_account loss_a            ON loss_a.id = s.fx_loss_account_id
     LEFT JOIN gl_account pend_a            ON pend_a.id = s.vat_pending_output_account_id
+    LEFT JOIN gl_account fee_a             ON fee_a.id  = s.receipt_fee_account_id
     LEFT JOIN sa_module_document gl_d      ON gl_d.id   = s.gl_doc_id
     WHERE d.sys_module = '11'
       AND d.is_doc_type = true
@@ -55,6 +59,7 @@ const SETUP_SELECT = `
 // GET all AR doc_codes with setup data (LEFT JOIN — returns row even if setup missing)
 const fetchRows = async (req, res) => {
     try {
+        await ensureArDocSchema(req.dbPool);
         const result = await req.dbPool.query(
             SETUP_SELECT + ` ORDER BY d.sys_doc_type, d.sort_order, d.doc_code`
         );
@@ -69,6 +74,7 @@ const fetchRows = async (req, res) => {
 const fetchRow = async (req, res) => {
     const { doc_code } = req.params;
     try {
+        await ensureArDocSchema(req.dbPool);
         const result = await req.dbPool.query(
             SETUP_SELECT + ` AND d.doc_code = $1`, [doc_code]
         );
@@ -90,7 +96,7 @@ const upsertRow = async (req, res) => {
         vat_pending_output_account_id, gl_doc_id,
         check_account_id, transfer_account_id, credit_card_account_id,
         debit_card_account_id, qr_code_account_id, mobile_banking_account_id,
-        bill_of_exchange_account_id,
+        bill_of_exchange_account_id, receipt_fee_account_id, receipt_fee_limit,
     } = req.body;
     const userName = req.headers.username;
 
@@ -104,6 +110,7 @@ const upsertRow = async (req, res) => {
             return res.status(404).json({ message: `doc_code '${doc_code}' ไม่พบในระบบ AR` });
         }
 
+        await ensureArDocSchema(req.dbPool);
         await req.dbPool.query(
             `INSERT INTO ar_gl_account_setup
                 (doc_code, ar_account_id, revenue_account_id, vat_output_account_id, discount_account_id,
@@ -112,8 +119,8 @@ const upsertRow = async (req, res) => {
                  check_account_id, transfer_account_id, credit_card_account_id,
                  debit_card_account_id, qr_code_account_id, mobile_banking_account_id,
                  bill_of_exchange_account_id,
-                 created_by, updated_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$20)
+                 created_by, updated_by, receipt_fee_account_id, receipt_fee_limit)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$20,$21,$22)
              ON CONFLICT (doc_code) DO UPDATE SET
                 ar_account_id                  = EXCLUDED.ar_account_id,
                 revenue_account_id             = EXCLUDED.revenue_account_id,
@@ -133,6 +140,8 @@ const upsertRow = async (req, res) => {
                 qr_code_account_id             = EXCLUDED.qr_code_account_id,
                 mobile_banking_account_id      = EXCLUDED.mobile_banking_account_id,
                 bill_of_exchange_account_id    = EXCLUDED.bill_of_exchange_account_id,
+                receipt_fee_account_id         = EXCLUDED.receipt_fee_account_id,
+                receipt_fee_limit              = EXCLUDED.receipt_fee_limit,
                 updated_by                     = EXCLUDED.updated_by,
                 updated_at                     = NOW()`,
             [
@@ -144,6 +153,7 @@ const upsertRow = async (req, res) => {
                 check_account_id || null, transfer_account_id || null, credit_card_account_id || null,
                 debit_card_account_id || null, qr_code_account_id || null, mobile_banking_account_id || null,
                 bill_of_exchange_account_id || null, userName,
+                receipt_fee_account_id || null, Math.max(0, Number(receipt_fee_limit) || 0),
             ]
         );
 

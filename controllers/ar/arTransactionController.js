@@ -16,6 +16,8 @@ const { ensureDepositRefColumns, saveDepositRef } = require('../../utils/deposit
 const { saveArReturnReason } = require('../../utils/returnReason');
 const { headerDims, lineDims, ensureDetailDimColumns, detailDimParams, assertRequiredDims, assertRequiredBranch } = require('../../utils/glDims');
 const { computeSalesDiscounts, calcLineAmounts, ensureArDiscountColumns } = require('../../utils/vatCalc');
+const { ensureArDocSchema } = require('../../utils/arSchema');
+const { paymentRowGlAccount, overlayPaymentAccounts, syncPaymentAccounts } = require('../../utils/paymentAccounts');
 
 // ตรวจวงเงินเครดิตก่อนโพสต์ (ตั้งหนี้/เพิ่มหนี้/ลดหนี้) — เกินวงเงินและยังไม่ได้รับอนุมัติที่ครอบคลุมยอด = throw CREDIT_LIMIT
 const checkArCreditForPost = async (client, header, id, row) => {
@@ -224,80 +226,83 @@ const insertVtRecords = async (client, headerId, header, details, sysDocType) =>
 
 // --- Helper: Insert deferred VAT records at receipt time ---
 // คำนวณ VAT รอตัดบัญชี สำหรับ invoice ที่มี deferred VAT lines ตามสัดส่วนที่ชำระ
-const insertDeferredVtRecordsForReceipt = async (client, receiptHeaderId, receiptHeader, applies) => {
-    // Migration: widen vat_type column if still VARCHAR(15)
-    await client.query(`
-        DO $$ BEGIN
-            IF EXISTS (
-                SELECT 1 FROM information_schema.columns
-                WHERE table_name = 'vt_transaction'
-                  AND column_name = 'vat_type'
-                  AND character_maximum_length < 30
-            ) THEN
-                ALTER TABLE vt_transaction ALTER COLUMN vat_type TYPE VARCHAR(30);
-            END IF;
-        END $$
-    `);
-    // เฉพาะการชำระใบแจ้งหนี้ — มัดจำที่ตัด/คืน (advance, advance_refund) VAT รอตัดของใบมัดจำล้างที่ GL แล้ว
-    // ภาษีส่วนนั้นอยู่ในภาษีขายเต็มจำนวนของใบแจ้งหนี้ ห้ามบันทึกรายงานภาษีซ้ำ
-    for (const a of applies.filter(x => !['advance', 'advance_refund', 'inv_advance'].includes(x.apply_type))) {
-        const invoiceId = a.applied_to_id;
-        const appliedAmount = Number(a.applied_amount_lc) || 0;
-        if (!invoiceId || appliedAmount === 0) continue;
-
-        // ดึงข้อมูล invoice header
-        const invRes = await client.query(
-            `SELECT * FROM ar_transaction WHERE id = $1`, [invoiceId]
-        );
-        if (invRes.rows.length === 0) continue;
-        const inv = invRes.rows[0];
-        const invoiceTotal = Number(inv.total_amount_lc) || 0;
-        if (invoiceTotal === 0) continue;
-
-        // ดึง deferred VAT lines ของ invoice
-        const detailRes = await client.query(
-            `SELECT * FROM ar_transaction_detail WHERE header_id = $1 AND is_deferred_vat = TRUE AND vat_type != 'NOVAT'`,
-            [invoiceId]
-        );
-        if (detailRes.rows.length === 0) continue;
-
-        const ratio = appliedAmount / invoiceTotal;
-
-        // ดึง doc_id ของ receipt สำหรับ vt_transaction
-        for (const d of detailRes.rows) {
-            const baseLc = Number(d.subtotal_lc) * ratio;
-            const vatLc  = Number(d.vat_amount_lc) * ratio;
-            if (vatLc === 0) continue;
-            await client.query(`
-                INSERT INTO vt_transaction
-                (module_code, vat_type, doc_id, source_header_id, source_detail_id,
-                 doc_no, doc_date, vat_rate,
-                 base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc,
-                 currency_id, exchange_rate,
-                 customer_id, entity_name, entity_tax_id, entity_branch_code,
-                 created_by)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                    COALESCE($17, (SELECT tax_id FROM ar_customer WHERE id = $15)), ${branchCodeSql('ar_customer', '$15')},$18)
-            `, [
-                'AR', 'VAT_DEFERRED', receiptHeader.doc_id, receiptHeaderId, d.id,
-                receiptHeader.doc_no, receiptHeader.doc_date, d.vat_rate ?? 7,
-                baseLc, vatLc,
-                baseLc / (receiptHeader.exchange_rate || 1),
-                vatLc  / (receiptHeader.exchange_rate || 1),
-                receiptHeader.currency_id || null, receiptHeader.exchange_rate || 1,
-                receiptHeader.customer_id, receiptHeader.customer_name_th || '',
-                receiptHeader.customer_tax_id || null,
-                receiptHeader.created_by || null
-            ]);
+// ส่วน VAT รอตัดบัญชีที่ใบรับชำระรับรู้ ต่อบรรทัดของใบแจ้งหนี้ (B4, user 2026-12-30)
+//   ไม่ใช่ครั้งสุดท้าย: ยอดของบรรทัด × (ยอด FC ที่ชำระ ÷ ยอด FC ของใบแจ้งหนี้) ปัด 2 ตำแหน่ง
+//   ครั้งที่ชำระครบ (ยอดคงค้างนับเฉพาะเอกสารที่โพสต์ = 0): ยอดของบรรทัด − ที่ใบรับชำระอื่นรับรู้ไปแล้ว → บัญชีภาษีรอตัดไม่เหลือเศษ
+const deferredVatParts = async (client, receiptId, invoiceApplies) => {
+    const parts = [];
+    for (const a of invoiceApplies || []) {
+        const invoiceId = Number(a.applied_to_id);
+        const appliedFc = Number(a.applied_amount_fc) || 0;
+        if (!invoiceId || !appliedFc) continue;
+        const inv = (await client.query(`
+            SELECT i.total_amount_fc::float8 AS total_fc,
+                   (i.total_amount_fc
+                    + COALESCE((SELECT SUM(x.applied_amount_fc) FROM ar_transaction_apply x JOIN ar_transaction s ON s.id = x.transaction_id AND s.status = 'Posted'
+                                 WHERE x.applied_to_id = i.id AND x.apply_type = 'dn_ref'), 0)
+                    - COALESCE((SELECT SUM(x.applied_amount_fc) FROM ar_transaction_apply x JOIN ar_transaction s ON s.id = x.transaction_id AND s.status = 'Posted'
+                                 WHERE x.applied_to_id = i.id AND x.apply_type NOT IN ('dn_ref','bc_invoice','bc_advance','bc_cn')), 0)
+                    - COALESCE((SELECT SUM(x.applied_amount_fc) FROM ar_transaction_apply x
+                                 WHERE x.transaction_id = i.id AND x.apply_type = 'inv_advance'), 0))::float8 AS remaining_fc
+              FROM ar_transaction i WHERE i.id = $1`, [invoiceId])).rows[0];
+        if (!inv || !inv.total_fc) continue;
+        const final = inv.remaining_fc <= 0.005;
+        const ratio = appliedFc / inv.total_fc;
+        const rows = (await client.query(`
+            SELECT d.id, d.vat_rate, d.vat_type, d.subtotal_lc::float8 AS sub_lc, d.subtotal_fc::float8 AS sub_fc,
+                   d.vat_amount_lc::float8 AS vat_lc, d.vat_amount_fc::float8 AS vat_fc,
+                   COALESCE(v.base_lc, 0) AS r_base_lc, COALESCE(v.vat_lc, 0) AS r_vat_lc,
+                   COALESCE(v.base_fc, 0) AS r_base_fc, COALESCE(v.vat_fc, 0) AS r_vat_fc
+              FROM ar_transaction_detail d
+              LEFT JOIN LATERAL (
+                   SELECT SUM(base_amount_lc)::float8 AS base_lc, SUM(vat_amount_lc)::float8 AS vat_lc,
+                          SUM(base_amount_fc)::float8 AS base_fc, SUM(vat_amount_fc)::float8 AS vat_fc
+                     FROM vt_transaction v
+                    WHERE v.module_code = 'AR' AND v.vat_type = 'VAT_DEFERRED' AND v.source_detail_id = d.id
+                      AND v.source_header_id <> $2 AND COALESCE(v.is_voided, FALSE) = FALSE) v ON TRUE
+             WHERE d.header_id = $1 AND d.is_deferred_vat = TRUE AND d.vat_type <> 'NOVAT'`, [invoiceId, receiptId])).rows;
+        for (const d of rows) {
+            const p = final
+                ? { baseLc: round2(d.sub_lc - d.r_base_lc), vatLc: round2(d.vat_lc - d.r_vat_lc), baseFc: round2(d.sub_fc - d.r_base_fc), vatFc: round2(d.vat_fc - d.r_vat_fc) }
+                : { baseLc: round2(d.sub_lc * ratio), vatLc: round2(d.vat_lc * ratio), baseFc: round2(d.sub_fc * ratio), vatFc: round2(d.vat_fc * ratio) };
+            if (!p.vatLc && !p.vatFc) continue;
+            parts.push({ detailId: d.id, vatRate: d.vat_rate, ...p });
         }
+    }
+    return parts;
+};
+
+// บันทึกรายงานภาษี VAT รอตัดบัญชีที่รับรู้ — ใช้ส่วนเดียวกับรายการบัญชี (receiptHeader._deferredParts จาก postGlEntry)
+const insertDeferredVtRecordsForReceipt = async (client, receiptHeaderId, receiptHeader) => {
+    for (const p of receiptHeader._deferredParts || []) {
+        await client.query(`
+            INSERT INTO vt_transaction
+            (module_code, vat_type, doc_id, source_header_id, source_detail_id,
+             doc_no, doc_date, vat_rate,
+             base_amount_lc, vat_amount_lc, base_amount_fc, vat_amount_fc,
+             currency_id, exchange_rate,
+             customer_id, entity_name, entity_tax_id, entity_branch_code,
+             created_by)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+                COALESCE($17, (SELECT tax_id FROM ar_customer WHERE id = $15)), ${branchCodeSql('ar_customer', '$15')},$18)
+        `, [
+            'AR', 'VAT_DEFERRED', receiptHeader.doc_id, receiptHeaderId, p.detailId,
+            receiptHeader.doc_no, receiptHeader.doc_date, p.vatRate ?? 7,
+            p.baseLc, p.vatLc, p.baseFc, p.vatFc,
+            receiptHeader.currency_id || null, receiptHeader.exchange_rate || 1,
+            receiptHeader.customer_id, receiptHeader.customer_name_th || '',
+            receiptHeader.customer_tax_id || null,
+            receiptHeader.created_by || null,
+        ]);
     }
 };
 
 // --- Helper: Resolve GL account for a payment row ---
 // Priority: payment_method.gl_account_id → cm_bank_account.gl_account_id → ar_gl_account_setup.cash_account_id
 const resolvePaymentGlAccount = async (client, payment, setup, fallbackCashAccountId) => {
-    // 1. payment_method.gl_account_id (already resolved on Flutter side and stored in payment.gl_account_id)
-    if (payment.gl_account_id) return Number(payment.gl_account_id);
+    // 1. บัญชีของวิธีรับชำระ ณ ตอนโพสต์ (utils/paymentAccounts.js — ค่าปัจจุบันของวิธีชำระ, ไม่มีวิธีชำระแล้วใช้ค่าที่เก็บไว้)
+    const pmGl = await paymentRowGlAccount(client, payment);
+    if (pmGl) return pmGl;
     // 2. cm_bank_account.gl_account_id
     if (payment.cm_bank_account_id) {
         const baRes = await client.query(
@@ -369,7 +374,8 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
                 s.check_account_id, s.transfer_account_id, s.credit_card_account_id,
                 s.debit_card_account_id, s.qr_code_account_id, s.mobile_banking_account_id,
                 s.bill_of_exchange_account_id,
-                s.fx_gain_account_id, s.fx_loss_account_id, s.wht_account_id
+                s.fx_gain_account_id, s.fx_loss_account_id, s.wht_account_id,
+                s.receipt_fee_account_id, s.receipt_fee_limit
          FROM ar_gl_account_setup s
          JOIN sa_module_document d ON d.doc_code = s.doc_code
          WHERE d.id = $1 LIMIT 1`,
@@ -770,10 +776,36 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             });
         }
 
+        // ค่าธรรมเนียม/ส่วนขาดที่ยอมรับ (C8) และยอดรับเกินที่เก็บเป็นเครดิตของลูกค้า (C9) — ยอด LC ตามอัตราของใบรับชำระ
+        const feeFc = round2(header.fee_amount_fc), excessFc = round2(header.excess_amount_fc);
+        const feeLc = round2(feeFc * exchangeRate), excessLc = round2(excessFc * exchangeRate);
+        if (feeFc < 0 || excessFc < 0) throw Object.assign(new Error('ค่าธรรมเนียมและยอดรับเกินต้องไม่ติดลบ'), { status: 400 });
+        if (feeFc > 0 && excessFc > 0) throw Object.assign(new Error('ใส่ค่าธรรมเนียม/ส่วนขาด กับ ยอดรับเกิน พร้อมกันไม่ได้'), { status: 400 });
+        if (feeLc > 0) {
+            if (!invoiceApplies.length) throw Object.assign(new Error('ค่าธรรมเนียม/ส่วนขาดใช้ได้เมื่อมีใบแจ้งหนี้ที่รับชำระ'), { status: 400 });
+            if (!setup.receipt_fee_account_id) throw Object.assign(new Error('ยังไม่ได้ตั้งค่าบัญชีค่าธรรมเนียม/ส่วนขาดรับชำระ ในการตั้งค่ารหัสบัญชีของประเภทเอกสารรับชำระนี้'), { status: 400 });
+            const limit = Number(setup.receipt_fee_limit) || 0;
+            if (feeLc > limit + 0.005) throw Object.assign(new Error(`ค่าธรรมเนียม/ส่วนขาด ${feeLc.toFixed(2)} เกินวงเงินที่ตั้งไว้ ${limit.toFixed(2)} บาท`), { status: 400 });
+            glDetails.push({
+                account_id: Number(setup.receipt_fee_account_id),
+                description: `ค่าธรรมเนียม/ส่วนขาดรับชำระ ${docNo}`,
+                debit_lc: feeLc, credit_lc: 0, debit_fc: feeFc, credit_fc: 0,
+            });
+        }
+
+        // วิธีรับชำระต้องรวมเท่ายอดเงินที่รับ (B5) — ไม่ให้ผ่านไปแจ้งว่าเดบิตไม่เท่าเครดิต
+        const payments70 = header._payments || [];
+        const paidLc = round2(payments70.reduce((t, p) => t + (Number(p.amount_lc) || 0), 0));
+        if (totalDebit > 0.005 && !payments70.length) {
+            throw Object.assign(new Error(`ยังไม่ได้ระบุวิธีรับชำระ (ยอดที่ต้องรับ ${totalDebit.toFixed(2)})`), { status: 400 });
+        }
+        if (payments70.length && Math.abs(paidLc - totalDebit) > 0.01) {
+            throw Object.assign(new Error(`ยอดวิธีรับชำระ ${paidLc.toFixed(2)} ไม่เท่ากับยอดที่ต้องรับ ${totalDebit.toFixed(2)} (${paidLc > totalDebit ? 'รับเกิน' : 'รับขาด'} ${Math.abs(paidLc - totalDebit).toFixed(2)})`), { status: 400 });
+        }
+
         // DR: Cash/Bank Account — แยกตามวิธีรับชำระ (ถ้ามี) ถ้าไม่มีใช้ cash_account_id เดียว
         // totalDebit = header.total_amount_lc = cash component only
         // (Flutter คำนวณ total = invoiceApplied - advanceDeducted - cnDeducted แล้วส่งมา)
-        const payments70 = header._payments || [];
         if (payments70.length > 0 && totalDebit > 0) {
             for (const p of payments70) {
                 const pAmount = Number(p.amount_lc) || 0;
@@ -805,7 +837,7 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
         // ล้างเข้าบัญชีลูกหนี้ที่ใบแจ้งหนี้/ใบลดหนี้แต่ละใบลงไว้ (ไม่มีใบอ้างอิงใช้บัญชีของใบรับชำระ)
         const arCreditLc = totalInvoiceAtInvRate > 0
             ? (totalInvoiceAtInvRate - totalCnAtInvRate)
-            : totalDebit + totalWhtLc;
+            : totalDebit + totalWhtLc + feeLc;
         const arCreditFc = totalInvoiceAppliedFc > 0
             ? (totalInvoiceAppliedFc - totalCnDeductedFc)
             : (Number(header.total_amount_fc) || 0) + round2(totalWhtLc / exchangeRate);
@@ -841,10 +873,22 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             }
         }
 
+        // ยอดรับเกิน → เครดิตของลูกค้าในบัญชีลูกหนี้ (ใช้หักในใบรับชำระครั้งต่อไปแบบเดียวกับใบลดหนี้) — ไม่มีใบแจ้งหนี้ = ยอดทั้งใบอยู่ในบรรทัดลูกหนี้ข้างบนแล้ว
+        if (excessLc > 0 && totalInvoiceAtInvRate > 0) {
+            if (!arAccountId) throw new Error('ไม่พบบัญชีลูกหนี้สำหรับยอดรับเกิน');
+            glDetails.push({
+                account_id: arAccountId,
+                description: `รับเกิน (เครดิตลูกค้า) ${docNo}`,
+                debit_lc: 0, credit_lc: excessLc, debit_fc: 0, credit_fc: excessFc,
+            });
+        }
+
         // FX Gain/Loss — ผลต่างจากอัตราแลกเปลี่ยนที่เปลี่ยนไประหว่าง invoice และ receipt
         // fxNet > 0 = กำไร (receipt_rate > invoice_rate), fxNet < 0 = ขาดทุน
         const fxNet = totalInvoiceApplied - totalInvoiceAtInvRate; // (FC×rec_rate) − (FC×inv_rate)
         if (Math.abs(fxNet) >= 0.005) {
+            if (fxNet > 0 && !fxGainAccountId) throw Object.assign(new Error(`มีกำไรจากอัตราแลกเปลี่ยน ${fxNet.toFixed(2)} แต่ยังไม่ได้ตั้งค่าบัญชีกำไรจากอัตราแลกเปลี่ยน ในการตั้งค่ารหัสบัญชีของประเภทเอกสารรับชำระนี้`), { status: 400 });
+            if (fxNet < 0 && !fxLossAccountId) throw Object.assign(new Error(`มีขาดทุนจากอัตราแลกเปลี่ยน ${Math.abs(fxNet).toFixed(2)} แต่ยังไม่ได้ตั้งค่าบัญชีขาดทุนจากอัตราแลกเปลี่ยน ในการตั้งค่ารหัสบัญชีของประเภทเอกสารรับชำระนี้`), { status: 400 });
             if (fxNet > 0 && fxGainAccountId) {
                 glDetails.push({
                     account_id: fxGainAccountId,
@@ -911,32 +955,11 @@ const postGlEntry = async (client, headerId, header, details, docNo, reservedGlD
             }
         }
 
-        // คำนวณ Deferred VAT ที่ต้องรับรู้ จาก applied invoices (เฉพาะ invoice applies เท่านั้น)
-        let totalDeferredVatLc = 0;
-        let totalDeferredVatFc = 0;
-        for (const a of invoiceApplies) {
-            const invoiceId = a.applied_to_id;
-            const appliedFc = Number(a.applied_amount_fc) || 0;
-            if (!invoiceId || appliedFc === 0) continue;
-
-            const invRes = await client.query(
-                `SELECT total_amount_fc FROM ar_transaction WHERE id = $1`, [invoiceId]
-            );
-            if (invRes.rows.length === 0) continue;
-            const invoiceTotalFc = Number(invRes.rows[0].total_amount_fc) || 0;
-            if (invoiceTotalFc === 0) continue;
-            const ratio = appliedFc / invoiceTotalFc;
-
-            const dRes = await client.query(
-                `SELECT vat_amount_lc, vat_amount_fc FROM ar_transaction_detail
-                 WHERE header_id = $1 AND is_deferred_vat = TRUE AND vat_type != 'NOVAT'`,
-                [invoiceId]
-            );
-            for (const d of dRes.rows) {
-                totalDeferredVatLc += Number(d.vat_amount_lc) * ratio;
-                totalDeferredVatFc += Number(d.vat_amount_fc) * ratio;
-            }
-        }
+        // VAT รอตัดบัญชีที่รับรู้ (B4): ตามสัดส่วนยอด FC ที่ชำระ ปัด 2 ตำแหน่ง — ครั้งที่ชำระครบรับรู้ยอดที่เหลือทั้งหมด
+        // รายการเดียวกันใช้ทั้งรายการบัญชีและรายงานภาษี (insertDeferredVtRecordsForReceipt)
+        header._deferredParts = await deferredVatParts(client, headerId, invoiceApplies);
+        const totalDeferredVatLc = round2(header._deferredParts.reduce((t, p) => t + p.vatLc, 0));
+        const totalDeferredVatFc = round2(header._deferredParts.reduce((t, p) => t + p.vatFc, 0));
 
         // DR: ภาษีขายรอตัดบัญชี → CR: ภาษีขายผลผลิต (รับรู้ VAT รอตัดบัญชี)
         if (totalDeferredVatLc > 0 && vatPendingAccountId && vatAccountId) {
@@ -1005,9 +1028,11 @@ const recalcInvoiceBalances = async (client, invoiceIds) => {
     await client.query(`
         UPDATE ar_transaction t SET
             paid_amount_lc    = x.paid + x.self_adv,
-            balance_amount_lc = t.total_amount_lc + x.dn - x.paid - x.self_adv,
+            balance_amount_lc = (CASE WHEN x.is_rc THEN t.excess_amount_lc ELSE t.total_amount_lc END) + x.dn - x.paid - x.self_adv,
             updated_at = NOW()
           FROM (SELECT inv.id,
+                       -- ใบรับชำระที่มียอดรับเกิน: ฐาน = ยอดรับเกิน (เครดิตลูกค้า) ไม่ใช่ยอดเงินทั้งใบ (C9)
+                       (inv.excess_amount_lc > 0 AND EXISTS (SELECT 1 FROM sa_module_document rd WHERE rd.id = inv.doc_id AND rd.sys_doc_type = '80')) AS is_rc,
                        -- มัดจำที่ใบแจ้งหนี้หักเองตอนตั้งหนี้ (แถว apply ของตัวเอง apply_type 'inv_advance')
                        COALESCE((SELECT SUM(sa.applied_amount_fc) * inv.exchange_rate FROM ar_transaction_apply sa
                                   WHERE sa.transaction_id = inv.id AND sa.apply_type = 'inv_advance'
@@ -1023,6 +1048,42 @@ const recalcInvoiceBalances = async (client, invoiceIds) => {
                  WHERE inv.id = ANY($1::int[])
                  GROUP BY inv.id) x
          WHERE t.id = x.id`, [ids]);
+    await recalcBillCollections(client, ids);
+};
+
+// ยอดคงค้างของใบวางบิล (A2, user 2026-12-30): คำนวณจากใบแจ้งหนี้/มัดจำ/ลดหนี้ในใบวางบิล นับเฉพาะเอกสารที่โพสต์แล้ว
+//   แต่ละใบ = min(ยอดที่วางบิล, ยอดคงค้างจริง) — ใบแจ้งหนี้บวก มัดจำ/ลดหนี้ที่หักในใบวางบิลลบ → รับชำระบางส่วนไม่ล้างใบวางบิลทั้งใบอีกต่อไป
+//   (เดิม: ใบรับชำระที่อ้างเลขที่ใบวางบิลตั้งยอดใบวางบิลเป็น 0 เสมอ / ถอย-ยกเลิกคืนยอดเต็ม)
+const recalcBillCollections = async (client, targetIds) => {
+    const ids = [...new Set((targetIds || []).map(Number).filter(Boolean))];
+    if (!ids.length) return;
+    await client.query(`
+        WITH bcs AS (
+            SELECT DISTINCT a.transaction_id AS id FROM ar_transaction_apply a
+              JOIN ar_transaction b ON b.id = a.transaction_id AND b.status = 'Posted'
+             WHERE a.apply_type IN ('bc_invoice','bc_advance','bc_cn') AND a.applied_to_id = ANY($1::int[])),
+        rem AS (
+            SELECT ba.transaction_id AS bc_id,
+                   SUM((CASE WHEN ba.apply_type = 'bc_invoice' THEN 1 ELSE -1 END)
+                       * LEAST(ba.applied_amount_lc, GREATEST(0, tg.rem))) AS amt
+              FROM ar_transaction_apply ba
+              JOIN bcs ON bcs.id = ba.transaction_id
+              CROSS JOIN LATERAL (
+                   SELECT (CASE WHEN t.excess_amount_lc > 0 AND EXISTS (SELECT 1 FROM sa_module_document rd WHERE rd.id = t.doc_id AND rd.sys_doc_type = '80')
+                                THEN t.excess_amount_lc ELSE t.total_amount_lc END)
+                          + COALESCE((SELECT SUM(x.applied_amount_fc) * t.exchange_rate FROM ar_transaction_apply x
+                                        JOIN ar_transaction s ON s.id = x.transaction_id AND s.status = 'Posted'
+                                       WHERE x.applied_to_id = t.id AND x.apply_type = 'dn_ref'), 0)
+                          - COALESCE((SELECT SUM(x.applied_amount_fc) * t.exchange_rate FROM ar_transaction_apply x
+                                        JOIN ar_transaction s ON s.id = x.transaction_id AND s.status = 'Posted'
+                                       WHERE x.applied_to_id = t.id AND x.apply_type NOT IN ('dn_ref','bc_invoice','bc_advance','bc_cn')), 0)
+                          - COALESCE((SELECT SUM(x.applied_amount_fc) * t.exchange_rate FROM ar_transaction_apply x
+                                       WHERE x.transaction_id = t.id AND x.apply_type = 'inv_advance' AND t.status = 'Posted'), 0) AS rem
+                     FROM ar_transaction t WHERE t.id = ba.applied_to_id) tg
+             WHERE ba.apply_type IN ('bc_invoice','bc_advance','bc_cn')
+             GROUP BY ba.transaction_id)
+        UPDATE ar_transaction b SET balance_amount_lc = GREATEST(0, ROUND(rem.amt, 2)), updated_at = NOW()
+          FROM rem WHERE b.id = rem.bc_id`, [ids]);
 };
 
 // เอกสารที่ apply ของเอกสารนี้อ้างถึง (ไม่รวมใบวางบิล bc_* เพราะไม่กระทบยอด)
@@ -1062,7 +1123,7 @@ const AR_REVERSE_INFO_SQL = `
 // im_transaction.linked_ar_receipt_id = ใบเสร็จที่ขายเงินสด ('33') สร้างให้ (from_im)
 const queryARReverseInfo = async (db, id) => {
     await ensureBankItemColumns(db);
-    await db.query(`ALTER TABLE im_transaction ADD COLUMN IF NOT EXISTS linked_ar_receipt_id INTEGER`);
+    await ensureArDocSchema(db);
     return db.query(AR_REVERSE_INFO_SQL, [id]);
 };
 
@@ -1134,87 +1195,14 @@ const getArLinkedState = async (db, id, exceptId = null) => {
     };
 };
 
-// ใบเสร็จที่อ้างเลขที่ใบวางบิลใน ref_no: โพสต์แล้วเคลียร์ยอดวางบิล → ถอย/ยกเลิกต้องคืนยอดวางบิล
-const restoreBillCollection = async (client, refNo) => {
-    if (!refNo) return;
-    await client.query(`
-        UPDATE ar_transaction t SET balance_amount_lc = total_amount_lc, updated_at = NOW()
-        FROM sa_module_document d
-        WHERE t.doc_id = d.id AND d.sys_doc_type = '70'
-          AND t.doc_no = $1 AND t.status = 'Posted'
-    `, [refNo]);
-};
 
 // --- Helper: create ar_transaction_payment if it doesn't exist yet ---
-const ensurePaymentTable = async (client) => {
-    await client.query(`
-        CREATE TABLE IF NOT EXISTS ar_transaction_payment (
-            id                   SERIAL PRIMARY KEY,
-            header_id            INT NOT NULL REFERENCES ar_transaction(id) ON DELETE CASCADE,
-            line_no              INT NOT NULL DEFAULT 1,
-            payment_method_id    INT REFERENCES cm_payment_method(id),
-            payment_method_code  VARCHAR(50),
-            payment_method_name  VARCHAR(200),
-            payment_method_type  VARCHAR(30) NOT NULL DEFAULT 'CASH',
-            cm_bank_account_id   INT REFERENCES cm_bank_account(id),
-            gl_account_id        INT REFERENCES gl_account(id),
-            amount_lc            NUMERIC(18,4) NOT NULL DEFAULT 0,
-            amount_fc            NUMERIC(18,4) NOT NULL DEFAULT 0,
-            ref_no               VARCHAR(100),
-            payment_date         DATE,
-            remark               TEXT,
-            drawer_bank_name     VARCHAR(100),
-            drawer_bank_branch   VARCHAR(100),
-            drawer_account_no    VARCHAR(50),
-            card_type            VARCHAR(20),
-            card_last4           CHAR(4),
-            approval_code        VARCHAR(20),
-            terminal_id          VARCHAR(20),
-            batch_no             VARCHAR(20),
-            created_at           TIMESTAMP NOT NULL DEFAULT NOW(),
-            created_by           VARCHAR(100)
-        )
-    `);
-    await client.query(`
-        CREATE INDEX IF NOT EXISTS idx_ar_transaction_payment_header ON ar_transaction_payment(header_id)
-    `);
-    // Migration: ถ้าตารางถูกสร้างด้วย created_by INT (ก่อนแก้ไข) → แปลงเป็น VARCHAR
-    await client.query(`
-        DO $$ BEGIN
-            IF EXISTS (
-                SELECT 1 FROM information_schema.columns
-                WHERE table_name = 'ar_transaction_payment'
-                  AND column_name = 'created_by'
-                  AND data_type = 'integer'
-            ) THEN
-                ALTER TABLE ar_transaction_payment
-                    ALTER COLUMN created_by TYPE VARCHAR(100) USING created_by::VARCHAR;
-            END IF;
-        END $$
-    `);
-};
+// ตาราง/คอลัมน์ทำครั้งเดียวต่อฐานข้อมูล (utils/arSchema.js) — ห้าม ALTER TABLE ในการบันทึก (ล็อกทั้งตาราง)
+const ensurePaymentTable = (db) => ensureArDocSchema(db);
 
 // --- ภาษีหัก ณ ที่จ่ายของใบรับชำระ (ar_transaction_wht ตาม migrations/20260415_add_wht_and_ar_gl_setup.sql) ---
 // ยอดเป็นสกุลเงินบาท (_lc) เหมือน ap_transaction_wht; wht_code/wht_name = snapshot ของ cd_wht_type ตอนบันทึก
-const ensureArWhtTable = async (client) => {
-    await client.query(`
-        CREATE TABLE IF NOT EXISTS ar_transaction_wht (
-            id              SERIAL PRIMARY KEY,
-            header_id       INT NOT NULL REFERENCES ar_transaction(id) ON DELETE CASCADE,
-            line_no         INT NOT NULL DEFAULT 1,
-            wht_type_id     INT REFERENCES cd_wht_type(id) ON DELETE SET NULL,
-            wht_code        VARCHAR(20),
-            wht_name        VARCHAR(200),
-            income_type     VARCHAR(20),
-            wht_rate        NUMERIC(5,2),
-            base_amount_lc  NUMERIC(18,4) NOT NULL DEFAULT 0,
-            wht_amount_lc   NUMERIC(18,4) NOT NULL DEFAULT 0
-        )`);
-    await client.query(`ALTER TABLE ar_transaction_wht
-        ADD COLUMN IF NOT EXISTS certificate_no VARCHAR(50),
-        ADD COLUMN IF NOT EXISTS description TEXT`);
-    await client.query(`ALTER TABLE ar_transaction ADD COLUMN IF NOT EXISTS wht_amount_lc NUMERIC(18,4) NOT NULL DEFAULT 0`);
-};
+const ensureArWhtTable = (db) => ensureArDocSchema(db);
 // เก็บเฉพาะใบรับชำระ ('80') — ประเภทอื่นล้างทิ้ง; คืนรายการที่เก็บ (ใช้ลงบัญชีต่อ)
 const saveArWhts = async (client, headerId, docId, whts) => {
     await ensureArWhtTable(client);
@@ -1226,19 +1214,33 @@ const saveArWhts = async (client, headerId, docId, whts) => {
         if (Number(w.base_amount_lc) < 0) throw Object.assign(new Error('ฐานภาษีหัก ณ ที่จ่ายต้องไม่ติดลบ'), { status: 400 });
         await client.query(`
             INSERT INTO ar_transaction_wht (header_id, line_no, wht_type_id, wht_code, wht_name, income_type, wht_rate, base_amount_lc, wht_amount_lc,
-                certificate_no, description)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+                certificate_no, description, certificate_date)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
             [headerId, lineNo++, w.wht_type_id || null, w.wht_code || null, w.wht_name || null, w.income_type || null, Number(w.wht_rate) || 0,
-             Number(w.base_amount_lc) || 0, Number(w.wht_amount_lc) || 0, w.certificate_no || null, w.description || null]);
+             Number(w.base_amount_lc) || 0, Number(w.wht_amount_lc) || 0, w.certificate_no || null, w.description || null, w.certificate_date || null]);
     }
     const total = round2(rows.reduce((s, w) => s + (Number(w.wht_amount_lc) || 0), 0));
     await client.query(`UPDATE ar_transaction SET wht_amount_lc=$1 WHERE id=$2`, [total, headerId]);
     return rows;
 };
 
+// ใบรับชำระ: ค่าธรรมเนียม/ส่วนขาด (C8) และยอดรับเกินที่เก็บเป็นเครดิตลูกค้า (C9) — ประเภทอื่นเป็น 0
+//   ยอดคงค้างของใบรับชำระที่มียอดรับเกิน = เครดิตที่ยังใช้ได้ (ใช้หักในใบรับชำระครั้งต่อไปแบบใบลดหนี้)
+const saveReceiptExtras = async (client, id, header) => {
+    const sys = (await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id = $1`, [header.doc_id])).rows[0]?.sys_doc_type;
+    const rate = Number(header.exchange_rate) || 1;
+    const feeFc = sys === '80' ? round2(header.fee_amount_fc) : 0;
+    const excessFc = sys === '80' ? round2(header.excess_amount_fc) : 0;
+    await client.query(`
+        UPDATE ar_transaction SET fee_amount_fc = $2::numeric, fee_amount_lc = $3::numeric, excess_amount_fc = $4::numeric, excess_amount_lc = $5::numeric,
+               balance_amount_lc = CASE WHEN $5::numeric > 0 THEN $5::numeric ELSE balance_amount_lc END
+         WHERE id = $1`, [id, feeFc, round2(feeFc * rate), excessFc, round2(excessFc * rate)]);
+};
+
 // --- 1. Create Transaction (Draft/Post) ---
 // ตารางที่การสร้างเอกสาร AR ใช้ — เรียกก่อนเปิด transaction (API) หรือด้วย client ของผู้เรียก (เอกสาร IM)
 const ensureArCreateSchema = async (db) => {
+    await ensureArDocSchema(db);
     await ensureArSalesperson(db);
     await ensureCreditSchema(db);
     await ensureArDiscountColumns(db);
@@ -1282,17 +1284,7 @@ const insertArTransaction = async (client, { header, details, applies, payments,
 
     const status = action === 'Post' ? 'Posted' : 'Draft';
 
-    // Ensure date columns exist
-    await client.query(`
-        ALTER TABLE ar_transaction
-        ADD COLUMN IF NOT EXISTS billing_date DATE,
-        ADD COLUMN IF NOT EXISTS expected_payment_date DATE,
-        ADD COLUMN IF NOT EXISTS customer_po_no VARCHAR(50),
-        ADD COLUMN IF NOT EXISTS customer_po_date DATE,
-        ADD COLUMN IF NOT EXISTS price_includes_vat BOOLEAN NOT NULL DEFAULT false,
-        ADD COLUMN IF NOT EXISTS credit_term_months INTEGER,
-        ADD COLUMN IF NOT EXISTS credit_term_days INTEGER
-    `);
+    await ensureArDocSchema(client); // คอลัมน์วันที่ ฯลฯ — ทำครั้งเดียว (utils/arSchema.js)
 
     // Insert header
     const headerSql = `
@@ -1342,6 +1334,7 @@ const insertArTransaction = async (client, { header, details, applies, payments,
     // ใบมัดจำอ้างอิงใบสั่งขาย (utils/depositRef.js)
     await saveDepositRef(client, 'ar', newHeaderId, header);
     await saveArReturnReason(client, newHeaderId, header); // เหตุผลการคืน/ลดหนี้ ('50'/'55') — utils/returnReason.js
+    await saveReceiptExtras(client, newHeaderId, header);
 
     // Insert details — revenue_account_id = บัญชีที่ใช้ลงบัญชีของบรรทัด (เลือกได้ ค่าเริ่มต้นจากประเภทเอกสาร) + มิติของบรรทัด
     await ensureDetailDimColumns(client, 'ar_transaction_detail');
@@ -1430,11 +1423,12 @@ const insertArTransaction = async (client, { header, details, applies, payments,
         const isBcPost = sysDocType1 === '70'; // BC ไม่ลงบัญชี GL
 
         if (!isBcPost) {
+            await syncPaymentAccounts(client, 'ar_transaction_payment', newHeaderId); // แถววิธีชำระ = บัญชีปัจจุบันของวิธีชำระ
             const headerWithDocNo = { ...header, doc_no: finalDocNo, _applies: applies || [], _payments: payments || [], _whts: savedWhts };
             glEntryId = await postGlEntry(client, newHeaderId, headerWithDocNo, details || [], finalDocNo);
             await insertVtRecords(client, newHeaderId, headerWithDocNo, details || [], sysDocType1);
             for (const part of headerWithDocNo._depositParts || []) await insertDepositVtReversal(client, newHeaderId, headerWithDocNo, part);
-            await insertDeferredVtRecordsForReceipt(client, newHeaderId, headerWithDocNo, applies || []);
+            await insertDeferredVtRecordsForReceipt(client, newHeaderId, headerWithDocNo);
             await client.query(`UPDATE ar_transaction SET gl_entry_id=$1 WHERE id=$2`, [glEntryId, newHeaderId]);
             // Post CM receipt records for Receipt documents
             if (['60', '65', '80'].includes(sysDocType1)) await postCmReceiptsHelper(client, newHeaderId, glEntryId);
@@ -1442,15 +1436,6 @@ const insertArTransaction = async (client, { header, details, applies, payments,
             if (['35', '55', '65'].includes(sysDocType1)) {
                 await client.query(`UPDATE ar_transaction SET balance_amount_lc=0 WHERE id=$1`, [newHeaderId]);
             }
-        }
-        // Receipt ที่ระบุเลขที่ใบวางบิล (BC) ใน ref_no → เคลียร์ยอดวางบิล
-        if (sysDocType1 === '80' && header.ref_no) {
-            await client.query(`
-                UPDATE ar_transaction t SET balance_amount_lc = 0, updated_at = NOW()
-                FROM sa_module_document d
-                WHERE t.doc_id = d.id AND d.sys_doc_type = '70'
-                  AND t.doc_no = $1 AND t.status = 'Posted'
-            `, [header.ref_no]);
         }
     }
 
@@ -1478,6 +1463,7 @@ const createTransaction = async (req, res) => {
 const updateTransaction = async (req, res) => {
     const { id } = req.params;
     const { header, details, applies, payments, whts, action } = req.body;
+    await ensureArDocSchema(req.dbPool);
     await ensureArSalesperson(req.dbPool);
     await ensureCreditSchema(req.dbPool);
     await ensureArDiscountColumns(req.dbPool);
@@ -1509,16 +1495,7 @@ const updateTransaction = async (req, res) => {
 
         const status = action === 'Post' ? 'Posted' : 'Draft';
 
-        await client.query(`
-            ALTER TABLE ar_transaction
-            ADD COLUMN IF NOT EXISTS billing_date DATE,
-            ADD COLUMN IF NOT EXISTS expected_payment_date DATE,
-            ADD COLUMN IF NOT EXISTS customer_po_no VARCHAR(50),
-            ADD COLUMN IF NOT EXISTS customer_po_date DATE,
-            ADD COLUMN IF NOT EXISTS price_includes_vat BOOLEAN NOT NULL DEFAULT false,
-            ADD COLUMN IF NOT EXISTS credit_term_months INTEGER,
-            ADD COLUMN IF NOT EXISTS credit_term_days INTEGER
-        `);
+        await ensureArDocSchema(client);
         await client.query(`
             UPDATE ar_transaction SET
             doc_date=$1, due_date=$2, period_id=$3,
@@ -1629,6 +1606,7 @@ const updateTransaction = async (req, res) => {
             ]);
         }
         const savedWhts = await saveArWhts(client, id, header.doc_id, whts);
+        await saveReceiptExtras(client, id, header);
 
         // คำนวณยอดคงค้างของเอกสารที่ apply เดิม (ก่อนลบ) และ apply ใหม่อ้างถึง
         await recalcInvoiceBalances(client, [
@@ -1648,28 +1626,20 @@ const updateTransaction = async (req, res) => {
             const isBcUpdate = sysDocType2 === '70'; // BC ไม่ลงบัญชี GL
 
             if (!isBcUpdate) {
+                await syncPaymentAccounts(client, 'ar_transaction_payment', id); // แถววิธีชำระ = บัญชีปัจจุบันของวิธีชำระ
                 const docNoRes = await client.query('SELECT doc_no, gl_doc_no FROM ar_transaction WHERE id=$1', [id]);
                 const docNo = docNoRes.rows[0].doc_no;
                 const headerWithDocNo = { ...header, doc_no: docNo, _applies: applies || [], _payments: payments || [], _whts: savedWhts };
                 glEntryId = await postGlEntry(client, id, headerWithDocNo, details || [], docNo, docNoRes.rows[0].gl_doc_no);
                 await insertVtRecords(client, id, headerWithDocNo, details || [], sysDocType2);
                 for (const part of headerWithDocNo._depositParts || []) await insertDepositVtReversal(client, id, headerWithDocNo, part);
-                await insertDeferredVtRecordsForReceipt(client, id, headerWithDocNo, applies || []);
+                await insertDeferredVtRecordsForReceipt(client, id, headerWithDocNo);
                 await client.query(`UPDATE ar_transaction SET gl_entry_id=$1 WHERE id=$2`, [glEntryId, id]);
                 // Post CM receipt records for Receipt documents
                 if (['60', '65', '80'].includes(sysDocType2)) await postCmReceiptsHelper(client, id, glEntryId);
                 if (['35', '55', '65'].includes(sysDocType2)) {
                     await client.query(`UPDATE ar_transaction SET balance_amount_lc=0 WHERE id=$1`, [id]);
                 }
-            }
-            // Receipt ที่ระบุ ref_no เป็นเลขที่ BC → เคลียร์ยอดวางบิล
-            if (sysDocType2 === '80' && header.ref_no) {
-                await client.query(`
-                    UPDATE ar_transaction t SET balance_amount_lc = 0, updated_at = NOW()
-                    FROM sa_module_document d
-                    WHERE t.doc_id = d.id AND d.sys_doc_type = '70'
-                      AND t.doc_no = $1 AND t.status = 'Posted'
-                `, [header.ref_no]);
             }
         }
 
@@ -1774,7 +1744,7 @@ const voidArDocument = async (client, id, { voidReason, userId, userName, fromIm
 
         // รายการเงินเข้า/ออกธนาคาร (60/65/80) ที่ยังรอเคลียร์ (ที่เคลียร์แล้วถูกกันไว้ข้างบน)
         await voidBankItems(client, 'AR', id);
-        if (info.sys_doc_type === '80') await restoreBillCollection(client, tx.ref_no);
+        // ยอดใบวางบิลคำนวณใหม่แล้วใน recalcInvoiceBalances ข้างบน (recalcBillCollections)
 
         await logReverse(client, {
             sysModule: '11', tableName: 'ar_transaction', recordId: Number(id),
@@ -1844,7 +1814,6 @@ const reverseTransaction = async (req, res) => {
         }
         await client.query(`DELETE FROM vt_transaction WHERE module_code='AR' AND source_header_id=$1`, [id]);
         await deleteBankItems(client, 'AR', id);
-        if (info.sys_doc_type === '80') await restoreBillCollection(client, lock.rows[0].ref_no);
         // DN-35, CN-55, RDP-65: ตอนโพสต์ตั้ง balance = 0 → คืนยอดเต็มให้ร่าง (ตามที่ create ตั้งไว้)
         if (['35', '55', '65'].includes(info.sys_doc_type)) {
             await client.query(`UPDATE ar_transaction SET balance_amount_lc = total_amount_lc WHERE id=$1`, [id]);
@@ -1853,6 +1822,8 @@ const reverseTransaction = async (req, res) => {
         await client.query(`
             UPDATE ar_transaction SET status='Draft', gl_entry_id=NULL, updated_at=NOW(), updated_by=$1 WHERE id=$2`,
             [userName, id]);
+        // ร่างไม่นับในยอดใบวางบิล → คำนวณใบวางบิลของเอกสารที่ใบนี้ตัดชำระใหม่
+        await recalcBillCollections(client, await appliedTargetIds(client, id));
         await logReverse(client, {
             sysModule: '11', tableName: 'ar_transaction', recordId: Number(id),
             docNo: info.doc_no, fromStatus: info.status, reason, userId,
@@ -1866,6 +1837,32 @@ const reverseTransaction = async (req, res) => {
         res.status(httpStatus(err)).json({ error: err.message });
     } finally {
         client.release();
+    }
+};
+
+// PUT /ar_transaction/:id/wht_cert { rows: [{ id, certificate_no, certificate_date }] }
+// เลขที่/วันที่หนังสือรับรอง 50 ทวิ ที่ลูกค้าส่งมาภายหลัง — แก้ได้หลังโพสต์ ไม่กระทบรายการบัญชี (B7, user 2026-12-30)
+const updateWhtCertificates = async (req, res) => {
+    const id = Number(req.params.id);
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    try {
+        await ensureArDocSchema(req.dbPool);
+        const t = (await req.dbPool.query(`
+            SELECT t.status, d.sys_doc_type FROM ar_transaction t JOIN sa_module_document d ON d.id = t.doc_id WHERE t.id = $1`, [id])).rows[0];
+        if (!t) return res.status(404).json({ error: 'Not found' });
+        if (t.sys_doc_type !== '80') return res.status(400).json({ error: 'แก้เลขที่หนังสือรับรองได้เฉพาะใบรับชำระ' });
+        if (['Void', 'Deleted'].includes(t.status)) return res.status(400).json({ error: 'เอกสารถูกยกเลิก/ลบแล้ว' });
+        let n = 0;
+        for (const r of rows) {
+            const d = r.certificate_date ? String(r.certificate_date).slice(0, 10) : null;
+            if (d && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d)) return res.status(400).json({ error: `วันที่หนังสือรับรองไม่ถูกต้อง: ${d}` });
+            n += (await req.dbPool.query(`
+                UPDATE ar_transaction_wht SET certificate_no = $3, certificate_date = $4::date WHERE id = $1 AND header_id = $2`,
+                [Number(r.id), id, String(r.certificate_no || '').trim().slice(0, 50) || null, d])).rowCount;
+        }
+        res.json({ updated: n });
+    } catch (err) {
+        res.status(httpStatus(err)).json({ error: err.message });
     }
 };
 
@@ -2049,7 +2046,8 @@ const fetchRow = async (req, res) => {
                 LEFT JOIN cd_bank b ON b.id = ba.bank_id
                 WHERE p.header_id=$1 ORDER BY p.line_no
             `, [id]);
-            paymentsRows = paymentsRes.rows;
+            // ยังไม่โพสต์: แสดงบัญชีปัจจุบันของวิธีรับชำระ ให้ตรวจตัวอย่างรายการบัญชีก่อนโพสต์
+            paymentsRows = await overlayPaymentAccounts(req.dbPool, paymentsRes.rows, hRes.rows[0]?.status);
         } catch (e) {
             console.warn('ar_transaction_payment query failed (table may not exist):', e.message);
         }
@@ -2134,6 +2132,7 @@ const fetchOpenInvoices = async (req, res) => {
                    ${soSql} AS ref_so_doc_no, to_jsonb(t)->>'customer_po_no' AS customer_po_no,
                    t.currency_code, t.exchange_rate,
                    t.total_amount_fc, t.total_amount_lc,
+                   t.before_vat_fc, t.before_vat_lc, -- ฐานภาษีหัก ณ ที่จ่ายที่หน้ารับชำระเสนอให้ (C11)
                    t.paid_amount_lc, t.balance_amount_lc,
                    COALESCE((SELECT SUM(dd.vat_amount_lc) FROM ar_transaction_detail dd
                              WHERE dd.header_id = t.id AND dd.is_deferred_vat = TRUE AND dd.vat_type != 'NOVAT'), 0) AS deferred_vat_amount_lc,
@@ -2215,9 +2214,11 @@ const fetchOpenCreditNotes = async (req, res) => {
     const { customer_id } = req.query;
     if (!customer_id) return res.status(400).json({ error: 'customer_id required' });
     try {
+        await ensureArDocSchema(req.dbPool);
         const result = await req.dbPool.query(`
             SELECT t.id, t.doc_no, t.doc_date, t.due_date,
-                   t.total_amount_lc, t.paid_amount_lc, t.balance_amount_lc,
+                   CASE WHEN d.sys_doc_type = '80' THEN t.excess_amount_lc ELSE t.total_amount_lc END AS total_amount_lc,
+                   t.paid_amount_lc, t.balance_amount_lc,
                    d.doc_name_thai, d.sys_doc_type,
                    ${postedArAccountSql('t')} AS ar_account_id
             FROM ar_transaction t
@@ -2225,7 +2226,8 @@ const fetchOpenCreditNotes = async (req, res) => {
             WHERE t.customer_id = $1
               AND t.status = 'Posted'
               AND t.balance_amount_lc > 0
-              AND d.sys_doc_type = '50'
+              -- ใบลดหนี้ + ใบรับชำระที่มียอดรับเกิน (เครดิตลูกค้า C9)
+              AND (d.sys_doc_type = '50' OR (d.sys_doc_type = '80' AND t.excess_amount_lc > 0))
             ORDER BY t.doc_date ASC, t.doc_no ASC
         `, [customer_id]);
         res.json(result.rows);
@@ -2318,6 +2320,7 @@ const fetchBillCollectionByDocNo = async (req, res) => {
 };
 
 module.exports = {
+    updateWhtCertificates,
     createTransaction, insertArTransaction, ensureArCreateSchema, resolvePaymentGlAccount,
     updateTransaction,
     voidTransaction,

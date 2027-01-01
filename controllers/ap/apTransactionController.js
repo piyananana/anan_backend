@@ -12,6 +12,7 @@ const { ensureDepositRefColumns, saveDepositRef } = require('../../utils/deposit
 const { headerDims, lineDims, ensureDetailDimColumns, detailDimParams, assertRequiredDims, assertRequiredBranch } = require('../../utils/glDims');
 const { ensureCheckbookColumns, assignCheckNumbers } = require('../../utils/cmCheckbook');
 const { syncPartyBankItems, voidBankItems, deleteBankItems, bankItemsClearedSql, ensureBankItemColumns } = require('../../utils/cmBankItems');
+const { paymentRowGlAccount, overlayPaymentAccounts, syncPaymentAccounts } = require('../../utils/paymentAccounts');
 // controllers/ap/apTransactionController.js
 
 // --- Helper: Generate Document Number ---
@@ -302,8 +303,10 @@ const paymentInvoiceRatios = async (client, applies) => {
 };
 
 // --- Helper: Resolve payment GL account ---
+// บัญชีของวิธีจ่ายชำระ ณ ตอนโพสต์ > บัญชีธนาคาร > ค่าตั้งต้นของประเภทเอกสาร (utils/paymentAccounts.js, user 2027-01-01)
 const resolvePaymentGlAccount = async (client, payment, setup, fallbackCashAccountId) => {
-    if (payment.gl_account_id) return Number(payment.gl_account_id);
+    const pmGl = await paymentRowGlAccount(client, payment);
+    if (pmGl) return pmGl;
     if (payment.cm_bank_account_id) {
         const baRes = await client.query(
             `SELECT gl_account_id FROM cm_bank_account WHERE id = $1`, [payment.cm_bank_account_id]
@@ -1209,7 +1212,8 @@ const fetchRowById = async (pool, id) => {
     const block = infoRes.rows[0] ? getApReverseBlock(infoRes.rows[0]) : null;
     const vBlock = infoRes.rows[0] ? getApVoidBlock(infoRes.rows[0]) : null;
     return {
-        ...hRes.rows[0], details: dRes.rows, applies: aRes.rows, payments: pRes.rows, whts: whtRes.rows,
+        // ยังไม่โพสต์: แสดงบัญชีปัจจุบันของวิธีจ่ายชำระ ให้ตรวจตัวอย่างรายการบัญชีก่อนโพสต์
+        ...hRes.rows[0], details: dRes.rows, applies: aRes.rows, payments: await overlayPaymentAccounts(pool, pRes.rows, hRes.rows[0].status), whts: whtRes.rows,
         approvals: apprRes.rows,
         reverse_block: block ? block.code : null,
         reverse_block_ref: block ? (block.ref || null) : null,
@@ -1740,6 +1744,7 @@ const insertApTransaction = async (client, { header, details, applies, payments,
         const isRaPost = sysDocType1 === '70';
 
         if (!isRaPost) {
+            await syncPaymentAccounts(client, 'ap_transaction_payment', newHeaderId); // แถววิธีจ่าย = บัญชีปัจจุบันของวิธีชำระ
             const headerWithDocNo = { ...header, doc_no: finalDocNo, _applies: applies || [], _payments: payments || [], _whts: whts || [] };
             glEntryId = await postGlEntry(client, newHeaderId, headerWithDocNo, details || [], finalDocNo);
             await insertVtRecords(client, newHeaderId, headerWithDocNo, details || [], sysDocType1);
@@ -2053,6 +2058,7 @@ const postTransaction = async (req, res) => {
 
         const dRes    = await client.query(`SELECT * FROM ap_transaction_detail  WHERE header_id=$1 ORDER BY line_no`, [id]);
         const aRes    = await client.query(`SELECT * FROM ap_transaction_apply   WHERE transaction_id=$1`, [id]);
+        await syncPaymentAccounts(client, 'ap_transaction_payment', id).catch(() => {}); // แถววิธีจ่าย = บัญชีปัจจุบันของวิธีชำระ
         const pRes    = await client.query(`SELECT * FROM ap_transaction_payment WHERE header_id=$1 ORDER BY line_no`, [id]).catch(() => ({ rows: [] }));
         const whtRes  = await client.query(`SELECT * FROM ap_transaction_wht    WHERE header_id=$1`, [id]).catch(() => ({ rows: [] }));
 
