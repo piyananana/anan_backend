@@ -48,11 +48,14 @@ const TEMPLATE_SHEETS = [
       { key: 'is_lot_tracked',      label: 'ติดตาม Lot (Y/N)',                              required: false, example: 'N' },
       { key: 'is_serial_tracked',   label: 'ติดตาม Serial (Y/N)',                           required: false, example: 'N' },
       { key: 'shelf_life_days',     label: 'อายุสินค้า (วัน)',                              required: false, example: '' },
+      // คุมวันหมดอายุ (เฉพาะสินค้าติดตาม Lot) — เหมือนหน้าจอสินค้า (2027-01-02)
+      { key: 'is_expiry_controlled', label: 'ควบคุมวันหมดอายุ (Y/N, เฉพาะสินค้าติดตาม Lot)', required: false, example: 'N', optional: true },
+      { key: 'min_remaining_shelf_days', label: 'อายุคงเหลือขั้นต่ำเมื่อส่งลูกค้า (วัน)', required: false, example: '', optional: true },
       { key: 'default_warehouse_code', label: 'รหัสคลังสินค้าตั้งต้น',                       required: false, example: 'WH01' },
       { key: 'min_stock_qty',       label: 'สต็อกขั้นต่ำ',                                  required: false, example: '0' },
       { key: 'max_stock_qty',       label: 'สต็อกสูงสุด',                                   required: false, example: '0' },
       { key: 'reorder_point',       label: 'จุดสั่งซื้อ',                                    required: false, example: '0' },
-      { key: 'default_vat_type',    label: 'ประเภทภาษี VAT ตั้งต้น',                        required: false, example: 'VAT7' },
+      { key: 'default_vat_type',    label: 'ประเภทภาษี VAT ตั้งต้น (ว่าง = รหัสที่สินค้าส่วนใหญ่ใช้อยู่)', required: false, example: 'VAT07' },
       { key: 'is_active',           label: 'ใช้งาน (Y/N)',                                  required: false, example: 'Y' },
     ],
   },
@@ -312,7 +315,10 @@ const validateFile = [
         req.dbPool.query(`SELECT id, warehouse_id, location_code FROM im_location WHERE is_active = true`),
         req.dbPool.query(`SELECT id, account_code, is_normal_account FROM gl_account WHERE is_active = true`),
         req.dbPool.query(`SELECT is_auto_numbering FROM im_item_running LIMIT 1`),
-        req.dbPool.query(`SELECT DISTINCT vat_code FROM cd_vat_rate WHERE is_active = true`),
+        // ค่าตั้งต้นเมื่อเว้นว่าง = รหัสที่สินค้าส่วนใหญ่ใช้อยู่ แล้วจึงเป็นอัตราสูงสุดที่ไม่ใช่ยกเว้น (เดิมหยิบรหัสแรกที่เจอ = EXEMPT — 2027-01-02)
+        req.dbPool.query(`SELECT v.vat_code, (SELECT COUNT(*) FROM im_item i WHERE i.default_vat_type = v.vat_code)::int AS used
+                            FROM cd_vat_rate v WHERE v.is_active = true
+                           ORDER BY used DESC, COALESCE((to_jsonb(v)->>'is_exempt')::boolean, false), v.rate DESC NULLS LAST, v.vat_code`),
         req.dbPool.query(`SELECT id, price_list_code FROM im_price_list WHERE is_active = true`),
       ]);
       const categoryMap  = buildCodeMap(categoriesR.rows, 'category_code');
@@ -529,6 +535,17 @@ const validateFile = [
         item.is_sales_item     = get('is_sales_item')     ? parseBool(get('is_sales_item'))     : true;
         item.is_manufactured   = parseBool(get('is_manufactured'));
         item.is_lot_tracked    = parseBool(get('is_lot_tracked'));
+        item.is_expiry_controlled = parseBool(get('is_expiry_controlled'));
+        {
+          const s = get('min_remaining_shelf_days');
+          item.min_remaining_shelf_days = s ? Number(s) : null;
+          if (s && (!Number.isInteger(Number(s)) || Number(s) < 0)) item.__rowErrors.push({ column: 'min_remaining_shelf_days', message: 'อายุคงเหลือขั้นต่ำต้องเป็นจำนวนเต็มไม่ติดลบ' });
+          if ((item.is_expiry_controlled || s) && !item.is_lot_tracked) item.__rowErrors.push({ column: 'is_expiry_controlled', message: 'ควบคุมวันหมดอายุได้เฉพาะสินค้าที่ติดตาม Lot' });
+        }
+        // ค่าที่ยาวเกินช่องในฐานข้อมูล — แจ้งแทนการตัดทิ้งเงียบ ๆ (2027-01-02)
+        for (const [k, max, th] of [['old_item_code', 30, 'รหัสสินค้าเก่า'], ['barcode', 50, 'บาร์โค้ด'], ['item_name_th', 200, 'ชื่อสินค้า (ไทย)'], ['item_name_en', 200, 'ชื่อสินค้า (อังกฤษ)']]) {
+          if (String(get(k) || '').length > max) item.__rowErrors.push({ column: k, message: `${th}ยาวเกิน ${max} ตัวอักษร` });
+        }
         // costing_method='SPECIFIC' (ต้นทุนเฉพาะเจาะจงตาม serial) ต้องติดตาม serial เสมอ
         item.is_serial_tracked = costingMethod === 'SPECIFIC' ? true : parseBool(get('is_serial_tracked'));
 
@@ -769,6 +786,53 @@ const validateFile = [
         });
       }
 
+      // ── ตรวจหน่วยนับ/คลังแบบเดียวกับตอนบันทึก (imUomConversionController.validateForItem) — เดิมผ่านขั้นตรวจแล้วไปล้มตอนนำเข้า (2027-01-02) ──
+      {
+        const DEF = [['is_purchase_default', 'allow_purchase', 'หน่วยซื้อตั้งต้น'], ['is_sales_default', 'allow_sales', 'หน่วยขายตั้งต้น'],
+          ['is_production_default', 'allow_production', 'หน่วยผลิตตั้งต้น'], ['is_count_default', null, 'หน่วยตรวจนับตั้งต้น'], ['is_report_default', null, 'หน่วยรายงานตั้งต้น']];
+        const fileBarcodes = new Map(); // barcode → old_item_code (ทั้งไฟล์)
+        const allBarcodes = [];
+        for (const code of order) {
+          const it = items.get(code);
+          for (const b of [it.barcode, ...it.uom_conversions.map(c => c.barcode)].filter(Boolean)) allBarcodes.push(String(b).trim());
+        }
+        const dbBarcodes = new Map();
+        if (allBarcodes.length) {
+          for (const r of (await req.dbPool.query(`
+              SELECT x.barcode, i.item_code FROM (SELECT barcode, id AS item_id FROM im_item WHERE barcode = ANY($1::text[])
+                UNION ALL SELECT barcode, item_id FROM im_uom_conversion WHERE barcode = ANY($1::text[])) x JOIN im_item i ON i.id = x.item_id`,
+            [allBarcodes])).rows) dbBarcodes.set(r.barcode, r.item_code);
+        }
+        const sheetU = `${uomConvDef.name}`;
+        for (const code of order) {
+          const it = items.get(code);
+          const seenU = new Set();
+          for (const c of it.uom_conversions) {
+            if (it.base_uom_id && c.uom_id === it.base_uom_id) it.__rowErrors.push({ column: `${sheetU}: uom_code`, message: `หน่วย ${c.uom_code} เป็นหน่วยหลักของสินค้าอยู่แล้ว ไม่ต้องเพิ่มเป็นหน่วยแปลง` });
+            if (seenU.has(c.uom_id)) it.__rowErrors.push({ column: `${sheetU}: uom_code`, message: `หน่วย ${c.uom_code} ซ้ำในรายการหน่วยของสินค้า` });
+            seenU.add(c.uom_id);
+          }
+          for (const [flag, allow, th] of DEF) {
+            const marked = it.uom_conversions.filter(c => c[flag] === true);
+            if (marked.length > 1) it.__rowErrors.push({ column: sheetU, message: `${th}ตั้งได้หน่วยเดียว (${marked.map(c => c.uom_code).join(', ')})` });
+            for (const c of marked) if (allow && c[allow] === false) it.__rowErrors.push({ column: sheetU, message: `หน่วย ${c.uom_code} ไม่ได้อนุญาตให้ใช้ในงานนี้ ตั้งเป็น${th}ไม่ได้` });
+          }
+          const own = [it.barcode, ...it.uom_conversions.map(c => c.barcode)].filter(Boolean).map(b => String(b).trim());
+          const dupOwn = own.find((b, i) => own.indexOf(b) !== i);
+          if (dupOwn) it.__rowErrors.push({ column: 'barcode', message: `barcode ${dupOwn} ซ้ำกันในสินค้านี้` });
+          for (const b of new Set(own)) {
+            if (fileBarcodes.has(b) && fileBarcodes.get(b) !== code) it.__rowErrors.push({ column: 'barcode', message: `barcode ${b} ซ้ำกับสินค้า ${fileBarcodes.get(b)} ในไฟล์` });
+            else fileBarcodes.set(b, code);
+            if (dbBarcodes.has(b) && !it.__existing) it.__rowErrors.push({ column: 'barcode', message: `barcode ${b} ซ้ำกับสินค้า ${dbBarcodes.get(b)} ในระบบ` });
+          }
+          const seenW = new Set();
+          for (const w of it.item_warehouses) {
+            if (seenW.has(w.warehouse_id)) it.__rowErrors.push({ column: `${itemWhDef.name}: warehouse_code`, message: `คลัง ${w.warehouse_code} ซ้ำในสินค้านี้` });
+            seenW.add(w.warehouse_id);
+          }
+        }
+      }
+
       // ── สรุปผล ────────────────────────────────────────────────────────────
       const validatedRows = [];
       for (const code of order) {
@@ -880,7 +944,7 @@ const confirmImport = async (req, res) => {
             r.is_purchase_item ?? true, r.is_sales_item ?? true, r.is_manufactured ?? false,
             r.is_lot_tracked ?? false, r.is_serial_tracked ?? false,
             r.shelf_life_days || null, r.default_warehouse_id || null,
-            r.min_stock_qty ?? 0, r.max_stock_qty ?? 0, r.reorder_point ?? 0, trunc(r.default_vat_type, 10) || 'VAT7',
+            r.min_stock_qty ?? 0, r.max_stock_qty ?? 0, r.reorder_point ?? 0, trunc(r.default_vat_type, 10) || null,
             r.inventory_account_id || null, r.cogs_account_id || null, r.revenue_account_id || null, r.expense_account_id || null,
             r.is_active !== undefined ? r.is_active : true,
             isCodeAutoGenerated,
@@ -901,6 +965,8 @@ const confirmImport = async (req, res) => {
         const newId = result.rows[0].id;
         if (r.brand_id) await client.query(`UPDATE im_item SET brand_id = $2 WHERE id = $1`, [newId, r.brand_id]);
         await imUomConversion.replaceForItem(client, newId, r.uom_conversions);
+        // คุมวันหมดอายุ / อายุคงเหลือขั้นต่ำ (เฉพาะสินค้าติดตาม Lot) — ฟังก์ชันเดียวกับหน้าจอสินค้า
+        await require('./imItemController').saveLotControl(client, newId, r);
         await imItemWarehouse.replaceForItem(client, newId, r.item_warehouses);
 
         for (const line of (r.price_lines || [])) {

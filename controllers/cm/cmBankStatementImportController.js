@@ -110,6 +110,15 @@ const analyze = async (db, body) => {
     const wd = r2(valid.reduce((t, l) => t + l.withdrawal_amount, 0));
 
     const prev = dateFrom ? await prevStatement(db, bankAccountId, dateFrom) : null;
+    // Statement ฉบับแรกของบัญชี: เทียบกับยอดยกมาธนาคาร (สกุลเงินของบัญชี) + เตือนรายการก่อน/วันเดียวกับวันที่ยอดยกมา (2027-01-02)
+    let cmOpening = null;
+    if (!prev) {
+        cmOpening = (await db.query(`
+            SELECT to_char(o.as_of_date, 'YYYY-MM-DD') AS as_of_date,
+                   COALESCE(o.opening_balance_fc, o.opening_balance)::float AS balance
+              FROM cm_bank_opening_balance o WHERE o.bank_account_id = $1`, [bankAccountId]).catch(() => ({ rows: [] }))).rows[0] || null;
+    }
+    const beforeOpening = cmOpening ? valid.filter(l => ymd(l.line_date) <= cmOpening.as_of_date).length : 0;
     const overlaps = dateFrom ? (await db.query(`
         SELECT id, status, to_char(statement_date_from, 'YYYY-MM-DD') AS statement_date_from,
                to_char(statement_date_to, 'YYYY-MM-DD') AS statement_date_to
@@ -136,6 +145,10 @@ const analyze = async (db, body) => {
             prev_statement_date_to: prev?.statement_date_to || null,
             prev_closing_balance: prev ? r2(prev.closing_balance) : null,
             opening_matches_prev: prev ? Math.abs(r2(prev.closing_balance) - r2(opening)) < 0.005 : null,
+            cm_opening_as_of: cmOpening?.as_of_date || null,
+            cm_opening_balance: cmOpening ? r2(cmOpening.balance) : null,
+            opening_matches_cm: cmOpening ? Math.abs(r2(cmOpening.balance) - r2(opening)) < 0.005 : null,
+            lines_before_cm_opening: beforeOpening,
             overlaps,
         },
     };
@@ -175,8 +188,13 @@ const importStatement = async (req, res) => {
         await client.query('BEGIN');
         await ensureTables(client);
         await ensureProfileTable(client);
-        const acc = (await client.query(`SELECT id, currency_code FROM cm_bank_account WHERE id = $1`, [body.bank_account_id])).rows[0];
+        const acc = (await client.query(`SELECT id, currency_code, is_active, cm_type FROM cm_bank_account WHERE id = $1`, [body.bank_account_id])).rows[0];
         if (!acc) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'ไม่พบบัญชีธนาคาร' }); }
+        // Statement มีเฉพาะบัญชีธนาคารที่ใช้งานอยู่ (ไม่ใช่เงินสด/เงินสดย่อย) — 2027-01-02
+        if (acc.is_active === false || (acc.cm_type && acc.cm_type !== 'BANK')) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: acc.is_active === false ? 'บัญชีธนาคารนี้ปิดใช้งานอยู่' : 'บัญชีนี้ไม่ใช่บัญชีธนาคาร (เงินสด/เงินสดย่อย) — นำเข้า Statement ไม่ได้' });
+        }
         // กันนำเข้าไฟล์เดียวกันพร้อมกันสองครั้ง (การตรวจรายการซ้ำอ่านจากบรรทัดที่มีอยู่)
         await client.query(`SELECT id FROM cm_bank_account WHERE id = $1 FOR UPDATE`, [acc.id]);
         const a = await analyze(client, body);
@@ -208,13 +226,15 @@ const importStatement = async (req, res) => {
             [acc.id, dateFrom, a.summary.date_to, opening, a.summary.closing_balance,
              acc.currency_code || 'THB', body.file_name || null,
              body.notes || `Import ${ymd(dateFrom)} ~ ${ymd(a.summary.date_to)}`, userRes.rows[0]?.id || null])).rows[0].id;
+        let run = r2(opening); // ไฟล์ไม่มีคอลัมน์ยอดคงเหลือ = เก็บยอดคงเหลือสะสม (เดิมเก็บ 0)
         for (const l of take) {
+            run = l.balance !== null ? r2(l.balance) : r2(run + l.deposit_amount - l.withdrawal_amount);
             await client.query(`
                 INSERT INTO cm_bank_statement_line
                     (statement_id, line_date, description, withdrawal_amount, deposit_amount, balance, reference)
                 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
                 [stmtId, l.line_date, l.description, l.withdrawal_amount, l.deposit_amount,
-                 l.balance !== null ? l.balance : 0, l.reference]);
+                 run, l.reference]);
         }
         if (body.profile) await saveProfile(client, acc.id, body.profile, userName);
         await client.query('COMMIT');

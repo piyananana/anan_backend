@@ -138,14 +138,14 @@ const validateFile = [
       const [warehousesR, categoriesR, existingLocR] = await Promise.all([
         req.dbPool.query(`SELECT id, warehouse_code FROM im_warehouse WHERE is_active = true`),
         req.dbPool.query(`SELECT id, category_code FROM im_item_category WHERE is_active = true AND category_type = 'CATEGORY'`),
-        req.dbPool.query(`SELECT id, warehouse_id, location_code, location_type, level, is_default, location_name, location_name_en FROM im_location`),
+        req.dbPool.query(`SELECT id, warehouse_id, location_code, location_type, level, is_default, location_name, location_name_en, is_active FROM im_location`),
       ]);
       const warehouseMap = buildCodeMap(warehousesR.rows, 'warehouse_code');
       const categoryMap  = buildCodeMap(categoriesR.rows, 'category_code');
       const existingMap = {}; // `${warehouseId}|${CODE}` -> { id, type, level }
       for (const l of existingLocR.rows) {
         existingMap[`${l.warehouse_id}|${String(l.location_code).toUpperCase()}`] =
-          { id: l.id, type: l.location_type, level: l.level, is_default: l.is_default, code: l.location_code, name: l.location_name, name_en: l.location_name_en };
+          { id: l.id, type: l.location_type, level: l.level, is_default: l.is_default, code: l.location_code, name: l.location_name, name_en: l.location_name_en, is_active: l.is_active };
       }
 
       const errors = [];
@@ -277,6 +277,9 @@ const validateFile = [
           if (existingParent) {
             if (existingParent.type !== 'GROUP') {
               r.__hierarchyError = `ตำแหน่งแม่ "${r.parent_code}" ไม่ใช่ชนิด GROUP`;
+              r.level = -1;
+            } else if (existingParent.is_active === false) {
+              r.__hierarchyError = `ตำแหน่งแม่ "${r.parent_code}" ปิดใช้งานอยู่`; // 2027-01-02
               r.level = -1;
             } else {
               r.level = existingParent.level + 1;

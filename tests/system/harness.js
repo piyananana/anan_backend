@@ -133,7 +133,15 @@ function client(base) {
     } catch (e) { return { status: 0, body: { message: e.name === 'AbortError' ? 'TIMEOUT' : e.message }, ms: Date.now() - t0 }; }
     finally { clearTimeout(to); }
   };
-  return { get: (u) => call('GET', u), post: (u, b) => call('POST', u, b), put: (u, b) => call('PUT', u, b), del: (u) => call('DELETE', u), call };
+  // อัปโหลดไฟล์แบบ multipart (field "file") — ทดสอบหน้าจอนำเข้า (2027-01-02)
+  const upload = async (url, buffer, filename = 'test.xlsx') => {
+    const fd = new FormData();
+    fd.append('file', new Blob([buffer]), filename);
+    const r = await fetch(base + url, { method: 'POST', body: fd });
+    const data = await r.json().catch(() => null);
+    return { status: r.status, body: data };
+  };
+  return { get: (u) => call('GET', u), post: (u, b) => call('POST', u, b), put: (u, b) => call('PUT', u, b), del: (u) => call('DELETE', u), call, upload };
 }
 
 module.exports = { openDb, buildApp, allRoutes, listen, client, ROOT, DB };

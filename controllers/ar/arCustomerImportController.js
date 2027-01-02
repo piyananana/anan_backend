@@ -29,15 +29,17 @@ const TEMPLATE_SHEETS = [
       { key: 'tax_id',              label: 'เลขประจำตัวผู้เสียภาษี',                required: false, example: '0105555012345' },
       { key: 'tax_branch_code',     label: 'รหัสสาขา (00000 = สำนักงานใหญ่)',      required: false, example: '00000', optional: true },
       { key: 'business_type_code', label: 'รหัสประเภทธุรกิจ',                      required: false, example: 'TRADE' },
-      { key: 'credit_term_months', label: 'เครดิต (เดือน)',                         required: false, example: '0' },
-      { key: 'credit_term_days',   label: 'เครดิต (วัน)',                           required: false, example: '30' },
-      { key: 'credit_limit',       label: 'วงเงินเครดิต',                          required: false, example: '100000' },
-      { key: 'discount_percent',   label: 'ส่วนลด %',                              required: false, example: '5' },
+      // ว่าง = ค่าของกลุ่มลูกค้า (เหมือนเลือกกลุ่มที่หน้าจอ — 2027-01-02) ไม่มีกลุ่ม = 0 เดือน / 30 วัน / 0 / 0
+      { key: 'credit_term_months', label: 'เครดิต (เดือน) (ว่าง = ตามกลุ่ม)',        required: false, example: '0' },
+      { key: 'credit_term_days',   label: 'เครดิต (วัน) (ว่าง = ตามกลุ่ม)',          required: false, example: '30' },
+      { key: 'credit_limit',       label: 'วงเงินเครดิต (ว่าง = ตามกลุ่ม)',         required: false, example: '100000' },
+      { key: 'discount_percent',   label: 'ส่วนลด % (ว่าง = ตามกลุ่ม)',             required: false, example: '5' },
       { key: 'currency_code',      label: 'สกุลเงิน (ว่าง = สกุลเงินหลัก)',                              required: false, example: 'THB' },
       { key: 'price_list_code',    label: 'รหัสตารางราคาขาย (ว่าง = ตารางราคาตั้งต้น)',                  required: false, example: '', optional: true },
       { key: 'is_active',          label: 'ใช้งาน (Y/N)',                          required: false, example: 'Y' },
-      { key: 'requires_billing',   label: 'ต้องวางบิลก่อนรับชำระ (Y/N)',           required: false, example: 'N' },
+      { key: 'requires_billing',   label: 'ต้องวางบิลก่อนรับชำระ (Y/N, ว่าง = ตามกลุ่ม)', required: false, example: 'N' },
       { key: 'remark',             label: 'หมายเหตุ',                              required: false, example: '' },
+      { key: 'vendor_code',        label: 'รหัสผู้ขายที่เป็นคู่ค้ารายเดียวกัน (ใช้หักกลบลบหนี้)', required: false, example: '', optional: true },
     ],
   },
   {
@@ -148,7 +150,7 @@ const TEMPLATE_SHEETS = [
   },
 ];
 
-const ADDRESS_TYPES = ['billing', 'shipping', 'billing note', 'payment'];
+const ADDRESS_TYPES = ['billing', 'shipping', 'billing note', 'payment', 'other']; // 'other' มีที่หน้าจอ (2027-01-02)
 const ACCOUNT_TYPES = ['current', 'savings'];
 const YES_VALUES = ['y', 'yes', 'true', '1', 'ใช่'];
 
@@ -304,7 +306,7 @@ const validateFile = [
 
       // ── Pre-fetch lookup tables ──────────────────────────────────────────
       const [groupsR, businessTypesR, territoriesR, salespersonsR, collectorsR, accountsR, currenciesR, runningR, priceListsR] = await Promise.all([
-        req.dbPool.query(`SELECT id, group_code, is_auto_number FROM ar_customer_group WHERE is_active = true`),
+        req.dbPool.query(`SELECT id, group_code, is_auto_number, credit_term_months, credit_term_days, credit_limit, discount_percent, requires_billing FROM ar_customer_group WHERE is_active = true`),
         req.dbPool.query(`SELECT id, business_type_code FROM cd_business_type WHERE is_active = true`),
         req.dbPool.query(`SELECT id, territory_code FROM cd_sales_territory WHERE is_active = true`),
         req.dbPool.query(`SELECT id, salesperson_code FROM cd_salesperson WHERE is_active = true`),
@@ -438,14 +440,15 @@ const validateFile = [
         }
 
         // credit_term_months / credit_term_days
-        let creditTermMonths = 0;
+        const g = resolvedGroup; // ค่าตั้งต้นจากกลุ่มลูกค้า
+        let creditTermMonths = g ? Number(g.credit_term_months) || 0 : 0;
         const creditMonthsStr = get('credit_term_months');
         if (creditMonthsStr) {
           creditTermMonths = parseInt(creditMonthsStr, 10);
           if (isNaN(creditTermMonths) || creditTermMonths < 0)
             rowErrors.push({ column: 'credit_term_months', message: 'เครดิต (เดือน) ต้องเป็นตัวเลขไม่ติดลบ' });
         }
-        let creditTermDays = 30;
+        let creditTermDays = g && g.credit_term_days != null ? Number(g.credit_term_days) : 30;
         const creditDaysStr = get('credit_term_days');
         if (creditDaysStr) {
           creditTermDays = parseInt(creditDaysStr, 10);
@@ -454,7 +457,7 @@ const validateFile = [
         }
 
         // credit_limit
-        let creditLimit = 0;
+        let creditLimit = g ? Number(g.credit_limit) || 0 : 0;
         const creditLimitStr = get('credit_limit');
         if (creditLimitStr) {
           creditLimit = parseFloat(creditLimitStr.replace(/,/g, ''));
@@ -463,7 +466,7 @@ const validateFile = [
         }
 
         // discount_percent
-        let discountPercent = 0;
+        let discountPercent = g ? Number(g.discount_percent) || 0 : 0;
         const discountStr = get('discount_percent');
         if (discountStr) {
           discountPercent = parseFloat(discountStr);
@@ -476,6 +479,10 @@ const validateFile = [
         if (taxBranch.error) rowErrors.push({ column: 'tax_branch_code', message: taxBranch.error });
 
         const isActiveStr = get('is_active');
+        if (get('vendor_code')) {
+          const v = (await req.dbPool.query(`SELECT 1 FROM ap_vendor WHERE UPPER(vendor_code) = $1`, [get('vendor_code').toUpperCase()])).rows[0];
+          if (!v) rowErrors.push({ column: 'vendor_code', message: `ไม่พบผู้ขายรหัส "${get('vendor_code')}"` });
+        }
 
         const customer = {
           __rowNum: rowNum,
@@ -499,7 +506,8 @@ const validateFile = [
           price_list_code: priceList ? priceListCode : null,
           price_list_id: priceList?.id || null,
           is_active: isActiveStr ? parseBool(isActiveStr) : true,
-          requires_billing: parseBool(get('requires_billing')),
+          requires_billing: get('requires_billing') ? parseBool(get('requires_billing')) : !!(g && g.requires_billing),
+          vendor_code: get('vendor_code').toUpperCase() || null,
           remark: get('remark') || null,
           // เขตการขาย / พนักงานขาย / ผู้วางบิล / ผู้รับชำระ (จาก sheet "เขตการขายและพนักงานขาย")
           sales_territory_code: null, sales_territory_id: null,
@@ -925,6 +933,29 @@ const confirmImport = async (req, res) => {
 
         const cid = result.rows[0].id;
         await insertRelated(client, cid, r.addresses, r.contacts, r.bank_accounts, r.billing_conditions, r.payment_conditions);
+        // ไม่มีเงื่อนไขวางบิล/รับชำระในไฟล์ = คัดลอกของกลุ่มลูกค้า (เหมือนเลือกกลุ่มที่หน้าจอ)
+        if (r.customer_group_id && !(r.billing_conditions || []).length) {
+          await client.query(`
+            INSERT INTO ar_customer_billing_condition (customer_id, sort_order, bill_with_delivery, billing_day_of_month, billing_day_of_week,
+                   billing_week_of_month, billing_time_from, billing_time_to, due_from_billing_date, remark)
+            SELECT $1, sort_order, bill_with_delivery, billing_day_of_month, billing_day_of_week, billing_week_of_month,
+                   billing_time_from, billing_time_to, due_from_billing_date, remark
+              FROM ar_customer_group_billing_condition WHERE group_id = $2 ORDER BY sort_order, id`, [cid, r.customer_group_id]);
+        }
+        if (r.customer_group_id && !(r.payment_conditions || []).length) {
+          await client.query(`
+            INSERT INTO ar_customer_payment_condition (customer_id, sort_order, payment_day_of_month, payment_day_of_week, payment_week_of_month,
+                   payment_time_from, payment_time_to, within_months_from_billing, additional_days, remark)
+            SELECT $1, sort_order, payment_day_of_month, payment_day_of_week, payment_week_of_month, payment_time_from, payment_time_to,
+                   within_months_from_billing, additional_days, remark
+              FROM ar_customer_group_payment_condition WHERE group_id = $2 ORDER BY sort_order, id`, [cid, r.customer_group_id]);
+        }
+        // คู่ค้ารายเดียวกัน (ผู้ขาย) — ใช้หักกลบลบหนี้
+        if (r.vendor_code) {
+          const v = (await client.query(`SELECT id FROM ap_vendor WHERE UPPER(vendor_code) = $1`, [r.vendor_code])).rows[0];
+          if (!v) throw new Error(`ไม่พบผู้ขายรหัส "${r.vendor_code}"`);
+          await client.query(`UPDATE ar_customer SET vendor_id = $1 WHERE id = $2`, [v.id, cid]);
+        }
         // พนักงานขายหลายคน + สัดส่วน (ตรวจแล้วตอน validate — ตรวจซ้ำกันข้อมูลถูกแก้ระหว่างทาง)
         const sps = normalizeSalespersons(r.salespersons || [], true);
         if (sps.error) throw new Error(sps.error);

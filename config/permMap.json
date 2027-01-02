@@ -935,6 +935,14 @@
  "POST /api/im/im_location/import/validate": [
   "ImLocationImportScreen"
  ],
+ "POST /api/im/im_master_import/:kind/confirm": [
+  "ImItemCategoryImportScreen",
+  "ImUomImportScreen"
+ ],
+ "POST /api/im/im_master_import/:kind/validate": [
+  "ImItemCategoryImportScreen",
+  "ImUomImportScreen"
+ ],
  "POST /api/im/im_nrv/docs": [
   "ImNrvScreen"
  ],

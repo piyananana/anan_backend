@@ -24,6 +24,7 @@ const { ensureImStockBalanceTable } = require('./imStockBalanceController');
 const { ensureImStockLayerTable } = require('./imStockLayerController');
 const { checkDecimals } = require('../../utils/uom');
 const { ymd, excelDate } = require('../../utils/dateUtil');
+const SERIAL = require('../../utils/imSerial'); // ทะเบียนซีเรียล — ยอดยกมาใช้ header_id = -เลขชุด (user 2027-01-02)
 const LOT = require('../../utils/imLot'); // ลงทะเบียนล็อต + วันผลิต/วันหมดอายุ (lot/serial ขั้นที่ 1, 2026-12-05)
 const { logReverse, getReverseHistory } = require('../../utils/reverseLog');
 
@@ -71,6 +72,14 @@ const ensureImOpeningBalanceBatchTable = async (client) => {
         )
     `);
     await client.query(`ALTER TABLE im_opening_balance_batch_detail ADD COLUMN IF NOT EXISTS replaced_by_batch_id INTEGER`).catch(() => {});
+    // ซีเรียลของแถว (สินค้าคุม Serial ที่ไม่ใช่ SPECIFIC — หลายซีเรียลต่อแถว) + ยอดรวมของคลังหลังลงแถว (AVG — ตรวจก่อนถอยระดับคลัง) — 2027-01-02
+    await client.query(`ALTER TABLE im_opening_balance_batch_detail ADD COLUMN IF NOT EXISTS serials JSONB,
+        ADD COLUMN IF NOT EXISTS wh_qty_after NUMERIC(20,6), ADD COLUMN IF NOT EXISTS wh_value_after NUMERIC(20,4)`).catch(() => {});
+    await client.query(`DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'im_opening_balance_batch_detail' AND column_name = 'serial_no'
+                    AND character_maximum_length < 100) THEN
+            ALTER TABLE im_opening_balance_batch_detail ALTER COLUMN serial_no TYPE VARCHAR(100);
+        END IF; END $$`).catch(() => {});
     await client.query(`CREATE INDEX IF NOT EXISTS idx_im_opening_balance_batch_detail_batch ON im_opening_balance_batch_detail(batch_id)`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_im_opening_balance_batch_detail_item ON im_opening_balance_batch_detail(item_id, warehouse_id)`);
 };
@@ -87,8 +96,8 @@ const TEMPLATE_SHEETS = [
             { key: 'old_item_code',  label: 'รหัสสินค้าเก่า (รหัสจากระบบเดิม — ใช้เมื่อไม่ระบุรหัสสินค้า)', required: false, example: 'OLD-ITEM001', allowMissing: true },
             { key: 'warehouse_code', label: 'รหัสคลังสินค้า',                                       required: true,  example: 'WH01' },
             { key: 'location_code',  label: 'รหัสตำแหน่งจัดเก็บ (ว่าง = ตำแหน่งหลักของคลัง)',        required: false, example: 'A-01-01' },
-            { key: 'lot_no',         label: 'เลขที่ล็อต (บังคับถ้าสินค้าติดตามล็อต)',                required: false, example: 'LOT202601' },
-            { key: 'serial_no',      label: 'Serial No. (บังคับถ้า costing เป็น SPECIFIC)',          required: false, example: 'SN00001' },
+            { key: 'lot_no',         label: 'เลขที่ล็อต (บังคับถ้าสินค้าติดตามล็อต / สินค้าที่ไม่ติดตามล็อตต้องว่าง)', required: false, example: 'LOT202601' },
+            { key: 'serial_no',      label: 'Serial No. (บังคับถ้าสินค้าคุม Serial — 1 แถวต่อ 1 Serial)', required: false, example: 'SN00001' },
             { key: 'lot_mfg_date',   label: 'วันผลิตของล็อต (YYYY-MM-DD หรือ DD/MM/YYYY)',          required: false, example: '2026-01-15', allowMissing: true },
             { key: 'lot_expiry_date', label: 'วันหมดอายุของล็อต (บังคับถ้าสินค้าควบคุมวันหมดอายุ และไม่ได้ใส่วันผลิตหรือสินค้าไม่มีอายุสินค้า)', required: false, example: '2027-01-15', allowMissing: true },
             { key: 'qty',            label: 'จำนวน (หน่วยนับหลักของสินค้า, ทศนิยมไม่เกินที่หน่วยกำหนด, สินค้า Serial = 1)', required: true, example: '100' },
@@ -259,11 +268,11 @@ const validateRows = async (db, sheet) => {
     await LOT.ensureLotSchema(db);
     const [itemsR, warehousesR, locationsR, defaultsR] = await Promise.all([
         db.query(`SELECT i.id, i.item_code, i.old_item_code, i.item_name_th, i.item_name_en, i.costing_method, i.is_lot_tracked, i.standard_cost,
-                         i.is_expiry_controlled, i.shelf_life_days,
+                         i.is_expiry_controlled, i.shelf_life_days, i.is_serial_tracked,
                          i.is_active, i.item_type, COALESCE(u.uom_code, '') AS base_uom_code, COALESCE(u.decimal_places, 0) AS base_decimals
                     FROM im_item i LEFT JOIN im_uom u ON u.id = i.base_uom_id`),
         db.query(`SELECT id, warehouse_code FROM im_warehouse WHERE is_active = true`),
-        db.query(`SELECT id, warehouse_id, location_code, location_type FROM im_location`),
+        db.query(`SELECT id, warehouse_id, location_code, location_type, is_active FROM im_location`),
         db.query(`SELECT warehouse_id, id, location_code FROM im_location WHERE is_default = true AND location_type = 'BIN' AND is_active = true`),
     ]);
     const byCode = new Map(itemsR.rows.map(i => [up(i.item_code), i]));
@@ -313,6 +322,7 @@ const validateRows = async (db, sheet) => {
             loc = locMap.get(`${wh.id}|${locCode}`) || null;
             if (!loc) rowErrors.push({ column: 'location_code', message: `ไม่พบตำแหน่ง "${locCode}" ในคลังนี้` });
             else if (loc.location_type !== 'BIN') rowErrors.push({ column: 'location_code', message: `ตำแหน่ง "${locCode}" เป็นกลุ่ม (GROUP) เก็บสินค้าไม่ได้` });
+            else if (loc.is_active === false) rowErrors.push({ column: 'location_code', message: `ตำแหน่ง "${locCode}" ปิดใช้งานอยู่` });
         } else if (wh && defLoc.has(wh.id)) {
             loc = defLoc.get(wh.id);
             locDefaulted = true;
@@ -323,7 +333,7 @@ const validateRows = async (db, sheet) => {
         else if (item) {
             const decErr = checkDecimals(qty, item.base_decimals, item.base_uom_code);
             if (decErr) rowErrors.push({ column: 'qty', message: decErr });
-            if (item.costing_method === 'SPECIFIC' && qty !== 1) rowErrors.push({ column: 'qty', message: 'สินค้า Serial ต้องมีจำนวน 1 ต่อแถว (1 แถวต่อ 1 Serial)' });
+            if ((item.costing_method === 'SPECIFIC' || item.is_serial_tracked) && qty !== 1) rowErrors.push({ column: 'qty', message: 'สินค้า Serial ต้องมีจำนวน 1 ต่อแถว (1 แถวต่อ 1 Serial)' });
         }
 
         let unitCost = costStr ? Number(costStr) : null;
@@ -331,6 +341,8 @@ const validateRows = async (db, sheet) => {
         else if (!costStr || Number.isNaN(unitCost) || unitCost < 0) rowErrors.push({ column: 'unit_cost', message: 'ต้นทุนต่อหน่วยต้องเป็นตัวเลข (บังคับ ยกเว้นสินค้าต้นทุนมาตรฐาน)' });
 
         if (item && item.is_lot_tracked && !lotNo) rowErrors.push({ column: 'lot_no', message: 'สินค้านี้ติดตามล็อต ต้องระบุเลขที่ล็อต' });
+        // สินค้าที่ไม่ติดตามล็อต: เอกสารจ่ายออกไม่ส่งล็อต — ยอดที่ตั้งด้วยเลขล็อตจะหาไม่เจอ
+        if (item && !item.is_lot_tracked && lotNo) rowErrors.push({ column: 'lot_no', message: 'สินค้านี้ไม่ได้ติดตามล็อต — ให้เว้นเลขที่ล็อตว่าง' });
         // วันผลิต/วันหมดอายุของล็อต — สินค้าควบคุมวันหมดอายุต้องได้วันหมดอายุ (กรอก หรือวันผลิต + อายุสินค้า หรือมีในทะเบียนล็อตแล้ว)
         const mfgRaw = sheet.raw ? sheet.raw(row, 'lot_mfg_date') : '', expRaw = sheet.raw ? sheet.raw(row, 'lot_expiry_date') : '';
         const lotMfg = mfgRaw === '' ? null : excelDate(mfgRaw), lotExp = expRaw === '' ? null : excelDate(expRaw);
@@ -342,15 +354,22 @@ const validateRows = async (db, sheet) => {
             if (!reg?.expiry_date) rowErrors.push({ column: 'lot_expiry_date', message: 'สินค้านี้ควบคุมวันหมดอายุ ต้องระบุวันหมดอายุของล็อต (หรือวันผลิต ถ้าสินค้ากำหนดอายุสินค้าไว้)' });
         }
         const specific = item && item.costing_method === 'SPECIFIC';
-        if (specific && !serialNo) rowErrors.push({ column: 'serial_no', message: 'สินค้าระบุตัว (SPECIFIC) ต้องระบุ Serial No.' });
+        // สินค้าคุม Serial ทุกวิธีต้นทุน: 1 แถวต่อ 1 Serial และต้องยังไม่อยู่ในคลัง (ลงทะเบียน im_serial ตอนตั้งยอด — 2027-01-02)
+        const serialTracked = !!item && (specific || item.is_serial_tracked);
+        if (serialTracked && !serialNo) rowErrors.push({ column: 'serial_no', message: specific ? 'สินค้าระบุตัว (SPECIFIC) ต้องระบุ Serial No.' : 'สินค้าคุม Serial ต้องระบุ Serial No. (1 แถวต่อ 1 Serial)' });
+        if (item && !serialTracked && serialNo) rowErrors.push({ column: 'serial_no', message: 'สินค้านี้ไม่ได้คุม Serial — ให้เว้น Serial No. ว่าง' });
+        if (serialTracked && serialNo) {
+            const s = (await db.query(`SELECT status FROM im_serial WHERE item_id = $1 AND serial_no = $2`, [item.id, serialNo]).catch(() => ({ rows: [] }))).rows[0];
+            if (s && s.status === 'IN_STOCK') rowErrors.push({ column: 'serial_no', message: `Serial "${serialNo}" อยู่ในคลังแล้ว` });
+        }
         const serial = specific ? serialNo : '';
 
         if (item && wh && !rowErrors.length) {
             const r = { item_id: item.id, warehouse_id: wh.id, location_id: loc ? loc.id : null, lot_no: lotNo || null, serial_no: serial || null };
-            const k = specific ? `S|${item.id}|${serial}` : keyOf(r);
+            const k = serialTracked ? `S|${item.id}|${serialNo}` : keyOf(r);
             if (seen.has(k)) {
-                rowErrors.push(specific
-                    ? { column: 'serial_no', message: `Serial "${serial}" ซ้ำกับแถว ${seen.get(k)}` }
+                rowErrors.push(serialTracked
+                    ? { column: 'serial_no', message: `Serial "${serialNo}" ซ้ำกับแถว ${seen.get(k)}` }
                     : { column: 'warehouse_code', message: `สินค้า+คลัง+ตำแหน่ง+ล็อตเดียวกับแถว ${seen.get(k)} — รวมเป็นแถวเดียว` });
             } else seen.set(k, rowNum);
         }
@@ -363,9 +382,23 @@ const validateRows = async (db, sheet) => {
             location_id: loc ? loc.id : null, location_code: loc ? loc.location_code : null, location_defaulted: locDefaulted,
             lot_no: lotNo || null, serial_no: serial || null, qty, unit_cost: unitCost,
             lot_mfg_date: lotMfg, lot_expiry_date: lotExp,
+            serials: serialTracked && !specific ? [serialNo] : null,
         });
     }
-    return { errors, data };
+    // สินค้าคุม Serial ที่ไม่ใช่ SPECIFIC: ยอดคงเหลือเป็นแถวเดียวต่อ สินค้า+คลัง+ตำแหน่ง+ล็อต → รวมแถวของ Serial ที่คีย์เดียวกัน
+    //   จำนวน = จำนวน Serial, ต้นทุน = เฉลี่ยถ่วงน้ำหนัก
+    const merged = [], byKey = new Map();
+    for (const r of data) {
+        if (!r.serials) { merged.push(r); continue; }
+        const k = keyOf(r), cur = byKey.get(k);
+        if (!cur) { byKey.set(k, r); merged.push(r); continue; }
+        const q = cur.qty + r.qty;
+        cur.unit_cost = q ? (cur.qty * cur.unit_cost + r.qty * r.unit_cost) / q : cur.unit_cost;
+        cur.qty = q;
+        cur.serials.push(...r.serials);
+        cur.row = `${cur.row},${r.row}`;
+    }
+    return { errors, data: merged };
 };
 
 // POST /im_opening_balance/import/validate (multipart: file, import_date) — ตรวจอย่างเดียว ไม่เขียนข้อมูล
@@ -426,6 +459,23 @@ const validateFile = [
     },
 ];
 
+// เอาแถวยอดยกมา AVG ออก (ถอย / ทับยอด) ระดับคลัง (user 2027-01-02): ต้นทุนเฉลี่ยเป็นค่าเดียวทั้งคลัง (utils/imAvgWarehouse.js)
+//   ลดจำนวนของคีย์ลงเท่าที่แถวนี้ลง และลดมูลค่าคลังลงเท่ามูลค่าเดิมของแถว (จำนวน × ต้นทุนที่นำเข้า) แล้วตั้งต้นทุนเฉลี่ยของคลังใหม่
+//   เดิมคืนค่าก่อนตั้งของแถวตัวเอง — แถวอื่นในคลังค้างต้นทุนที่ถูกเฉลี่ยรวมไว้ มูลค่าคลังจึงเพี้ยน
+const removeAvgRow = async (client, d, userName) => {
+    const { STOCK_BALANCE_KEY, upsertStockBalance } = tx();
+    const wh = await AVGWH.warehouseAvg(client, d.item_id, d.warehouse_id, { lock: true });
+    const bal = (await client.query(`SELECT qty_on_hand, avg_unit_cost FROM im_stock_balance WHERE ${STOCK_BALANCE_KEY}`,
+        [d.item_id, d.warehouse_id, d.location_id, d.lot_no])).rows[0];
+    const keyQty = Math.max(0, (bal ? Number(bal.qty_on_hand) : 0) - Number(d.qty));
+    const newQty = Math.max(0, wh.qty - Number(d.qty));
+    const newValue = Math.max(0, wh.value - Number(d.qty) * Number(d.unit_cost));
+    const newAvg = newQty > 0.0000005 ? newValue / newQty : 0;
+    await upsertStockBalance(client, { itemId: d.item_id, warehouseId: d.warehouse_id, locationId: d.location_id, lotNo: d.lot_no,
+        qty: keyQty, avgCost: newAvg, updatedBy: userName });
+    if (newQty > 0.0000005) await AVGWH.setWarehouseAvg(client, d.item_id, d.warehouse_id, newAvg);
+};
+
 // ถอนแถวยอดยกมาเดิมของคีย์ (ทับยอด) — คืนจำนวนแถวที่ถอน
 const withdrawOpeningRows = async (client, r, newBatchId, userName) => {
     const { upsertStockBalance, recomputeBalanceFromLayers } = tx();
@@ -440,10 +490,11 @@ const withdrawOpeningRows = async (client, r, newBatchId, userName) => {
         if (d.stock_layer_id) {
             await client.query(`DELETE FROM im_stock_layer WHERE id=$1`, [d.stock_layer_id]);
             await recomputeBalanceFromLayers(client, { itemId: d.item_id, warehouseId: d.warehouse_id, locationId: d.location_id, lotNo: d.lot_no, updatedBy: userName });
+        } else if (d.costing_method === 'AVG') {
+            await removeAvgRow(client, d, userName);
         } else {
             await upsertStockBalance(client, { itemId: d.item_id, warehouseId: d.warehouse_id, locationId: d.location_id, lotNo: d.lot_no,
                 qty: 0, avgCost: 0, updatedBy: userName });
-            await AVGWH.syncIfAvg(client, d.item_id, d.warehouse_id, d.costing_method);
         }
         await client.query(`UPDATE im_opening_balance_batch_detail SET replaced_by_batch_id=$1 WHERE id=$2`, [newBatchId, d.id]);
     }
@@ -472,11 +523,13 @@ const applyRow = async (client, { batchId, docNo, date, userName }, r) => {
         await upsertStockBalance(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no, qty: newQty, avgCost: newAvg, updatedBy: userName });
         // C1: AVG ต้นทุนเดียวทั้งคลัง — มูลค่าที่เพิ่มเข้าแถวนี้กระจายเป็นต้นทุนเฉลี่ยของคลัง (utils/imAvgWarehouse.js)
         const afterAvg = (await AVGWH.syncIfAvg(client, r.item_id, r.warehouse_id, cm)) ?? newAvg;
+        const wh = await AVGWH.warehouseAvg(client, r.item_id, r.warehouse_id); // ยอดรวมคลังหลังลงแถว — ใช้ตรวจก่อนถอย (AVG)
         await client.query(`
             INSERT INTO im_opening_balance_batch_detail
             (batch_id, item_id, item_code, warehouse_id, location_id, lot_no, serial_no, costing_method, qty, unit_cost,
-             balance_qty_before, balance_avg_cost_before, balance_qty_after, balance_avg_cost_after)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [...base, beforeQty, beforeAvg, newQty, afterAvg]);
+             balance_qty_before, balance_avg_cost_before, balance_qty_after, balance_avg_cost_after, serials, wh_qty_after, wh_value_after)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+            [...base, beforeQty, beforeAvg, newQty, afterAvg, r.serials ? JSON.stringify(r.serials) : null, wh.qty, wh.value]);
         return;
     }
     if (cm !== 'FIFO' && cm !== 'SPECIFIC') throw Object.assign(new Error(`ไม่รู้จัก costing_method '${cm}'`), { status: 400 });
@@ -496,8 +549,8 @@ const applyRow = async (client, { batchId, docNo, date, userName }, r) => {
     await recomputeBalanceFromLayers(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no, updatedBy: userName });
     await client.query(`
         INSERT INTO im_opening_balance_batch_detail
-        (batch_id, item_id, item_code, warehouse_id, location_id, lot_no, serial_no, costing_method, qty, unit_cost, stock_layer_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...base, layer.id]);
+        (batch_id, item_id, item_code, warehouse_id, location_id, lot_no, serial_no, costing_method, qty, unit_cost, stock_layer_id, serials)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [...base, layer.id, r.serials ? JSON.stringify(r.serials) : null]);
 };
 
 // POST /im_opening_balance/import/confirm { import_date, description, rows, mode: add | replace | skip }
@@ -516,12 +569,13 @@ const confirmImport = async (req, res) => {
         await ensureImStockBalanceTable(client);
         await ensureImStockLayerTable(client);
         await LOT.ensureLotSchema(client);
+        await SERIAL.ensureSerialSchema(client);
         const period = await periodOf(client, date);
         if (!period || period.im_status !== 'OPEN') throw Object.assign(new Error(`งวด IM ของวันที่ ${date} ยังไม่เปิด ตั้งยอดไม่ได้`), { status: 400 });
         await require('../../utils/imClosingLock').assertImNotClosed(client, date);
         const seen = new Set();
         for (const r of rows) {
-            const k = r.serial_no ? `S|${r.item_id}|${r.serial_no}` : keyOf(r);
+            const k = r.serial_no ? `S|${r.item_id}|${r.serial_no}` : keyOf(r); // Serial ไม่ใช่ SPECIFIC: คีย์เดียวต่อแถวรวม (ตรวจซีเรียลซ้ำด้านล่าง)
             if (seen.has(k)) throw Object.assign(new Error(`${r.item_code}: แถวซ้ำ (สินค้า+คลัง+ตำแหน่ง+ล็อต)`), { status: 400 });
             seen.add(k);
         }
@@ -530,9 +584,30 @@ const confirmImport = async (req, res) => {
             [date, description || null, userName, mode])).rows[0].id;
         const docNo = batchNo(batchId);
         let imported = 0, skipped = 0, replaced = 0;
+        const seenSerial = new Set();
         for (const r of rows) {
+            // ตรวจซ้ำที่ server (ไม่เชื่อค่าจากหน้าจอ): ล็อต / ซีเรียล ตามการตั้งค่าสินค้าปัจจุบัน
+            const it0 = (await client.query(`SELECT id, item_code, costing_method, is_lot_tracked, is_serial_tracked FROM im_item WHERE id = $1`, [r.item_id])).rows[0];
+            if (!it0) throw Object.assign(new Error(`ไม่พบสินค้า item_id=${r.item_id}`), { status: 400 });
+            if (it0.is_lot_tracked && !r.lot_no) throw Object.assign(new Error(`${it0.item_code}: สินค้าติดตามล็อต ต้องระบุเลขที่ล็อต`), { status: 400 });
+            if (!it0.is_lot_tracked && r.lot_no) throw Object.assign(new Error(`${it0.item_code}: สินค้าไม่ได้ติดตามล็อต — เลขที่ล็อตต้องว่าง`), { status: 400 });
+            const serialTracked = it0.costing_method === 'SPECIFIC' || it0.is_serial_tracked;
+            const serials = !serialTracked ? [] : it0.costing_method === 'SPECIFIC' ? [r.serial_no].filter(Boolean) : [...new Set((r.serials || []).map(s => String(s).trim()).filter(Boolean))];
+            if (serialTracked && serials.length !== Number(r.qty)) {
+                throw Object.assign(new Error(`${it0.item_code}: จำนวน ${r.qty} ไม่เท่ากับจำนวน Serial ${serials.length}`), { status: 400 });
+            }
+            for (const sn of serials) {
+                if (seenSerial.has(`${r.item_id}|${sn}`)) throw Object.assign(new Error(`${it0.item_code}: Serial ${sn} ซ้ำ`), { status: 400 });
+                seenSerial.add(`${r.item_id}|${sn}`);
+                const s = (await client.query(`SELECT status FROM im_serial WHERE item_id = $1 AND serial_no = $2`, [r.item_id, sn])).rows[0];
+                if (s && s.status === 'IN_STOCK') throw Object.assign(new Error(`${it0.item_code}: Serial ${sn} อยู่ในคลังแล้ว`), { status: 400 });
+            }
+            r.serials = serials.length && it0.costing_method !== 'SPECIFIC' ? serials : null;
             const ex = await existingOf(client, r);
             if (ex.exists && mode === 'skip') { skipped++; continue; }
+            if (ex.exists && mode === 'replace' && serialTracked) {
+                throw Object.assign(new Error(`${it0.item_code}: สินค้าคุม Serial ทับยอดเดิมไม่ได้ — ถอยชุดเดิมก่อน หรือเลือก "เพิ่ม"`), { status: 400 });
+            }
             if (ex.exists && mode === 'replace') {
                 if (!ex.can_replace) {
                     throw Object.assign(new Error(`${r.item_code} (${r.warehouse_code}${r.location_code ? '/' + r.location_code : ''}): ทับยอดเดิมไม่ได้ — ${ex.replace_block}`), { status: 400 });
@@ -540,6 +615,17 @@ const confirmImport = async (req, res) => {
                 replaced += await withdrawOpeningRows(client, r, batchId, userName);
             }
             await applyRow(client, { batchId, docNo, date, userName }, r);
+            // ลงทะเบียนซีเรียลเข้าคลัง — header_id = -เลขชุด (ถอยชุดใช้ reverseSerialMovements(-เลขชุด))
+            for (const sn of serials) {
+                let cur = (await client.query(`SELECT * FROM im_serial WHERE item_id = $1 AND serial_no = $2 FOR UPDATE`, [r.item_id, sn])).rows[0];
+                if (!cur) {
+                    cur = (await client.query(`INSERT INTO im_serial (item_id, serial_no, status, first_header_id) VALUES ($1, $2, 'NEW', $3) RETURNING *`,
+                        [r.item_id, sn, -batchId])).rows[0];
+                    cur.status = null;
+                }
+                await SERIAL.recordMove(client, cur, { status: 'IN_STOCK', warehouse_id: r.warehouse_id, location_id: r.location_id || null, lot_no: r.lot_no || null },
+                    { headerId: -batchId, detailId: null });
+            }
             if (r.lot_no) {
                 const it = (await client.query(`SELECT * FROM im_item WHERE id = $1`, [r.item_id])).rows[0];
                 if (it?.is_lot_tracked) {
@@ -643,6 +729,15 @@ const reverseBatch = async (req, res) => {
                 if (!layer || Number(layer.remaining_qty) !== Number(layer.received_qty)) {
                     blocking.push({ item_code: r.item_code, warehouse_id: r.warehouse_id, lot_no: r.lot_no, reason: 'มีการเบิก/จ่ายสินค้านี้ไปแล้วหลังตั้งยอด' });
                 }
+            } else if (r.costing_method === 'AVG' && r.wh_qty_after != null) {
+                // AVG: เทียบยอดรวมของคลังกับหลังลงแถวล่าสุดของคลังนี้ในชุด (ต้นทุนเฉลี่ยทั้งคลัง — เทียบรายแถวไม่ได้)
+                const k = `W|${r.item_id}|${r.warehouse_id}`;
+                if (checked.has(k)) continue;
+                checked.add(k);
+                const wh = await AVGWH.warehouseAvg(client, r.item_id, r.warehouse_id, { lock: true });
+                if (Math.abs(wh.qty - Number(r.wh_qty_after)) > 0.0000005 || Math.abs(wh.value - Number(r.wh_value_after)) > 0.01) {
+                    blocking.push({ item_code: r.item_code, warehouse_id: r.warehouse_id, lot_no: r.lot_no, reason: 'มีรายการอื่นเคลื่อนไหวสินค้านี้ในคลังไปแล้วหลังตั้งยอด' });
+                }
             } else {
                 const k = keyOf(r);
                 if (checked.has(k)) continue; // เรียงใหม่ไปเก่า — แถวแรกของคีย์คือแถวล่าสุด
@@ -664,12 +759,24 @@ const reverseBatch = async (req, res) => {
             if (r.stock_layer_id) {
                 await client.query(`DELETE FROM im_stock_layer WHERE id=$1`, [r.stock_layer_id]);
                 await recomputeBalanceFromLayers(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no, updatedBy: userName });
+            } else if (r.costing_method === 'AVG') {
+                await removeAvgRow(client, r, userName);
             } else {
                 await upsertStockBalance(client, { itemId: r.item_id, warehouseId: r.warehouse_id, locationId: r.location_id, lotNo: r.lot_no,
                     qty: r.balance_qty_before, avgCost: r.balance_avg_cost_before, updatedBy: userName });
-                await AVGWH.syncIfAvg(client, r.item_id, r.warehouse_id, r.costing_method);
             }
         }
+        // ซีเรียลที่ชุดนี้ลงทะเบียน (header_id = -เลขชุด) — ลบ/คืนสถานะ
+        await SERIAL.ensureSerialSchema(client);
+        await SERIAL.reverseSerialMovements(client, -Number(id));
+        // ล็อตที่ชุดนี้สร้างและยังไม่มีเอกสารอื่นใช้ / ไม่มียอดคงเหลือ — ลบออกจากทะเบียนล็อต
+        await client.query(`
+            DELETE FROM im_lot l WHERE l.first_doc_no = $1
+               AND NOT EXISTS (SELECT 1 FROM im_stock_balance b WHERE b.item_id = l.item_id AND b.lot_no = l.lot_no AND b.qty_on_hand <> 0)
+               AND NOT EXISTS (SELECT 1 FROM im_transaction_detail dt WHERE dt.item_id = l.item_id AND dt.lot_no = l.lot_no)
+               AND NOT EXISTS (SELECT 1 FROM im_opening_balance_batch_detail od JOIN im_opening_balance_batch ob ON ob.id = od.batch_id
+                                WHERE od.item_id = l.item_id AND od.lot_no = l.lot_no AND ob.id <> $2 AND ob.reversed_at IS NULL)`,
+            [batchNo(id), Number(id)]).catch(() => {});
         // คืนแถวของชุดก่อนที่ชุดนี้ทับไว้
         const restore = (await client.query(`
             SELECT d.*, b.import_date FROM im_opening_balance_batch_detail d JOIN im_opening_balance_batch b ON b.id = d.batch_id
@@ -712,4 +819,5 @@ const reverseBatch = async (req, res) => {
     } finally { client.release(); }
 };
 
-module.exports = { getTemplate, downloadTemplate, validateFile, confirmImport, fetchBatches, fetchBatch, reverseBatch, ensureImOpeningBalanceBatchTable };
+module.exports = { getTemplate, downloadTemplate, validateFile, confirmImport, fetchBatches, fetchBatch, reverseBatch, ensureImOpeningBalanceBatchTable,
+    validateRows }; // validateRows: ใช้ในชุดทดสอบ (tests/system)

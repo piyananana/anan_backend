@@ -75,7 +75,7 @@ const resetAll = async (req, res) => {
             // เลขที่เอกสารทุกโมดูล (กลาง + แยกสาขา) และ running ของเอกสารที่มีตารางเลขของตัวเอง
             // running ของรหัสข้อมูลหลัก (ผู้ขาย/ลูกค้า/สินค้า) ไม่ยุ่ง เพราะข้อมูลหลักยังอยู่
             for (const t of ['sa_module_document', 'sa_doc_number_branch', 'ap_payment_run_running',
-                             'im_price_change_running', 'im_stock_count_running']) {
+                             'im_price_change_running', 'im_stock_count_running', 'ap_wht_cert_running']) { // + เลขที่หนังสือรับรอง 50 ทวิ (2027-01-02)
                 if (exists.has(t)) await client.query(`UPDATE ${t} SET next_running_number = 1 WHERE next_running_number <> 1`);
             }
             deleted.doc_numbers_reset = true;

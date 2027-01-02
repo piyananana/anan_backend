@@ -184,7 +184,7 @@ const getTemplate = async (req, res) => {
     const dimensionTypes = [];
     for (const dt of dimTypesR.rows) {
       const valuesR = await req.dbPool.query(
-        `SELECT value_code, value_name_thai FROM gl_dimension_value WHERE type_code = $1 AND is_active = true ORDER BY sort_order ASC`,
+        `SELECT value_code, value_name_thai, to_jsonb(v)->>'value_name_eng' AS value_name_eng FROM gl_dimension_value v WHERE type_code = $1 AND is_active = true ORDER BY sort_order ASC`,
         [dt.type_code]
       );
       dimensionTypes.push({
@@ -192,7 +192,7 @@ const getTemplate = async (req, res) => {
         label: dt.name_thai,
         label_en: dt.name_eng || dt.name_thai,
         slot_no: dt.slot_no,
-        values: valuesR.rows.map(v => ({ code: v.value_code, label: v.value_name_thai })),
+        values: valuesR.rows.map(v => ({ code: v.value_code, label: v.value_name_thai, label_en: v.value_name_eng || v.value_name_thai })),
       });
     }
 
@@ -344,6 +344,7 @@ const validateFile = [
       const errors = [];
       const headerRows = [];
       const headerRefCount = {};
+      const seenDocNos = new Set(); // เลขที่เอกสารซ้ำกันในไฟล์ (2027-01-02)
       for (let i = 0; i < headerSheet.rows.length; i++) {
         const row = headerSheet.rows[i];
         const ref = String(row[headerSheet.colIdx['header_ref']] ?? '').trim();
@@ -377,7 +378,10 @@ const validateFile = [
         const docNo = docNoRaw ? trunc(docNoRaw, 50) : null;
         if (docNo && existingDocNoSet.has(docNo.toUpperCase())) {
           rowErrors.push({ column: 'doc_no', message: `เลขที่เอกสาร "${docNo}" มีอยู่แล้วในระบบ` });
+        } else if (docNo && seenDocNos.has(docNo.toUpperCase())) {
+          rowErrors.push({ column: 'doc_no', message: `เลขที่เอกสาร "${docNo}" ซ้ำกับเอกสารอื่นในไฟล์` });
         }
+        if (docNo) seenDocNos.add(docNo.toUpperCase());
 
         // doc_date -> period_id
         let periodId = null;
@@ -425,6 +429,11 @@ const validateFile = [
           }
         } else if (currency) {
           exchangeRate = currency.base_currency_flag ? 1 : (Number(currency.base_rate) || 1);
+        }
+        // สกุลเงินหลัก = อัตรา 1 เสมอ (2027-01-02)
+        if (currency && currency.base_currency_flag && Math.abs(exchangeRate - 1) > 0.0000001) {
+          rowErrors.push({ column: 'exchange_rate', message: `สกุลเงินหลัก (${currencyCode}) อัตราแลกเปลี่ยนต้องเป็น 1` });
+          exchangeRate = 1;
         }
 
         const entry = {
@@ -489,7 +498,7 @@ const validateFile = [
           } else if (!account.is_active) {
             rowErrors.push({ column: 'account_code', message: `บัญชี "${accountCode}" ไม่ได้ใช้งาน (is_active=false)` });
           } else if (!account.is_normal_account) {
-            rowErrors.push({ column: 'account_code', message: `บัญชี "${accountCode}" ต้องเป็นบัญชีปฏิบัติการ (หัวบัญชี)` });
+            rowErrors.push({ column: 'account_code', message: `บัญชี "${accountCode}" เป็นหัวบัญชี ลงรายการไม่ได้ — ใช้บัญชีที่ลงรายการได้` });
           }
         }
 

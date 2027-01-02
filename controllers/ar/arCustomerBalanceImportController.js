@@ -8,8 +8,10 @@ const { ensureSalespersonTable, saveDocSalespersons } = require('../../utils/doc
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-// AR doc types that increase a customer's outstanding balance (DR_TYPES)
-const DR_DOC_TYPES = ['10', '30', '35'];
+// ประเภทที่ตั้งยอดยกมาได้: เพิ่มยอดค้าง 10/30/35 + ยอดฝั่งเครดิตของลูกค้า (user 2027-01-02) — ใบลดหนี้คงค้าง 50 (หักในใบรับชำระ)
+// และเงินมัดจำคงค้าง 60 (หักในใบแจ้งหนี้/ใบรับชำระ; บัญชีมัดจำของประเภทเอกสาร ไม่ใช้บัญชีลูกหนี้)
+const DR_DOC_TYPES = ['10', '30', '35', '50', '60'];
+const CREDIT_TYPES = ['50', '60'];
 
 // ---------------------------------------------------------------------------
 // Template definition — 1 sheet, 1 row = 1 เอกสารค้างชำระ (sub-ledger only)
@@ -24,8 +26,9 @@ const TEMPLATE_SHEET = {
     { key: 'doc_date', label: 'วันที่เอกสาร (YYYY-MM-DD)', required: true, example: '2025-12-15' },
     { key: 'due_date', label: 'วันครบกำหนด (ว่าง = คำนวณจากเครดิตของลูกหนี้)', required: false, example: '2026-01-14' },
     { key: 'currency_code', label: 'สกุลเงิน (ว่าง = สกุลเงินหลัก)', required: false, example: 'THB' },
-    { key: 'exchange_rate', label: 'อัตราแลกเปลี่ยน (ว่าง = 1)', required: false, example: '1' },
-    { key: 'amount', label: 'ยอดคงเหลือ', required: true, example: '50000' },
+    { key: 'exchange_rate', label: 'อัตราแลกเปลี่ยน (สกุลเงินหลัก = 1 / สกุลเงินต่างประเทศ บังคับ)', required: false, example: '1' },
+    { key: 'amount', label: 'ยอดคงเหลือ (ใบลดหนี้/มัดจำ ใส่เป็นบวก)', required: true, example: '50000' },
+    { key: 'vat_amount', label: 'ภาษีมูลค่าเพิ่มที่รวมอยู่ในยอดคงเหลือ (ว่าง = ไม่ทราบ; มัดจำที่ออกใบกำกับแล้วควรระบุ)', required: false, example: '', optional: true },
     { key: 'description', label: 'คำอธิบาย/หมายเหตุ', required: false, example: 'ยอดยกมาจากระบบเดิม' },
     { key: 'billing_date', label: 'วันวางบิล (YYYY-MM-DD, ว่าง = ยังไม่วางบิล)', required: false, example: '', optional: true },
     { key: 'expected_payment_date', label: 'วันคาดว่าจะได้รับชำระ (YYYY-MM-DD)', required: false, example: '', optional: true },
@@ -175,6 +178,16 @@ const validateFile = [
       const docTypeMap = buildCodeMap(docTypesR.rows, 'doc_code');
       const branchMap = buildCodeMap(branchesR.rows, 'branch_code');
       const salespersonMap = buildCodeMap(salespersonsR.rows, 'salesperson_code');
+      // พนักงานขายของลูกค้า (ค่าตั้งต้นเมื่อไฟล์ไม่ระบุ) — customer_id → [{ salesperson_id, salesperson_code, is_primary }]
+      const spByCustomer = new Map();
+      for (const r of (await req.dbPool.query(`
+          SELECT cs.customer_id, cs.salesperson_id, s.salesperson_code, COALESCE(cs.is_primary, FALSE) AS is_primary
+            FROM ar_customer_salesperson cs JOIN cd_salesperson s ON s.id = cs.salesperson_id
+           ORDER BY cs.customer_id, cs.is_primary DESC NULLS LAST, cs.id`).catch(() => ({ rows: [] }))).rows) {
+        if (!spByCustomer.has(r.customer_id)) spByCustomer.set(r.customer_id, []);
+        const list = spByCustomer.get(r.customer_id);
+        list.push({ salesperson_id: r.salesperson_id, salesperson_code: r.salesperson_code, is_primary: list.length === 0 });
+      }
 
       const dimLookup = await loadDimLookup(req.dbPool);
       const errors = [];
@@ -211,7 +224,7 @@ const validateFile = [
           rowErrors.push({ column: 'doc_code', message: 'จำเป็นต้องระบุรหัสประเภทเอกสาร' });
         } else {
           docType = docTypeMap[docCode.toUpperCase()] || null;
-          if (!docType) rowErrors.push({ column: 'doc_code', message: `ไม่พบประเภทเอกสาร "${docCode}" หรือไม่ใช่ประเภทที่ใช้ตั้งยอดลูกหนี้ได้ (ต้องเป็น Billing/Debit Note)` });
+          if (!docType) rowErrors.push({ column: 'doc_code', message: `ไม่พบประเภทเอกสาร "${docCode}" หรือไม่ใช่ประเภทที่ใช้ตั้งยอดลูกหนี้ได้ (ใบแจ้งหนี้ / เพิ่มหนี้ / ลดหนี้ / รับเงินมัดจำ)` });
         }
 
         // doc_no
@@ -263,6 +276,16 @@ const validateFile = [
             exchangeRate = 1;
           }
         }
+        // สกุลเงินหลัก = อัตรา 1 เสมอ / สกุลเงินต่างประเทศต้องระบุอัตรา (เดิมว่าง = 1 ยอดบาทเท่ายอดต่างประเทศ — 2027-01-02)
+        {
+          const baseCode = String(await getBaseCurrencyCode(req.dbPool)).toUpperCase();
+          if (String(currencyCode).toUpperCase() === baseCode) {
+            if (exRateStr && Math.abs(exchangeRate - 1) > 0.0000001) rowErrors.push({ column: 'exchange_rate', message: `สกุลเงินหลัก (${baseCode}) อัตราแลกเปลี่ยนต้องเป็น 1` });
+            exchangeRate = 1;
+          } else if (!exRateStr) {
+            rowErrors.push({ column: 'exchange_rate', message: `สกุลเงิน ${currencyCode} ต้องระบุอัตราแลกเปลี่ยน` });
+          }
+        }
 
         // amount
         let amount = 0;
@@ -278,12 +301,21 @@ const validateFile = [
 
         // ar_account_id — ลูกค้า > กลุ่มลูกค้า > ประเภทเอกสาร (ลำดับเดียวกับ utils/arAccount.js)
         let arAccountId = null;
-        if (customer) {
+        if (customer && docType?.sys_doc_type !== '60') {
           arAccountId = customer.ar_account_id || (groupMap[customer.customer_group_id]?.gl_account_id)
               || docType?.setup_ar_account_id || null;
           if (!arAccountId) {
             rowErrors.push({ column: 'customer_code', message: `ไม่พบบัญชีลูกหนี้ (ar_account) สำหรับลูกหนี้ "${customerCode}" — กรุณาตั้งค่าที่หน้าข้อมูลลูกหนี้ กลุ่มลูกค้า หรือการตั้งค่ารหัสบัญชีของประเภทเอกสาร` });
           }
+        }
+
+        // VAT ที่รวมอยู่ในยอด (ว่าง = ไม่ทราบ → ยอดก่อน VAT = 0 หน้ารับชำระจึงไม่เสนอฐานภาษีหัก ณ ที่จ่ายจากยอดนี้)
+        const vatStr = getStr('vat_amount');
+        let vatAmount = null;
+        if (vatStr) {
+          vatAmount = parseFloat(vatStr.replace(/,/g, ''));
+          if (isNaN(vatAmount) || vatAmount < 0) { rowErrors.push({ column: 'vat_amount', message: 'ภาษีมูลค่าเพิ่มต้องเป็นตัวเลขไม่ติดลบ' }); vatAmount = null; }
+          else if (amount && vatAmount >= amount) { rowErrors.push({ column: 'vat_amount', message: 'ภาษีมูลค่าเพิ่มต้องน้อยกว่ายอดคงเหลือ' }); vatAmount = null; }
         }
 
         const description = trunc(getStr('description'), 500);
@@ -318,6 +350,9 @@ const validateFile = [
           else salespersons.push({ salesperson_id: sp.id, salesperson_code: code, is_primary: salespersons.length === 0 });
         }
 
+        // ไม่ระบุพนักงานขาย = พนักงานขายของลูกค้า (เหมือนใบแจ้งหนี้ใหม่) — ใบลดหนี้/มัดจำก็ใช้กติกาเดียวกัน
+        if (!spCodes.length && customer && spByCustomer.has(customer.id)) salespersons.push(...spByCustomer.get(customer.id));
+
         if (rowErrors.length > 0) {
           errors.push({ row: rowNum, customerCode: customerCode || '-', errors: rowErrors });
           continue;
@@ -338,6 +373,10 @@ const validateFile = [
           currency_id: currencyId,
           exchange_rate: exchangeRate,
           amount,
+          vat_amount: vatAmount,
+          sys_doc_type: docType.sys_doc_type,
+          credit_term_months: customer.credit_term_months ?? null,
+          credit_term_days: customer.credit_term_days ?? null,
           ar_account_id: arAccountId,
           description,
           billing_date: billingDate,
@@ -425,7 +464,7 @@ const reconcileWithGl = async (db, rows) => {
   const fileMap = new Map();
   for (const r of rows) {
     if (!r.ar_account_id) continue;
-    const lc = Math.round((Number(r.amount) || 0) * (Number(r.exchange_rate) || 1) * 100) / 100;
+    const lc = Math.round((Number(r.amount) || 0) * (Number(r.exchange_rate) || 1) * 100) / 100 * (CREDIT_TYPES.includes(r.sys_doc_type) ? -1 : 1);
     fileMap.set(r.ar_account_id, (fileMap.get(r.ar_account_id) || 0) + lc);
   }
   try {
@@ -506,6 +545,14 @@ const confirmImport = async (req, res) => {
         const amount = Number(r.amount) || 0;
         const exchangeRate = Number(r.exchange_rate) || 1;
         const amountLc = Math.round(amount * exchangeRate * 100) / 100;
+        // VAT ที่ระบุ: ยอดก่อน VAT = ยอด − VAT / ไม่ระบุ: ยอดก่อน VAT = 0 (ไม่ทราบ — ไม่ใช้เสนอฐานภาษีหัก ณ ที่จ่าย)
+        const sysType = (await client.query(`SELECT sys_doc_type FROM sa_module_document WHERE id = $1`, [r.doc_id])).rows[0]?.sys_doc_type;
+        if (!DR_DOC_TYPES.includes(sysType)) throw new Error(`ประเภทเอกสารนี้ตั้งยอดยกมาไม่ได้ (${sysType || '-'})`);
+        const vatFc = r.vat_amount == null || r.vat_amount === '' ? null : Math.round(Number(r.vat_amount) * 100) / 100;
+        if (vatFc != null && (vatFc < 0 || vatFc >= amount)) throw new Error('ภาษีมูลค่าเพิ่มต้องไม่ติดลบและน้อยกว่ายอดคงเหลือ');
+        const vatLc = vatFc == null ? 0 : Math.round(vatFc * exchangeRate * 100) / 100;
+        const beforeFc = vatFc == null ? 0 : Math.round((amount - vatFc) * 100) / 100;
+        const beforeLc = vatFc == null ? 0 : Math.round((amountLc - vatLc) * 100) / 100;
 
         const ins = await client.query(
           `INSERT INTO ar_transaction
@@ -518,8 +565,8 @@ const confirmImport = async (req, res) => {
               description, status, created_by, updated_by,
               dim1_id, dim2_id, dim3_id, dim4_id, dim5_id, billing_date, expected_payment_date, branch_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-                   $13,0,$13,0,$13,
-                   $14,0,$14,0,$14,
+                   $13,0,$25,$26,$13,
+                   $14,0,$27,$28,$14,
                    0,$14,
                    $15,'Posted',$16,$16,
                    $17,$18,$19,$20,$21,$22,$23,$24)
@@ -535,10 +582,25 @@ const confirmImport = async (req, res) => {
             r.dim1_id || null, r.dim2_id || null, r.dim3_id || null, r.dim4_id || null, r.dim5_id || null,
             r.billing_date || null, r.expected_payment_date || null,
             parseInt(r.branch_id, 10) || null,
+            beforeFc, vatFc ?? 0, beforeLc, vatLc,
           ]
         );
+        const newId = ins.rows[0].id;
+        // ระยะเครดิตของลูกค้าเก็บที่เอกสาร (เหมือนใบแจ้งหนี้ปกติ)
+        await client.query(`UPDATE ar_transaction SET credit_term_months = $1, credit_term_days = $2 WHERE id = $3`,
+          [r.credit_term_months ?? null, r.credit_term_days ?? null, newId]).catch(() => {});
+        // มัดจำที่มี VAT: บรรทัดเดียวแยกฐาน/VAT — หักมัดจำในใบแจ้งหนี้จะกลับรายการภาษีขายส่วนมัดจำได้ถูก (depositParts อ่านจากบรรทัด)
+        if (sysType === '60' && vatFc) {
+          const rate = beforeFc ? Math.round(vatFc / beforeFc * 10000) / 100 : 0;
+          const vatCode = (await client.query(`SELECT vat_code FROM cd_vat_rate WHERE is_active AND rate = $1 ORDER BY vat_code LIMIT 1`, [Math.round(rate)]).catch(() => ({ rows: [] }))).rows[0]?.vat_code || 'VAT07';
+          await client.query(`
+            INSERT INTO ar_transaction_detail (header_id, line_no, item_name, description, quantity, unit_price_fc, subtotal_fc, vat_type, vat_rate,
+                                               vat_amount_fc, total_amount_fc, subtotal_lc, vat_amount_lc, total_amount_lc, is_deferred_vat)
+            VALUES ($1, 1, 'ยอดยกมา', $2, 1, $3, $3, $4, $5, $6, $7, $8, $9, $10, FALSE)`,
+            [newId, trunc(r.description, 500) || 'ยอดยกมา', beforeFc, vatCode, Math.round(rate), vatFc, amount, beforeLc, vatLc, amountLc]);
+        }
         if (Array.isArray(r.salespersons) && r.salespersons.length) {
-          await saveDocSalespersons(client, 'ar_transaction_salesperson', 'header_id', ins.rows[0].id, r.salespersons);
+          await saveDocSalespersons(client, 'ar_transaction_salesperson', 'header_id', newId, r.salespersons);
         }
 
         await client.query(`RELEASE SAVEPOINT ${savepointName}`);

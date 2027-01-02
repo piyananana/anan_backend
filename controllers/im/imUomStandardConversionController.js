@@ -127,4 +127,4 @@ const deleteRow = async (req, res) => {
     } finally { client.release(); }
 };
 
-module.exports = { ensureImUomStdConversionTable, fetchRows, addRow, updateRow, deleteRow };
+module.exports = { ensureImUomStdConversionTable, fetchRows, addRow, updateRow, deleteRow, validate }; // validate: นำเข้าหน่วยนับใช้ร่วม

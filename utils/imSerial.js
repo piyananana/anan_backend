@@ -192,4 +192,5 @@ const reverseSerialMovements = async (client, headerId) => {
 
 module.exports = {
     STATUS_TH, SKIP_REQUIRE_TYPES, ensureSerialSchema, saveLineSerials, assertSerialsOnLines, applySerialMovement, reverseSerialMovements,
+    recordMove, // ยอดยกมาสินค้า: ลงทะเบียนซีเรียลด้วย header_id = -เลขชุด (imOpeningBalanceImportController)
 };

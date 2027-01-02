@@ -29,10 +29,10 @@ const TEMPLATE_SHEETS = [
       { key: 'tax_branch_code',    label: 'รหัสสาขา (00000 = สำนักงานใหญ่)',                      required: false, example: '00000', optional: true },
       { key: 'business_type_code', label: 'รหัสประเภทธุรกิจ',                                     required: false, example: 'TRADE' },
       { key: 'vendor_type',        label: 'ประเภทผู้ขาย (individual/juristic)',                    required: false, example: 'juristic' },
-      { key: 'credit_term_months', label: 'เครดิต (เดือน)',                                        required: false, example: '0' },
-      { key: 'credit_term_days',   label: 'เครดิต (วัน)',                                          required: false, example: '30' },
+      { key: 'credit_term_months', label: 'เครดิต (เดือน) (ว่าง = ตามกลุ่ม)',                                        required: false, example: '0' },
+      { key: 'credit_term_days',   label: 'เครดิต (วัน) (ว่าง = ตามกลุ่ม)',                                          required: false, example: '30' },
       { key: 'credit_limit',       label: 'วงเงินเครดิต',                                         required: false, example: '0' },
-      { key: 'currency_code',      label: 'สกุลเงิน (ว่าง = สกุลเงินหลัก)',                                             required: false, example: 'THB' },
+      { key: 'currency_code',      label: 'สกุลเงิน (ว่าง = ตามกลุ่ม / สกุลเงินหลัก)',                                             required: false, example: 'THB' },
       { key: 'price_list_code',    label: 'รหัสตารางราคาซื้อ (ว่าง = ตารางราคาตั้งต้น)',                                 required: false, example: '', optional: true },
       { key: 'is_active',          label: 'ใช้งาน (Y/N)',                                         required: false, example: 'Y' },
       { key: 'remark',             label: 'หมายเหตุ',                                              required: false, example: '' },
@@ -93,7 +93,7 @@ const TEMPLATE_SHEETS = [
   },
 ];
 
-const ADDRESS_TYPES = ['billing', 'shipping'];
+const ADDRESS_TYPES = ['billing', 'shipping', 'billing note', 'payment', 'other']; // ตรงกับหน้าจอผู้ขาย (2027-01-02)
 const ACCOUNT_TYPES = ['current', 'savings'];
 const VENDOR_TYPES = ['individual', 'juristic'];
 const YES_VALUES = ['y', 'yes', 'true', '1', 'ใช่'];
@@ -225,7 +225,7 @@ const validateFile = [
 
       // Pre-fetch lookup tables
       const [groupsR, businessTypesR, accountsR, currenciesR, runningR, paymentMethodsR, priceListsR] = await Promise.all([
-        req.dbPool.query(`SELECT id, group_code, is_auto_number FROM ap_vendor_group WHERE is_active = true`),
+        req.dbPool.query(`SELECT id, group_code, is_auto_number, credit_term_months, credit_term_days, currency_code FROM ap_vendor_group WHERE is_active = true`),
         req.dbPool.query(`SELECT id, business_type_code FROM cd_business_type WHERE is_active = true`),
         req.dbPool.query(`SELECT id, account_code FROM gl_account WHERE is_active = true AND is_control_account = true AND is_normal_account = true`),
         req.dbPool.query(`SELECT currency_code FROM cd_currency WHERE is_active = true`),
@@ -340,8 +340,10 @@ const validateFile = [
           rowErrors.push({ column: 'vendor_type', message: `ประเภทผู้ขายต้องเป็นหนึ่งใน ${VENDOR_TYPES.join(', ')}` });
         }
 
+        // ว่าง = ค่าของกลุ่มผู้ขาย (เหมือนเลือกกลุ่มที่หน้าจอ — 2027-01-02)
+        const g = resolvedGroup;
         const currencyCodeRaw = get('currency_code').toUpperCase();
-        const currencyCode = currencyCodeRaw || await getBaseCurrencyCode(req.dbPool);
+        const currencyCode = currencyCodeRaw || (g && g.currency_code) || await getBaseCurrencyCode(req.dbPool);
         if (currencyCodeRaw && currencySet.size > 0 && !currencySet.has(currencyCodeRaw)) {
           rowErrors.push({ column: 'currency_code', message: `ไม่พบสกุลเงิน "${currencyCodeRaw}"` });
         }
@@ -354,14 +356,14 @@ const validateFile = [
           rowErrors.push({ column: 'price_list_code', message: `ไม่พบตารางราคาซื้อ "${priceListCode}"` });
         }
 
-        let creditTermMonths = 0;
+        let creditTermMonths = g ? Number(g.credit_term_months) || 0 : 0;
         const creditMonthsStr = get('credit_term_months');
         if (creditMonthsStr) {
           creditTermMonths = parseInt(creditMonthsStr, 10);
           if (isNaN(creditTermMonths) || creditTermMonths < 0)
             rowErrors.push({ column: 'credit_term_months', message: 'เครดิต (เดือน) ต้องเป็นตัวเลขไม่ติดลบ' });
         }
-        let creditTermDays = 30;
+        let creditTermDays = g && g.credit_term_days != null ? Number(g.credit_term_days) : 30;
         const creditDaysStr = get('credit_term_days');
         if (creditDaysStr) {
           creditTermDays = parseInt(creditDaysStr, 10);
@@ -371,7 +373,7 @@ const validateFile = [
         let creditLimit = 0;
         const creditLimitStr = get('credit_limit');
         if (creditLimitStr) {
-          creditLimit = parseFloat(creditLimitStr);
+          creditLimit = parseFloat(creditLimitStr.replace(/,/g, '')); // "100,000" เดิมอ่านเป็น 100
           if (isNaN(creditLimit) || creditLimit < 0)
             rowErrors.push({ column: 'credit_limit', message: 'วงเงินเครดิตต้องเป็นตัวเลขไม่ติดลบ' });
         }

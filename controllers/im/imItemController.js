@@ -482,4 +482,5 @@ module.exports = {
     ITEM_TYPES, COSTING_METHODS,
     fetchRows, fetchRow, addRow, updateRow, deleteRow,
     findBaseUomUsage, fetchItemUoms,
+    saveLotControl, // นำเข้าสินค้าใช้ร่วม (imItemImportController)
 };

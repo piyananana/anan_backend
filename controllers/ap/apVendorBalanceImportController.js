@@ -8,7 +8,8 @@ const { templateDimColumns, loadDimLookup, parseRowDims } = require('../../utils
 const upload = multer({ storage: multer.memoryStorage() });
 
 // AP doc types that increase a vendor's outstanding balance (bills/invoices)
-const AP_BILL_DOC_TYPES = ['10', '50', '55']; // ตั้งหนี้ / เพิ่มหนี้ / เพิ่มหนี้ใบแจ้งหนี้ (55 เพิ่ม 2026-12-02)
+// 10 ตั้งหนี้ / 50 เพิ่มหนี้ — 35/55 (ใบแจ้งหนี้ที่อ้างถึง) ความหมายยังไม่ตรงกันทั้งระบบ จึงยังไม่รับเป็นยอดยกมา (user 2027-01-02)
+const AP_BILL_DOC_TYPES = ['10', '50'];
 
 const TEMPLATE_SHEET = {
   key: 'balance',
@@ -20,9 +21,13 @@ const TEMPLATE_SHEET = {
     { key: 'doc_date',       label: 'วันที่เอกสาร (YYYY-MM-DD)',                   required: true,  example: '2025-12-15' },
     { key: 'due_date',       label: 'วันครบกำหนด (ว่าง = คำนวณจากเครดิตของเจ้าหนี้)', required: false, example: '2026-01-14' },
     { key: 'currency_code',  label: 'สกุลเงิน (ว่าง = สกุลเงินหลัก)',                      required: false, example: 'THB' },
-    { key: 'exchange_rate',  label: 'อัตราแลกเปลี่ยน (ว่าง = 1)',                 required: false, example: '1' },
+    { key: 'exchange_rate',  label: 'อัตราแลกเปลี่ยน (สกุลเงินหลัก = 1 / สกุลเงินต่างประเทศ บังคับ)',                 required: false, example: '1' },
     { key: 'amount',         label: 'ยอดคงเหลือ',                                 required: true,  example: '50000' },
     { key: 'description',    label: 'คำอธิบาย/หมายเหตุ',                          required: false, example: 'ยอดยกมาจากระบบเดิม' },
+    // เลขที่/วันที่ใบกำกับภาษีของผู้ขาย + เลขที่อ้างอิง — ใบแจ้งโอนเงินแสดงเลขที่ใบกำกับของผู้ขาย (2027-01-02)
+    { key: 'tax_invoice_no', label: 'เลขที่ใบกำกับภาษีของผู้ขาย (ว่าง = ใช้เลขที่เอกสาร)', required: false, example: '', optional: true },
+    { key: 'tax_invoice_date', label: 'วันที่ใบกำกับภาษีของผู้ขาย (YYYY-MM-DD, ว่าง = วันที่เอกสาร)', required: false, example: '', optional: true },
+    { key: 'ref_no',         label: 'เลขที่อ้างอิง', required: false, example: '', optional: true },
     { key: 'branch_code',    label: 'รหัสสาขา (ว่าง = ไม่ระบุ)',                   required: false, example: '', optional: true },
   ],
 };
@@ -244,6 +249,16 @@ const validateFile = [
             exchangeRate = 1;
           }
         }
+        // สกุลเงินหลัก = อัตรา 1 เสมอ / สกุลเงินต่างประเทศต้องระบุอัตรา (เดิมว่าง = 1 ยอดบาทเท่ายอดต่างประเทศ — 2027-01-02)
+        {
+          const baseCode = String(await getBaseCurrencyCode(req.dbPool)).toUpperCase();
+          if (String(currencyCode).toUpperCase() === baseCode) {
+            if (exRateStr && Math.abs(exchangeRate - 1) > 0.0000001) rowErrors.push({ column: 'exchange_rate', message: `สกุลเงินหลัก (${baseCode}) อัตราแลกเปลี่ยนต้องเป็น 1` });
+            exchangeRate = 1;
+          } else if (!exRateStr) {
+            rowErrors.push({ column: 'exchange_rate', message: `สกุลเงิน ${currencyCode} ต้องระบุอัตราแลกเปลี่ยน` });
+          }
+        }
 
         let amount = 0;
         const amountStr = getStr('amount');
@@ -267,6 +282,11 @@ const validateFile = [
         }
 
         const description = trunc(getStr('description'), 500);
+        const taxInvNo = trunc(getStr('tax_invoice_no'), 50);
+        const taxInvDateStr = getStr('tax_invoice_date');
+        const taxInvDate = taxInvDateStr ? parseDateCell(get('tax_invoice_date')) : null;
+        if (taxInvDateStr && !taxInvDate) rowErrors.push({ column: 'tax_invoice_date', message: `วันที่ใบกำกับภาษี "${taxInvDateStr}" ไม่ถูกต้อง (รูปแบบ YYYY-MM-DD)` });
+        const refNo = trunc(getStr('ref_no'), 100);
         const { dims, label: dimLabel } = parseRowDims(getStr, dimLookup, rowErrors);
 
         // สาขา (ว่าง = ไม่ระบุ)
@@ -299,6 +319,11 @@ const validateFile = [
           amount,
           ap_account_id:  apAccountId,
           description,
+          tax_invoice_no: taxInvNo || docNo,
+          tax_invoice_date: taxInvDate || docDate,
+          ref_no:         refNo || null,
+          credit_term_months: vendor.credit_term_months ?? null,
+          credit_term_days: vendor.credit_term_days ?? null,
           ...dims,
           dim_label:      dimLabel,
           branch_id:      branchId,
@@ -311,7 +336,8 @@ const validateFile = [
         const firstRow = new Map();
         const keep = [];
         for (const r of validatedRows) {
-          const key = `${r.vendor_id}|${String(r.doc_no).toUpperCase()}`;
+          // เลขที่ต้องไม่ซ้ำทั้งประเภทเอกสาร (UNIQUE doc_id + doc_no) ไม่ใช่แค่ผู้ขายเดียวกัน — 2027-01-02
+          const key = `${r.doc_id}|${String(r.doc_no).toUpperCase()}`;
           if (firstRow.has(key)) {
             errors.push({ row: r.__rowNum, vendorCode: r.vendor_code,
               errors: [{ column: 'doc_no', message: `เลขที่เอกสาร "${r.doc_no}" ซ้ำกับแถว ${firstRow.get(key)} ในไฟล์` }] });
@@ -327,16 +353,23 @@ const validateFile = [
       // ── เลขที่มีในระบบแล้ว: ข้าม (แท็บ "มีอยู่แล้ว") ไม่ใช่ข้อผิดพลาด — นำเข้าหลายรอบได้ ──
       const existing = [];
       if (validatedRows.length > 0) {
-        const vendorIds = [...new Set(validatedRows.map(r => r.vendor_id))];
+        const docIds = [...new Set(validatedRows.map(r => r.doc_id))];
         const existingR = await req.dbPool.query(
-          `SELECT vendor_id, doc_no FROM ap_transaction WHERE status != 'Void' AND vendor_id = ANY($1::int[])`,
-          [vendorIds]
-        );
-        const existingSet = new Set(existingR.rows.map(r => `${r.vendor_id}|${r.doc_no}`));
+          `SELECT t.doc_id, t.doc_no, t.vendor_id, t.status, t.vendor_code FROM ap_transaction t WHERE t.doc_id = ANY($1::int[])`, [docIds]);
+        const byDocNo = new Map(existingR.rows.map(r => [`${r.doc_id}|${String(r.doc_no).toUpperCase()}`, r]));
+        const existingSet = new Set(existingR.rows.filter(r => r.status !== 'Void').map(r => `${r.vendor_id}|${r.doc_no}`));
 
         const stillValid = [];
         for (const r of validatedRows) {
           const key = `${r.vendor_id}|${r.doc_no}`;
+          const same = byDocNo.get(`${r.doc_id}|${String(r.doc_no).toUpperCase()}`);
+          if (same && (Number(same.vendor_id) !== Number(r.vendor_id) || same.status === 'Void')) {
+            errors.push({ row: r.__rowNum, vendorCode: r.vendor_code, errors: [{ column: 'doc_no',
+              message: same.status === 'Void'
+                ? `เลขที่เอกสาร "${r.doc_no}" เคยใช้กับเอกสารที่ยกเลิกแล้ว — ประเภทเอกสารนี้ใช้เลขที่ซ้ำไม่ได้ (เติมคำนำหน้าเพื่อแยก)`
+                : `เลขที่เอกสาร "${r.doc_no}" เป็นของผู้ขาย ${same.vendor_code || same.vendor_id} แล้ว — เลขที่ต้องไม่ซ้ำทั้งประเภทเอกสาร (เติมรหัสผู้ขายนำหน้าเพื่อแยก)` }] });
+            continue;
+          }
           if (existingSet.has(key)) {
             existing.push({ row: r.__rowNum, vendor_code: r.vendor_code, vendor_name_th: r.vendor_name_th,
               vendor_name_en: r.vendor_name_en, doc_code: r.doc_code, doc_no: r.doc_no, doc_date: r.doc_date,
@@ -448,9 +481,12 @@ const confirmImport = async (req, res) => {
       await client.query(`SAVEPOINT ${savepointName}`);
       try {
         const existingR = await client.query(
-          `SELECT id FROM ap_transaction WHERE vendor_id = $1 AND doc_no = $2 AND status != 'Void' LIMIT 1`,
-          [r.vendor_id, r.doc_no]
+          `SELECT id, vendor_id, status FROM ap_transaction WHERE doc_id = $1 AND doc_no = $2 LIMIT 1`,
+          [r.doc_id, r.doc_no]
         );
+        if (existingR.rows.length > 0 && (Number(existingR.rows[0].vendor_id) !== Number(r.vendor_id) || existingR.rows[0].status === 'Void')) {
+          throw new Error(`เลขที่เอกสาร "${r.doc_no}" ใช้ไปแล้วในประเภทเอกสารนี้ (ผู้ขายอื่น หรือเอกสารที่ยกเลิก)`);
+        }
         if (existingR.rows.length > 0) {
           skipped++;
           await client.query(`RELEASE SAVEPOINT ${savepointName}`);
@@ -461,7 +497,7 @@ const confirmImport = async (req, res) => {
         const exRate     = Number(r.exchange_rate) || 1;
         const amountLc   = Math.round(amount * exRate * 100) / 100;
 
-        await client.query(
+        const ins = await client.query(
           `INSERT INTO ap_transaction
              (doc_id, doc_no, doc_date, due_date, period_id,
               vendor_id, vendor_code, vendor_name_th,
@@ -476,7 +512,7 @@ const confirmImport = async (req, res) => {
                    $14,0,$14,0,$14,
                    0,$14,
                    $15,'Posted',$16,$16,
-                   $17,$18,$19,$20,$21,$22)`,
+                   $17,$18,$19,$20,$21,$22) RETURNING id`,
           [
             r.doc_id, trunc(r.doc_no, 30), r.doc_date, r.due_date || null, periodId,
             r.vendor_id, trunc(r.vendor_code, 20), trunc(r.vendor_name_th, 200),
@@ -489,6 +525,12 @@ const confirmImport = async (req, res) => {
             parseInt(r.branch_id, 10) || null,
           ]
         );
+        // เลขที่/วันที่ใบกำกับของผู้ขาย + อ้างอิง + ระยะเครดิต (เหมือนใบตั้งหนี้ปกติ — 2027-01-02)
+        await client.query(`
+          UPDATE ap_transaction SET tax_invoice_no = $1, tax_invoice_date = $2, ref_no = $3, credit_term_months = $4, credit_term_days = $5
+           WHERE id = $6`,
+          [trunc(r.tax_invoice_no, 50) || trunc(r.doc_no, 30), r.tax_invoice_date || r.doc_date, trunc(r.ref_no, 100) || null,
+           r.credit_term_months ?? null, r.credit_term_days ?? null, ins.rows[0].id]);
 
         await client.query(`RELEASE SAVEPOINT ${savepointName}`);
         imported++;

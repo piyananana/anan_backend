@@ -13,15 +13,15 @@ const TEMPLATE_COLUMNS = [
   { key: 'account_code',         label: 'รหัสบัญชี',                                                  required: true,  example: '111100' },
   { key: 'parent_account_code',  label: 'รหัสบัญชีแม่ (ว่าง = บัญชีระดับบนสุด)',                       required: false, example: '111' },
   { key: 'account_name_thai',    label: 'ชื่อบัญชี (ไทย)',                                             required: true,  example: 'เงินสดย่อย' },
-  { key: 'account_name_eng',     label: 'ชื่อบัญชี (อังกฤษ)',                                          required: false, example: 'Petty Cash' },
+  { key: 'account_name_eng',     label: 'ชื่อบัญชี (อังกฤษ)',                                          required: true,  example: 'Petty Cash' }, // ฐานข้อมูลบังคับ (NOT NULL) เหมือนหน้าจอผังบัญชี — 2027-01-02
   { key: 'account_type',         label: 'ประเภทบัญชี (ASSET/LIABILITY/EQUITY/REVENUE/EXPENSE)',        required: true,  example: 'ASSET' },
   { key: 'normal_balance',       label: 'ยอดดุลปกติ (DR/CR)',                                          required: true,  example: 'DR' },
-  { key: 'is_normal_account',    label: 'หัวบัญชี (Y/N, ว่าง=Y; N=บัญชีรวม/หัวข้อ ลงรายการไม่ได้)',     required: false, example: 'Y' },
+  { key: 'is_normal_account',    label: 'ลงรายการได้ (Y/N, ว่าง=Y; N=หัวบัญชี ลงรายการไม่ได้)',         required: false, example: 'Y' }, // ป้ายเดิม "หัวบัญชี" ความหมายกลับกัน — 2027-01-02
   { key: 'is_control_account',   label: 'บัญชีคุมยอด (Y/N, ว่าง=N)',                                   required: false, example: 'N' },
   { key: 'currency_code',        label: 'สกุลเงิน (ว่าง = สกุลเงินหลัก)',                                         required: false, example: 'THB' },
   { key: 'branch_required',      label: 'บังคับระบุสาขา (Y/N, ว่าง=N)',                                required: false, example: 'N' },
   { key: 'is_active',            label: 'ใช้งาน (Y/N, ว่าง=Y)',                                        required: false, example: 'Y' },
-  { key: 'dim_required_types',   label: 'มิติที่บังคับกรอก คั่นด้วย , (รหัสจาก gl_dimension_type)',     required: false, example: 'BU,PROJECT' },
+  { key: 'dim_required_types',   label: 'มิติของบัญชี คั่นด้วย , (รหัสจาก gl_dimension_type; ต่อท้าย ? = ไม่บังคับกรอก)', required: false, example: 'BU,PROJECT?' },
 ];
 
 const SHEET_DEF = { key: 'coa', name: 'ผังบัญชี', columns: TEMPLATE_COLUMNS };
@@ -154,7 +154,7 @@ const validateFile = [
 
       // ── Pre-fetch lookup tables ────────────────────────────────────────
       const [accountsR, dimTypesR, currenciesR] = await Promise.all([
-        req.dbPool.query(`SELECT id, account_code FROM gl_account`),
+        req.dbPool.query(`SELECT id, account_code, is_normal_account FROM gl_account`),
         req.dbPool.query(`SELECT type_code FROM gl_dimension_type WHERE is_active = true`),
         req.dbPool.query(`SELECT currency_code FROM cd_currency WHERE is_active = true`),
       ]);
@@ -168,7 +168,7 @@ const validateFile = [
       for (let i = 0; i < sheet.rows.length; i++) {
         const row = sheet.rows[i];
         const code = String(row[sheet.colIdx['account_code']] ?? '').trim().toUpperCase();
-        if (code) sheetCodeCount[code] = (sheetCodeCount[code] || 0) + 1;
+        if (code && !code.startsWith('(')) sheetCodeCount[code] = (sheetCodeCount[code] || 0) + 1;
       }
       const sheetCodes = new Set(Object.keys(sheetCodeCount));
 
@@ -182,6 +182,7 @@ const validateFile = [
         const get = (key) => String(row[sheet.colIdx[key]] ?? '').trim();
 
         const accountCode = get('account_code').toUpperCase();
+        if (accountCode.startsWith('(')) continue; // แถวคำอธิบายของเทมเพลต (label row) — ไม่ใช่ข้อมูล
         const nameThai = get('account_name_thai');
         const accountTypeRaw = get('account_type').toUpperCase();
         const normalBalanceRaw = get('normal_balance').toUpperCase();
@@ -212,6 +213,9 @@ const validateFile = [
         if (!nameThai) {
           rowErrors.push({ column: 'account_name_thai', message: 'จำเป็นต้องระบุชื่อบัญชี (ไทย)' });
         }
+        if (!get('account_name_eng')) {
+          rowErrors.push({ column: 'account_name_eng', message: 'จำเป็นต้องระบุชื่อบัญชี (อังกฤษ)' });
+        }
 
         // account_type
         if (!accountTypeSet.has(accountTypeRaw)) {
@@ -234,12 +238,14 @@ const validateFile = [
         const dimTypesRaw = get('dim_required_types');
         const dimRules = [];
         if (dimTypesRaw) {
-          const codes = dimTypesRaw.split(',').map(c => c.trim().toUpperCase()).filter(c => c !== '');
-          const invalid = codes.filter(c => !dimTypeSet.has(c));
+          // "CODE?" = มิติที่ใช้ได้แต่ไม่บังคับกรอก (gl_account_dim_rule.is_required = false)
+          const items = dimTypesRaw.split(',').map(c => c.trim().toUpperCase()).filter(c => c !== '')
+            .map(c => ({ code: c.replace(/\?$/, ''), required: !c.endsWith('?') }));
+          const invalid = items.filter(c => !dimTypeSet.has(c.code)).map(c => c.code);
           if (invalid.length > 0) {
             rowErrors.push({ column: 'dim_required_types', message: `ไม่พบรหัสมิติ: ${invalid.join(', ')}` });
           } else {
-            for (const c of codes) dimRules.push({ type_code: c, is_required: true });
+            for (const c of items) dimRules.push({ type_code: c.code, is_required: c.required });
           }
         }
 
@@ -249,7 +255,7 @@ const validateFile = [
           account_code: accountCode,
           parent_account_code: parentAccountCode,
           account_name_thai: nameThai,
-          account_name_eng: trunc(get('account_name_eng'), 200),
+          account_name_eng: trunc(get('account_name_eng'), 255),
           account_type: accountTypeRaw,
           normal_balance: normalBalanceRaw,
           is_normal_account: parseBoolDefault(get('is_normal_account'), true),
@@ -259,6 +265,18 @@ const validateFile = [
           is_active: parseBoolDefault(get('is_active'), true),
           dim_rules: dimRules,
         });
+      }
+
+      // ── หัวบัญชี: ไม่บังคับสาขา/ไม่เป็นบัญชีคุมยอด/ไม่มีมิติ (เหมือนหน้าจอผังบัญชี) + บัญชีแม่ต้องเป็นหัวบัญชี (2027-01-02) ──
+      const fileByCode = new Map(rowsData.map(r => [r.account_code, r]));
+      for (const r of rowsData) {
+        if (!r.is_normal_account) { r.branch_required = false; r.is_control_account = false; r.dim_rules = []; }
+        if (!r.parent_account_code) continue;
+        const inFile = fileByCode.get(r.parent_account_code), inDb = existingCodeMap[r.parent_account_code];
+        const parentPostable = inFile ? inFile.is_normal_account : inDb ? inDb.is_normal_account !== false : false;
+        if (parentPostable) {
+          r.__rowErrors.push({ column: 'parent_account_code', message: `บัญชีแม่ "${r.parent_account_code}" เป็นบัญชีที่ลงรายการได้ — บัญชีแม่ต้องเป็นหัวบัญชี (ลงรายการได้ = N)` });
+        }
       }
 
       // ── ตรวจสอบการอ้างอิงรหัสบัญชีแม่แบบวงวน (circular reference) ──────────
@@ -352,6 +370,10 @@ const confirmImport = async (req, res) => {
         const savepointName = `sp_row_${idx}`;
         await client.query(`SAVEPOINT ${savepointName}`);
         try {
+          // ตรวจซ้ำที่ server (ไม่เชื่อค่าจากหน้าจอ) — ประเภท / ยอดดุล / ชื่ออังกฤษ
+          if (!ACCOUNT_TYPES.some(a => a.code === r.account_type)) throw new Error(`ประเภทบัญชี "${r.account_type}" ไม่ถูกต้อง`);
+          if (!['DR', 'CR'].includes(r.normal_balance)) throw new Error(`ยอดดุลปกติ "${r.normal_balance}" ไม่ถูกต้อง`);
+          if (!String(r.account_name_eng || '').trim()) throw new Error('จำเป็นต้องระบุชื่อบัญชี (อังกฤษ)');
           const parentId = parentCode ? (resolved.get(parentCode) ?? null) : null;
           const result = await client.query(
             `INSERT INTO gl_account

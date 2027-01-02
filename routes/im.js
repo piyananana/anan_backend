@@ -275,6 +275,12 @@ router.get('/im_opening_balance/import/template',          imOpeningBalanceImpor
 router.get('/im_opening_balance/import/template/download', imOpeningBalanceImportController.downloadTemplate);
 router.post('/im_opening_balance/import/validate',         imOpeningBalanceImportController.validateFile);
 router.post('/im_opening_balance/import/confirm',          imOpeningBalanceImportController.confirmImport);
+// นำเข้าหมวดสินค้า / หน่วยนับ + อัตราแปลงมาตรฐาน (2027-01-02) — kind = item_category | uom
+const imMasterImportController = require('../controllers/im/imMasterImportController');
+router.get('/im_master_import/:kind/template',           imMasterImportController.getTemplate);
+router.get('/im_master_import/:kind/template/download',  imMasterImportController.downloadTemplate);
+router.post('/im_master_import/:kind/validate',          imMasterImportController.validateFile);
+router.post('/im_master_import/:kind/confirm',           imMasterImportController.confirmImport);
 router.get('/im_opening_balance/batches',                  imOpeningBalanceImportController.fetchBatches);
 router.get('/im_opening_balance/batch/:id',                imOpeningBalanceImportController.fetchBatch);
 router.put('/im_opening_balance/batch/:id/reverse',        imOpeningBalanceImportController.reverseBatch);
